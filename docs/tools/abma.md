@@ -182,6 +182,12 @@ setting, because it is not settled for the prairie vole: `bond_needs_moe`
 `read_by_vno`. An animal's vomeronasal organ is its own trait, `vno_ability`,
 separate from `smell_ability`; methimazole acts on `smell_ability` only.
 
+With these needs on, the body also remembers where it last rested under cover
+(`mem_rest`, with a direction, like the remembered food and water places). It
+is kept by the engine, not by a brain's synapses: a stand-in for spatial
+memory, so that an animal that loses its nose can still find its way back to
+where it sleeps.
+
 By default the engine keeps the attachments in a table and hands the brain a
 ready-made "partner odour" and "stranger odour". With `bond_in_brain` the
 engine hands over neither: the brain gets the mixed odour signatures of the

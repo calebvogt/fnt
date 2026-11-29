@@ -1857,7 +1857,10 @@
    "mem_food_lat",
    "mem_water",
    "mem_water_fwd",
-   "mem_water_lat"
+   "mem_water_lat",
+   "mem_rest",
+   "mem_rest_fwd",
+   "mem_rest_lat"
   ],
   "SKN": [
    "touch",

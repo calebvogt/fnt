@@ -359,3 +359,27 @@ def test_roster_growth_keeps_the_attachments():
     sim._add_agents(cohort("Prairie vole", "F", 1), 20.0, None)
     run(sim, 10)
     assert sim.soc.A.shape == (3, 3) and sim.soc.A[0, 1] > 0.9 and len(sim.soc.tired) == 3
+
+
+def test_an_animal_remembers_where_it_last_rested_under_cover():
+    from fnt.abma.core import senses as sn
+
+    sim = Simulation(world(boxes=True), 0, policy=Still())
+    n = sim.n
+    mem, params = sn.PlaceMemory(n), sn.SenseParams()
+    col = {s: i for i, s in enumerate(sn.SENSORS)}
+    still, moving = np.zeros(n), np.full(n, 0.8)
+    in_box, outside = np.array([[1.5, 1.5], [1.55, 1.5]]), np.array([[0.4, 0.5], [0.5, 0.4]])
+    sim.P[:] = outside                                   # resting in the open is not remembered
+    obs, _ = sn.sense(sim, 0.0, mem, params, still, still)
+    assert not mem.rest_known.any() and obs[:, col["mem_rest"]].max() == 0.0
+    sim.P[:] = in_box                                    # passing through a box is not remembered either
+    sn.sense(sim, 10.0, mem, params, moving, still)
+    assert not mem.rest_known.any()
+    sn.sense(sim, 20.0, mem, params, still, still)       # resting in it is
+    assert mem.rest_known.all() and np.allclose(mem.rest, in_box)
+    sim.P[:] = outside
+    sim.H[:] = np.arctan2(1.5 - outside[:, 1], 1.5 - outside[:, 0])      # facing the box
+    obs, _ = sn.sense(sim, 30.0, mem, params, moving, still)
+    assert (obs[:, col["mem_rest"]] > 0.0).all()
+    assert np.allclose(mem.rest, in_box)                 # and the memory stays where it was made

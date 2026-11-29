@@ -96,6 +96,7 @@ SENSORS: list[str] = [
     *[f"olf_id_{k}" for k in range(12, 24)],   # added later; kept at the end so older weights line up
     "libido",                                # the pull toward the other sex (0 unless SocialParams turns it on)
     "eating", "drinking",                    # at food / at water, scaled by how much it is needed
+    "mem_rest", "mem_rest_fwd", "mem_rest_lat",   # where it last rested under cover (engine-kept, like mem_food)
 ]
 
 #: The interoceptive channels that also act as neuromodulators — they gate the
@@ -155,7 +156,7 @@ class SenseParams:
 
 
 class PlaceMemory:
-    """Where each animal last ate and last drank.
+    """Where each animal last ate, last drank and last rested under cover.
 
     Not learned and not sensed: it is bookkeeping the body does, the way a
     rodent that has fed somewhere can go back there. Arrays are parallel to the
@@ -167,6 +168,9 @@ class PlaceMemory:
         self.water = np.zeros((n, 2))
         self.food_known = np.zeros(n, bool)
         self.water_known = np.zeros(n, bool)
+        #: where it last rested in a box or under a hut (SocialParams only)
+        self.rest = np.zeros((n, 2))
+        self.rest_known = np.zeros(n, bool)
 
     def resize(self, n: int) -> None:
         have = len(self.food_known)
@@ -178,6 +182,8 @@ class PlaceMemory:
         self.food_known = np.concatenate([self.food_known, np.zeros(pad, bool)])
         self.water_known = np.concatenate([self.water_known,
                                            np.zeros(pad, bool)])
+        self.rest = np.vstack([self.rest, np.zeros((pad, 2))])
+        self.rest_known = np.concatenate([self.rest_known, np.zeros(pad, bool)])
 
     def update(self, P, at_food, at_water) -> None:
         if at_food.any():
@@ -186,6 +192,12 @@ class PlaceMemory:
         if at_water.any():
             self.water[at_water] = P[at_water]
             self.water_known |= at_water
+
+    def rested(self, P, resting_under_cover) -> None:
+        """These animals are resting in a box or under a hut right now."""
+        if resting_under_cover.any():
+            self.rest[resting_under_cover] = P[resting_under_cover]
+            self.rest_known |= resting_under_cover
 
 
 def _ego(vec: np.ndarray, H: np.ndarray):
@@ -450,6 +462,12 @@ def sense(sim, elapsed_s: float, memory: PlaceMemory, params: SenseParams,
         touching = (np.where(alive[None, :], dist, np.inf) < sim.cfg.social.huddle_r_m).sum(axis=1)
         put("touch", np.clip(touching / 3.0, 0.0, 1.0))
         put("in_box", soc.in_shelter(P).astype(float))
+        if last_speed is not None:           # it is resting if it last chose to stay put
+            memory.resize(n)
+            memory.rested(P, soc.in_shelter(P) & (np.asarray(last_speed)[:n] < sim.cfg.social.rest_speed_frac)
+                          & alive)
+            near_r, vec_r = _toward(P, memory.rest, memory.rest_known)
+            put_vec("mem_rest", near_r, through_door(vec_r))
         v_partner, v_stranger = soc.contact_odours(sim, dist)
         put("vno_partner", v_partner)
         put("vno_stranger", v_stranger)
