@@ -94,6 +94,12 @@ Things already found the hard way:
   a brain. A saline VoleCosm run comes out as one heap or as animals split
   across boxes, more or less at random; a difference of 0.40 against 0.56 in
   top-partner share between four and four vanished with eight and eight.
+- Credit a mechanism only after a control. A brain taught with a new memory
+  channel (`mem_rest`) kept anosmic animals in the boxes more (zone use 0.61 ->
+  0.75); with the channel cut off from the same brain the result was the same
+  0.75. The gain was the extra teaching. Cut a channel off by removing it from
+  a copy of the spec's `entry` (its weights are then masked) and rerun on the
+  same seeds.
 - After launching a job, read its log once it has had a minute. A job that
   dies at once on a missing import looks, from its process id, like one that
   started.
