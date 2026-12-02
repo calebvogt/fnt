@@ -98,6 +98,10 @@ random, so it is correctable.
 	- try first on mice: the 2020 M005 resident-intruder video (needs SLEAP 7-keypoint tracking).
 	- voles only via fine-tuning (short tail breaks tail keypoints; huddle / partner behaviours not in the 33); not for the overhead mesocosm (voles 20-40 px).
 	- the tweet's video shows coloured blobs per animal; HiDRA's input is pose keypoints, so those are probably drawn from the keypoints (check before assuming it uses masks).
+- POSSIBLE FUTURE (Caleb 2026-12-02: skip for now; likely superseded soon): 4DAnything (CMU, released 2026-12-01; https://4danything.github.io, code https://github.com/nathalie000/4DAnything MIT, weights huggingface.co/ncc2/4DAnything). Feed-forward 4D reconstruction (3D shape + deformation over time) of one object from one short monocular clip. Could give label-free 3D posture (rear height, hunch, curl) as features for behaviour states, fed by Mask Tracker masks (`--masks`).
+	- limits: ~32 frames (about 1 s) per run, one object; Linux + NVIDIA GPU >= 24 GB (48 GB for 50 frames): the lab PC's RTX 4070 Ti SUPER (16 GB, no WSL) can't run it as released.
+	- weights: SAM 3D Objects and VGGT-Omega are gated on Hugging Face; VGGT-Omega is FAIR Noncommercial Research, so not in a paid FNT edition (EthoPharma).
+	- trained on large textured animals in the wild; a ~35 px grey vole seen from straight above (OFT) is mostly the shape prior. Pilot idea if revisited: ~20 one-second OFT clips (rears, grooms, hunches, walks; VC-T012-T014), check that height rises on known rears.
 
 
 # Imaging Tool (CZI Viewer)
