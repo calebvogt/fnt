@@ -575,7 +575,7 @@ the camera grid drawn live with each animal's mask, keypoints and name.
   Corrections are saved at once; **Re-solve names** runs the naming again with
   them held (about half a minute for a 35-minute test) and redraws. Corrected
   names are drawn in a white frame.
-- **USV lane** (when the trial's microphones are found): under the grid, a
+- **USV lane** (when identity.json names the trial's USV folder): under the grid, a
   spectrogram strip (15-125 kHz) of the microphone around the playhead, MAD's
   detected calls drawn as boxes (fundamentals bright, harmonics faint) and call
   bouts as an orange band. Mic N belongs to the zone camera of zone N: on
@@ -590,12 +590,13 @@ the camera grid drawn live with each animal's mask, keypoints and name.
   it with a sound you can see. Bouts come from the trial's bout table
   (`<trial>/usv_bouts/*_usv_bouts.csv`: `mic`, `start_utc_s`, `end_utc_s` in PC
   time), or, without one, from the calls themselves (fundamentals no more than
-  the **Bout gap** apart). The microphones are found from identity.json's
-  `usv` entry, else guessed from the trial folder the cameras sit in
-  (`.../Video_MesocosmCameras/<trial>/` -> `.../UltrasonicVocalizations_proc/<trial>/`):
+  the **Bout gap** apart). The microphones come from identity.json's `usv`
+  entry; **File > Set USV folder...** picks the folder (and, optionally, the
+  bout table), writes them there and reopens the trial. Nothing is guessed from
+  where the cameras' files sit, since folder layouts differ between projects:
 
   ```json
-  "usv": {"dir": ".../UltrasonicVocalizations_proc/VC-T005_prairie_anosmic-saline",
+  "usv": {"dir": ".../VC-T005_prairie_anosmic-saline/UltrasonicVocalizations",
           "offset_s": -121, "bouts": ".../usv_bouts/VC-T005_usv_bouts.csv",
           "tz": "America/Denver"}
   ```

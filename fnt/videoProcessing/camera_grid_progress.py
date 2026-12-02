@@ -16,8 +16,11 @@ time left; the clock check's result when done), and a bar for all days.
     python -m fnt.videoProcessing.camera_grid_progress --queue days.csv --root <folder of trial folders>
 
 A ``--queue`` CSV has ``trial,date`` columns (``VC-T005,2026-02-08``), the
-trial being the start of a folder name under ``--root``. The grid CLI opens
-this window itself unless given ``--no-window``.
+trial being the start of a folder name under ``--root``; ``--sub`` names the
+folder inside each trial folder that holds the cameras when they are not at its
+top (``--sub Video_MesocosmCameras``). A trial folder whose own name doesn't
+start with the trial's ID needs ``--name`` (as the grid CLI's). The grid CLI
+opens this window itself unless given ``--no-window``.
 """
 
 from __future__ import annotations
@@ -204,7 +207,7 @@ def detail(job):
 
 # ------------------------------------------------------------------------------------------------ jobs
 
-def jobs_from_queue(csv_path, root):
+def jobs_from_queue(csv_path, root, sub=None):
     folders = {d: os.path.join(root, d) for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))}
     out = []
     with open(csv_path, newline="", encoding="utf-8") as fh:
@@ -212,14 +215,15 @@ def jobs_from_queue(csv_path, root):
             folder = next((p for d, p in sorted(folders.items()) if d.startswith(r["trial"] + "_")
                            or d == r["trial"]), None)
             if folder:
-                out.append(Job(folder, r["trial"], datetime.date.fromisoformat(r["date"])))
+                out.append(Job(os.path.join(folder, sub) if sub else folder, r["trial"],
+                               datetime.date.fromisoformat(r["date"])))
     return out
 
 
-def jobs_for_trial(folder, days=(), all_days=False):
+def jobs_for_trial(folder, days=(), all_days=False, name=None):
     folder = os.path.abspath(folder)
     m = re.match(r"(VC-T\d+|T\d+)", os.path.basename(folder))
-    trial = m.group(1) if m else os.path.basename(folder)
+    trial = name or (m.group(1) if m else os.path.basename(folder))
     dates = [datetime.date.fromisoformat(d) for d in days]
     if all_days or not dates:
         clock = os.path.join(folder, "grid", "clock")
@@ -355,7 +359,7 @@ def _pid_alive(pid):
         return False
 
 
-def launch(trial_folder=None, days=(), queue=None, root=None, watch_pid=None, title=None):
+def launch(trial_folder=None, days=(), queue=None, root=None, watch_pid=None, title=None, name=None):
     """Open the window in its own process (the grid CLI calls this). Never raises."""
     import subprocess
     exe = sys.executable
@@ -367,6 +371,8 @@ def launch(trial_folder=None, days=(), queue=None, root=None, watch_pid=None, ti
         cmd += ["--queue", queue, "--root", root]
     else:
         cmd += [trial_folder] + [a for d in days for a in ("--day", str(d))]
+        if name:
+            cmd += ["--name", name]
     if watch_pid:
         cmd += ["--pid", str(watch_pid)]
     if title:
@@ -385,15 +391,17 @@ def main(argv=None):
     ap.add_argument("--all-days", action="store_true", help="every day with clock readings")
     ap.add_argument("--queue", help="CSV with trial,date columns (several trials)")
     ap.add_argument("--root", help="folder holding the trial folders (with --queue)")
+    ap.add_argument("--sub", help="with --queue: the folder inside each trial folder holding the cameras")
+    ap.add_argument("--name", help="the trial's name (e.g. VC-T005), when the folder's name doesn't start with it")
     ap.add_argument("--pid", type=int, help="the run's process: the window says when it has stopped")
     ap.add_argument("--title", help="window title")
     a = ap.parse_args(argv)
     if a.queue:
         root = a.root or os.path.dirname(os.path.abspath(a.queue))
-        jobs = jobs_from_queue(a.queue, root)
+        jobs = jobs_from_queue(a.queue, root, a.sub)
         title = a.title or f"Camera grids — {os.path.basename(a.queue)}"
     elif a.trial:
-        jobs = jobs_for_trial(a.trial, a.day, a.all_days)
+        jobs = jobs_for_trial(a.trial, a.day, a.all_days, a.name)
         title = a.title or f"Camera grids — {os.path.basename(os.path.abspath(a.trial))}"
     else:
         ap.error("give a trial folder or --queue")

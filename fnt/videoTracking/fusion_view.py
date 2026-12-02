@@ -744,11 +744,16 @@ class ReviewWindow(QMainWindow):
         a = QAction("Open identity.json...", self)
         a.triggered.connect(self._open)
         m.addAction(a)
+        a = QAction("Set USV folder...", self)
+        a.setToolTip("The trial's microphone recordings (chN_* folders or chN...wav files); saved in identity.json")
+        a.triggered.connect(self._set_usv_folder)
+        m.addAction(a)
         self._fill_corrections()
 
     # ---------------------------------------------------------------- USV
     def _init_usv(self):
-        """The trial's microphones, if its USV folder is found (identity.json "usv", else guessed)."""
+        """The trial's microphones, if identity.json names its USV folder ("usv": {"dir": ...}; File > Set USV
+        folder... writes it)."""
         from .usv_lane import UsvSource, locate_usv, mic_of_zone
         self.usv = None
         self.calls = pd.DataFrame(columns=["mic", "t0", "t1", "f_lo", "f_hi", "score", "fundamental", "blob"])
@@ -1183,6 +1188,24 @@ class ReviewWindow(QMainWindow):
             w = ReviewWindow(p)
             w.show()
             self._next = w
+
+    def _set_usv_folder(self):
+        """Ask for the trial's USV folder (and, optionally, its bout table), save them in identity.json and reopen
+        the trial with them."""
+        from .usv_lane import set_usv_folder
+        u = self.scene.cfg.get("usv") or {}
+        d = QFileDialog.getExistingDirectory(self, "The trial's USV folder (chN_* folders or chN...wav files)",
+                                             u.get("dir") or os.path.dirname(self.cfg_path))
+        if not d:
+            return
+        b, _ = QFileDialog.getOpenFileName(self, "Bout table (optional: Cancel builds bouts from the calls)",
+                                           os.path.dirname(u.get("bouts") or d), "*.csv")
+        set_usv_folder(self.cfg_path, d, b or None)
+        w = ReviewWindow(self.cfg_path)
+        w.resize(self.size())
+        w.show()
+        self._next = w
+        self.close()
 
     def closeEvent(self, e):
         if self.dirty and QMessageBox.question(

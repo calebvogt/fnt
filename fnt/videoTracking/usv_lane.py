@@ -11,9 +11,10 @@ Time: the PC's clock (audio, UWB) = the video's clock + ``offset_s`` (the record
 PC time, as ``usv_bouts/<trial>_usv_bouts.csv`` holds them) or, without one, built from the calls: a mic's
 fundamental calls no more than ``gap_s`` apart.
 
-identity.json may say where things are (otherwise the folders are guessed from the trial folder the cameras sit in)::
+identity.json says where the trial's USV folder is (Fusion View's File > Set USV folder... writes it); the folder
+layout is the user's, so it is never guessed from the camera paths. ``bouts`` is optional::
 
-    "usv": {"dir": ".../UltrasonicVocalizations_proc/VC-T005_prairie_anosmic-saline", "offset_s": -121,
+    "usv": {"dir": ".../VC-T005_prairie_anosmic-saline/UltrasonicVocalizations", "offset_s": -121,
             "bouts": ".../usv_bouts/VC-T005_usv_bouts.csv", "tz": "America/Denver"}
 """
 from __future__ import annotations
@@ -271,30 +272,30 @@ def mic_of_zone(zone) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
-def locate_usv(cfg: Dict, cams: Dict) -> Tuple[Optional[str], Optional[str]]:
-    """(USV folder, bout table) of a run: identity.json's ``usv`` entry, else guessed from the trial folder the
-    cameras' files sit in (``.../Video_MesocosmCameras/<trial>/...`` -> ``.../UltrasonicVocalizations_proc/
-    <trial>`` and ``.../Video_MesocosmCameras/<trial>/usv_bouts/*_usv_bouts.csv``)."""
+def locate_usv(cfg: Dict, cams: Dict = None) -> Tuple[Optional[str], Optional[str]]:
+    """(USV folder, bout table) of a run, from identity.json's ``usv`` entry only (either may be None). Nothing is
+    guessed from where the cameras' files sit: folder layouts differ between users and projects. ``cams`` is
+    accepted for older callers and not used."""
     u = cfg.get("usv") or {}
-    usv_dir, bouts = u.get("dir"), u.get("bouts")
-    if usv_dir and bouts:
-        return usv_dir, bouts
-    paths = [str(v) for c in cams.values() for v in (c or {}).values() if isinstance(v, str)]
-    paths += [str(v) for c in (cfg.get("cameras") or {}).values() for v in (c or {}).values() if isinstance(v, str)]
-    for p in paths:
-        m = re.search(r"^(.*?)[\\/]Video_MesocosmCameras[\\/]([^\\/]+)", p)
-        if not m:
-            continue
-        root, trial = m.group(1), m.group(2)
-        guess = os.path.join(root, "UltrasonicVocalizations_proc", trial)
-        if not usv_dir and os.path.isdir(guess):
-            usv_dir = guess
-        if not bouts:
-            hits = sorted(glob.glob(os.path.join(root, "Video_MesocosmCameras", trial, "usv_bouts", "*_usv_bouts.csv")))
-            bouts = hits[0] if hits else None
-        if usv_dir:
-            break
-    return usv_dir, bouts
+    return u.get("dir") or None, u.get("bouts") or None
+
+
+def set_usv_folder(cfg_path: str, usv_dir: str, bouts: Optional[str] = None) -> Dict:
+    """Write the USV folder (and bout table, if given) into identity.json's ``usv`` entry, keeping its other keys
+    (offset_s, tz) and the rest of the file. Returns the updated config."""
+    import json
+    with open(cfg_path, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    u = dict(cfg.get("usv") or {})
+    u["dir"] = usv_dir
+    if bouts:
+        u["bouts"] = bouts
+    cfg["usv"] = u
+    tmp = cfg_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh, indent=2)
+    os.replace(tmp, cfg_path)
+    return cfg
 
 
 # ---------------------------------------------------------------------- the tiles, made off the GUI thread

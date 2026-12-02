@@ -96,3 +96,40 @@ def test_the_cli_writes_each_days_lines_to_its_own_log(tmp_path, monkeypatch):
     cli.log("all done")
     lines = (tmp_path / "VC-T005_2026-02-08_progress.log").read_text().splitlines()
     assert len(lines) == 3 and not (tmp_path / "all done_progress.log").exists()
+
+
+def test_queue_finds_cameras_inside_trial_folders(tmp_path):
+    """Trial-first layouts keep the cameras one level down (<trial>/Video_MesocosmCameras): --sub names it."""
+    (tmp_path / "VC-T005_prairie" / "Video_MesocosmCameras").mkdir(parents=True)
+    q = tmp_path / "q.csv"
+    q.write_text("trial,date\nVC-T005,2026-02-08\n")
+    jobs = gp.jobs_from_queue(str(q), str(tmp_path), "Video_MesocosmCameras")
+    assert jobs[0].trial == "VC-T005"
+    assert jobs[0].folder == str(tmp_path / "VC-T005_prairie" / "Video_MesocosmCameras")
+
+
+def test_a_folder_not_named_by_its_trial_takes_the_name_given(tmp_path):
+    cams = tmp_path / "VC-T005_prairie" / "Video_MesocosmCameras"
+    (cams / "grid" / "clock").mkdir(parents=True)
+    (cams / "grid" / "clock" / "VC-T005_2026-02-08_clock_readings.csv").write_text("")
+    jobs = gp.jobs_for_trial(str(cams), all_days=True, name="VC-T005")
+    assert [(j.trial, j.date.isoformat()) for j in jobs] == [("VC-T005", "2026-02-08")]
+
+
+def test_the_cli_takes_the_trial_name_from_the_folder_or_from_name(tmp_path):
+    from fnt.videoProcessing import camera_grid_cli as cli
+    assert cli.trial_id(r"Z:\Data\Video_MesocosmCameras\VC-T005_prairie_anosmic-saline") == "VC-T005"
+    assert cli.trial_id(r"Z:\Data\VC-T005_prairie_anosmic-saline\Video_MesocosmCameras") is None   # parents not read
+    cams = tmp_path / "VC-T005_x" / "Video_MesocosmCameras"
+    cams.mkdir(parents=True)
+    import pytest
+    with pytest.raises(SystemExit):          # not a trial ID and no --name: asks for it rather than guessing
+        cli.main([str(cams), "--day", "1", "--no-window"])
+
+
+def test_raw_and_set_aside_folders_are_not_cameras(tmp_path):
+    from fnt.videoProcessing import camera_grid_cli as cli
+    for sub in ("cam1", "0_raw", "_TO_DELETE", "grid"):
+        (tmp_path / sub).mkdir()
+        (tmp_path / sub / "VoleCosm_Camera1_x_20260207000000.mp4").write_bytes(b"")
+    assert list(cli.camera_folders(str(tmp_path))) == ["cam1"]

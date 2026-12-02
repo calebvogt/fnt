@@ -113,3 +113,16 @@ def test_the_window_steps_bout_to_bout_on_the_bouts_mic(tmp_path):
     img = w.lane.grab()                                            # draws without the tiles too
     assert not img.isNull()
     w.close()
+
+
+def test_the_usv_folder_comes_from_identity_json_only(tmp_path):
+    """No guessing from the cameras' paths: layouts are the user's."""
+    from fnt.videoTracking.usv_lane import locate_usv, set_usv_folder
+    cams = {"cam1": {"tracks": r"Z:\Data\Video_MesocosmCameras\VC-T005_x\cam1\a_MaskTracker"}}
+    assert locate_usv({"cameras": cams}, cams) == (None, None)
+    cfg_path = tmp_path / "identity.json"
+    cfg_path.write_text(json.dumps({"cameras": cams, "usv": {"offset_s": -121, "tz": "America/Denver"}}))
+    cfg = set_usv_folder(str(cfg_path), r"Z:\Data\VC-T005_x\UltrasonicVocalizations")
+    assert cfg["usv"] == {"offset_s": -121, "tz": "America/Denver", "dir": r"Z:\Data\VC-T005_x\UltrasonicVocalizations"}
+    assert json.loads(cfg_path.read_text())["cameras"] == cams
+    assert locate_usv(cfg) == (r"Z:\Data\VC-T005_x\UltrasonicVocalizations", None)

@@ -2,6 +2,7 @@
 
     python -m fnt.videoProcessing.camera_grid_cli TRIAL_FOLDER --day 2026-02-07
     python -m fnt.videoProcessing.camera_grid_cli TRIAL_FOLDER --all-days
+    python -m fnt.videoProcessing.camera_grid_cli <...>/VC-T005_x/Video_MesocosmCameras --name VC-T005 --all-days
 
 For each day (midnight to midnight) of a trial folder holding one sub-folder
 per camera, this:
@@ -18,6 +19,13 @@ per camera, this:
 Outputs go to ``TRIAL_FOLDER/grid/`` (``<trial>_<date>_grid.mp4``), the clock
 readings, fitted errors and the check to ``grid/clock/``. A day already encoded
 is skipped; readings already taken are reused.
+
+The trial's name in those file names is ``--name``, or the start of the
+folder's name when that is a trial ID (``VC-T005_prairie_...`` -> ``VC-T005``).
+A folder named otherwise (cameras kept in ``<trial>/Video_MesocosmCameras``)
+needs ``--name``: the folder layout is the user's, so it is never guessed.
+Sub-folders named ``grid``, ``proc``, ``0_...`` (e.g. ``0_raw``) or ``_...``
+are not cameras.
 """
 
 import argparse
@@ -65,6 +73,13 @@ def log(msg):
             pass
 
 
+def trial_id(folder):
+    """'VC-T005' from '.../VC-T005_prairie_anosmic-saline' (or 'T005' from 'T005_...'); None when the folder's
+    name doesn't start with a trial ID. Only the folder's own name is read, never its parents."""
+    m = re.match(r"(VC-T\d+|T\d+)", os.path.basename(os.path.normpath(folder)))
+    return m.group(1) if m else None
+
+
 def parse_layout(text, centre_scale=1.0):
     rows = [r.split(",") for r in text.split(";")]
     layout = GridLayout(len(rows), max(len(r) for r in rows), centre_scale=centre_scale)
@@ -81,7 +96,8 @@ def camera_folders(trial):
     out = {}
     for sub in sorted(os.listdir(trial)):
         folder = os.path.join(trial, sub)
-        if not os.path.isdir(folder) or sub.lower() in ("grid", "proc"):
+        if (not os.path.isdir(folder) or sub.lower() in ("grid", "proc")
+                or sub.startswith(("0_", "_"))):     # raw copies (0_raw) and set-aside folders
             continue
         names = [f for f in os.listdir(folder) if f.lower().endswith(VIDEO_EXTS)]
         nums = {m.group(1) for f in names for m in [re.search(r"(?i)camera\s*(\d+)", f)] if m}
@@ -331,6 +347,8 @@ def _on_console() -> bool:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("trial", help="trial folder with one sub-folder per camera")
+    ap.add_argument("--name", help="the trial's name in output file names (e.g. VC-T005); needed when the "
+                                   "folder's own name doesn't start with one")
     ap.add_argument("--day", action="append", default=[],
                     help="YYYY-MM-DD, repeatable; or day numbers 1..N of the trial")
     ap.add_argument("--all-days", action="store_true")
@@ -374,8 +392,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     trial = os.path.abspath(args.trial)
-    name = re.match(r"(VC-T\d+|T\d+)", os.path.basename(trial))
-    trial_name = name.group(1) if name else os.path.basename(trial)
+    trial_name = args.name or trial_id(trial)
+    if not trial_name:
+        ap.error(f"'{os.path.basename(trial)}' is not a trial ID (VC-T005_..., T005_...): "
+                 f"give the trial's name with --name")
     out_dir = args.out or os.path.join(trial, "grid")
     os.makedirs(os.path.join(out_dir, "clock"), exist_ok=True)
     layout = parse_layout(args.layout, args.centre_scale)
@@ -438,7 +458,7 @@ def main(argv=None):
     if show:
         from fnt.videoProcessing import camera_grid_progress
         camera_grid_progress.launch(trial, days, watch_pid=os.getpid(),
-                                    title=f"Camera grids — {trial_name}")
+                                    title=f"Camera grids — {trial_name}", name=trial_name)
     # --parallel days at a time, each reading its clocks and then encoding,
     # so one day's encode runs while the next day's clocks are read
     def one(day):
