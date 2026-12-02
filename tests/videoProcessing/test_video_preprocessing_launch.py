@@ -92,6 +92,33 @@ def test_a_bad_shard_stops_the_launch(monkeypatch, tmp_path):
         w.close()
 
 
+def test_quit_when_done_closes_after_a_clean_run(monkeypatch, tmp_path):
+    w, _ = _window(monkeypatch)
+    V.apply_launch_args(w, V._launch_parser().parse_args(
+        ["--input-dir", str(tmp_path), "--quit-when-done"]))
+    w.show()
+    w.processing_finished(True, "Processing complete: 2 completed, 0 skipped")
+    time.sleep(1.7)
+    _settle()
+    assert not w.isVisible()
+
+
+def test_quit_when_done_keeps_a_run_with_failures_up(monkeypatch, tmp_path):
+    w, _ = _window(monkeypatch)
+    shown = []
+    monkeypatch.setattr(V.QMessageBox, "warning", lambda *a, **k: shown.append(a[1]))
+    try:
+        V.apply_launch_args(w, V._launch_parser().parse_args(
+            ["--input-dir", str(tmp_path), "--quit-when-done"]))
+        w.show()
+        w.processing_finished(True, "Processing complete: 1 completed, 1 failed")
+        time.sleep(1.7)
+        _settle()
+        assert w.isVisible() and shown == ["Completed with Failures"]
+    finally:
+        w.close()
+
+
 def test_shards_split_the_files_with_no_overlap():
     names = [f"VoleCosm_Camera{c}_2026100{d}000000.avi" for c in range(1, 9) for d in range(1, 10)]
     parts = [[f for f in names if V.in_shard(f, (k, 4))] for k in range(1, 5)]

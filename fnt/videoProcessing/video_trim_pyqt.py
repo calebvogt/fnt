@@ -16,6 +16,7 @@ import cv2
 import ctypes
 import shutil
 import datetime
+import time
 import subprocess
 import numpy as np
 import tempfile
@@ -148,6 +149,7 @@ class VideoTrimConfig:
         self.duration = 300  # seconds (5 minutes default)
         self.crop_polygon = []  # List of (x, y) points
         self.output_filename = ""
+        self.output_dir = None  # folder for the clip; None = the source video's folder
         self.export_gif = False  # True = export a looping .gif instead of .mp4
         self.stabilize = False   # True = apply FFmpeg deshake stabilization
         self.stab_range = 16     # deshake rx/ry: max shake (px) to correct
@@ -322,7 +324,8 @@ class BatchTrimWorker(QThread):
             # end — writing directly over the network (especially the
             # +faststart rewrite pass) is a second 0xC0000005 crash vector.
             final_output = os.path.join(
-                os.path.dirname(config.video_path), config.output_filename)
+                getattr(config, "output_dir", None) or os.path.dirname(config.video_path),
+                config.output_filename)
             if is_network_path(final_output):
                 if self._stage_dir is None:
                     self._stage_dir = tempfile.mkdtemp(prefix="fnt_trim_")
@@ -330,6 +333,7 @@ class BatchTrimWorker(QThread):
                     self._stage_dir, "out_" + config.output_filename)
             else:
                 output_file = final_output
+                os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
 
             # Build FFmpeg command
             # -hwaccel none: force software decoding to avoid GPU memory
@@ -501,6 +505,9 @@ class BatchTrimWorker(QThread):
                             if len(parts) > 1:
                                 frame_str = parts[1].split()[0]
                                 final_frame_count = int(frame_str)
+                                if expected_frames > 0:
+                                    self.progress.emit(video_idx, min(100, int(
+                                        100 * final_frame_count / expected_frames)))
                         except:
                             pass
             
@@ -2362,7 +2369,31 @@ class VideoTrimTool(QMainWindow):
         clip_config.fps = config.fps
         clip_config.total_duration = config.total_duration
         
-        # Add to queue
+        self._append_to_queue(clip_config)
+
+        # Reset output filename to default (indicates new clip from same video)
+        base_name = os.path.splitext(os.path.basename(config.video_path))[0]
+        ext = '.gif' if is_gif else '.mp4'
+        config.output_filename = f"{base_name}_trimmed{ext}"
+        self.output_filename.setText(f"{base_name}_trimmed")
+
+        # DON'T auto-advance to next video - user can make multiple clips from same video
+        # Crop stays applied for next clip
+
+    def queue_clip(self, video_path: str, start: float, stop: float,
+                   name: str, output_dir: Optional[str] = None) -> VideoTrimConfig:
+        """Queue one clip, ``start``..``stop`` seconds of ``video_path``, written
+        as ``name`` (.mp4 added) to ``output_dir`` (default: the video's folder).
+        No crop, stabilisation or GIF. Used by ``--clips``; raises ValueError
+        when the video cannot be read or the times do not fit it."""
+        clip = make_clip_config(video_path, start, stop, name, output_dir)
+        self.add_video_to_list(clip.video_path)
+        self._append_to_queue(clip)
+        return clip
+
+    def _append_to_queue(self, clip_config: VideoTrimConfig):
+        """Add a ready clip to the processing queue and its table."""
+        output_filename = clip_config.output_filename
         self.processing_queue.append(clip_config)
 
         extras = []
@@ -2415,26 +2446,17 @@ class VideoTrimTool(QMainWindow):
         self.queue_table.setItem(row_position, 2, duration_item)
         
         # Origin Video (read-only; full path on hover)
-        origin_video = os.path.basename(config.video_path)
+        origin_video = os.path.basename(clip_config.video_path)
         origin_item = QTableWidgetItem(origin_video)
         origin_item.setFlags(origin_item.flags() & ~Qt.ItemIsEditable)
-        origin_item.setToolTip(config.video_path)
+        origin_item.setToolTip(clip_config.video_path)
         self.queue_table.setItem(row_position, 3, origin_item)
-        
+
         # Re-enable signals
         self.queue_table.blockSignals(False)
-        
-        self.update_queue_status()
-        
-        # Reset output filename to default (indicates new clip from same video)
-        base_name = os.path.splitext(os.path.basename(config.video_path))[0]
-        ext = '.gif' if is_gif else '.mp4'
-        config.output_filename = f"{base_name}_trimmed{ext}"
-        self.output_filename.setText(f"{base_name}_trimmed")
 
-        # DON'T auto-advance to next video - user can make multiple clips from same video
-        # Crop stays applied for next clip
-    
+        self.update_queue_status()
+
     def remove_clip_from_queue(self, row):
         """Remove a clip from the queue by row index"""
         if 0 <= row < len(self.processing_queue):
@@ -2641,6 +2663,11 @@ class VideoTrimTool(QMainWindow):
             i for i, ok in enumerate(self._batch_results) if not ok]
 
         if success:
+            if getattr(self, "_quit_when_done", False):
+                # Started with --quit-when-done: close instead of waiting on a
+                # dialog (a batch with failures stays up, below).
+                QTimer.singleShot(1500, self.close)
+                return
             # Everything passed — just clear and confirm.
             QMessageBox.information(self, "Success", message)
             self.processing_queue = []
@@ -2732,5 +2759,345 @@ def video_trim():
     return window
 
 
+def parse_time(text) -> float:
+    """Seconds from ``"95.5"``, ``"1:35.5"`` or ``"0:01:35.5"``."""
+    parts = str(text).strip().split(":")
+    if not 1 <= len(parts) <= 3 or not parts[-1]:
+        raise ValueError(f"not a time: {text!r}")
+    secs = 0.0
+    for p in parts:
+        secs = secs * 60 + float(p)
+    return secs
+
+
+def read_clip_list(path: str) -> List[dict]:
+    """Clips from a CSV with columns ``video, start, stop, name`` and optionally
+    ``output_dir``. Times are seconds into the video (or H:MM:SS); a relative
+    video or output_dir is taken from the CSV's folder."""
+    import csv
+    base = os.path.dirname(os.path.abspath(path))
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    clips = []
+    for i, r in enumerate(rows, start=2):
+        r = {(k or "").strip().lower(): (v or "").strip() for k, v in r.items()}
+        missing = [c for c in ("video", "start", "stop", "name") if not r.get(c)]
+        if missing:
+            raise ValueError(f"{path} line {i}: no {', '.join(missing)}")
+        out_dir = r.get("output_dir") or None
+        clips.append({
+            "video": os.path.join(base, r["video"]),
+            "start": parse_time(r["start"]),
+            "stop": parse_time(r["stop"]),
+            "name": r["name"],
+            "output_dir": os.path.join(base, out_dir) if out_dir else None,
+        })
+    return clips
+
+
+def make_clip_config(video_path: str, start: float, stop: float, name: str,
+                     output_dir: Optional[str] = None) -> VideoTrimConfig:
+    """A ready-to-cut clip, ``start``..``stop`` s of ``video_path``, written as
+    ``name`` (.mp4 added) to ``output_dir`` (default: the video's folder). No
+    crop, stabilisation or GIF. ValueError when the video cannot be read or
+    the times do not fit it."""
+    video_path = os.path.abspath(video_path)
+    cap = cv2.VideoCapture(video_path)
+    try:
+        if not cap.isOpened():
+            raise ValueError(f"cannot open {video_path}")
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        if not fps or fps <= 0 or fps != fps:
+            fps = 30.0
+        frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    finally:
+        cap.release()
+    total = frames / fps
+    if not (0 <= start < stop) or start >= total:
+        raise ValueError(f"{name}: {start:g}-{stop:g} s does not fit "
+                         f"{os.path.basename(video_path)} ({total:.1f} s)")
+    clip = VideoTrimConfig(video_path)
+    clip.start_time = float(start)
+    clip.stop_time = float(stop)
+    clip.duration = min(float(stop), total) - float(start)
+    clip.output_filename = VideoTrimTool._with_extension(name, '.mp4')
+    clip.output_dir = os.path.abspath(output_dir) if output_dir else None
+    clip.configured = True
+    clip.width, clip.height, clip.fps, clip.total_duration = width, height, fps, total
+    return clip
+
+
+def clips_from_csv(path: str) -> List[VideoTrimConfig]:
+    """Every clip of a ``--clips`` CSV, checked against its video."""
+    return [make_clip_config(c["video"], c["start"], c["stop"], c["name"], c["output_dir"])
+            for c in read_clip_list(path)]
+
+
+def _hms(seconds: float) -> str:
+    s = int(round(max(0.0, seconds)))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+class TrimProgressWindow(QWidget):
+    """A small window that cuts a list of clips and shows only their progress:
+    a row per clip (status, bar, detail) and a bar for the batch, with the
+    speed and time left. Used by ``--clips CSV --start``; the full tool is not
+    opened. Closes itself a few seconds after a batch with no failures; one
+    with failures stays up. Closing it stops the batch."""
+
+    CLOSE_AFTER_MS = 8000
+    COLOURS = {"waiting": "#777777", "cutting": "#0078d4", "done": "#4caf50",
+               "failed": "#ef5350", "stopped": "#ef5350"}
+
+    def __init__(self, clips: List[VideoTrimConfig], title: str = "Video Trim"):
+        super().__init__()
+        self.clips = clips
+        self.title = title
+        self.setWindowTitle(title)
+        self.state = ["waiting"] * len(clips)
+        self.pct = [0] * len(clips)
+        self.t_start = {}
+        self.t_done = {}
+        self.ok = None
+        self.worker = None
+        self._done_s = 0.0          # clip seconds finished
+        self._busy_s = 0.0          # wall seconds spent on them
+
+        lay = QVBoxLayout(self)
+        self.head = QLabel()
+        self.head.setStyleSheet("font-size: 14px; font-weight: bold;")
+        self.total = QProgressBar()
+        self.total.setRange(0, 1000)
+        self.table = QTableWidget(len(clips), 4)
+        self.table.setHorizontalHeaderLabels(["Clip", "Status", "Progress", "Detail"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionMode(QTableWidget.NoSelection)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.Fixed)
+        self.table.setColumnWidth(2, 200)
+        hdr.setSectionResizeMode(3, QHeaderView.Stretch)
+        self.bars = []
+        for i, c in enumerate(clips):
+            it = QTableWidgetItem(c.output_filename)
+            it.setToolTip(f"{c.video_path}\n{c.start_time:g}-{c.start_time + c.duration:g} s"
+                          f" -> {c.output_dir or os.path.dirname(c.video_path)}")
+            self.table.setItem(i, 0, it)
+            self.table.setItem(i, 1, QTableWidgetItem(""))
+            b = QProgressBar()
+            b.setRange(0, 100)
+            self.bars.append(b)
+            self.table.setCellWidget(i, 2, b)
+            self.table.setItem(i, 3, QTableWidgetItem(_hms(c.duration) + " of video"))
+        self.foot = QLabel()
+        self.foot.setStyleSheet("color: #999999;")
+        self.foot.setWordWrap(True)
+        lay.addWidget(self.head)
+        lay.addWidget(self.total)
+        lay.addWidget(self.table, 1)
+        lay.addWidget(self.foot)
+        self.resize(900, min(150 + 32 * len(clips), 800))
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._refresh)
+        self._refresh()
+
+    # -------------------------------------------------------------- running
+    def start(self):
+        if find_ffmpeg() is None:
+            self.foot.setText("FFmpeg was not found on PATH; nothing was cut.")
+            self.ok = False
+            self._refresh()
+            return
+        self.worker = BatchTrimWorker(self.clips)
+        self.worker.progress.connect(self._on_progress)
+        self.worker.video_finished.connect(self._on_clip_finished)
+        self.worker.all_finished.connect(self._on_all_finished)
+        self.worker.session_message.connect(self._on_message)
+        self.worker.start()
+        self._timer.start(1000)
+
+    def _current(self):
+        return next((i for i, s in enumerate(self.state) if s == "cutting"), None)
+
+    def _on_progress(self, idx, pct):
+        if self.state[idx] != "cutting":
+            self.state[idx] = "cutting"
+            self.t_start[idx] = time.time()
+        self.pct[idx] = pct
+
+    def _on_message(self, msg, level):
+        print(msg, flush=True)
+        if msg.startswith("[") and "Trimming" in msg:          # "[k/N] Trimming name (...)"
+            try:
+                idx = int(msg[1:msg.index("/")]) - 1
+                self.state[idx] = "cutting"
+                self.t_start[idx] = time.time()
+            except ValueError:
+                pass
+        cur = self._current()
+        if cur is not None and ("Staging" in msg or "Retry" in msg):
+            self.table.item(cur, 3).setText(msg)
+
+    def _on_clip_finished(self, idx, ok, _msg):
+        self.state[idx] = "done" if ok else "failed"
+        self.pct[idx] = 100 if ok else self.pct[idx]
+        if ok and idx in self.t_start:
+            self._done_s += self.clips[idx].duration
+            self._busy_s += time.time() - self.t_start[idx]
+        self.t_done[idx] = time.time()
+
+    def _on_all_finished(self, ok, summary):
+        self._timer.stop()
+        for i, s in enumerate(self.state):
+            if s in ("waiting", "cutting"):
+                self.state[i] = "stopped"
+        self.ok = ok and all(s == "done" for s in self.state)
+        self.summary = summary
+        self._refresh()
+        if self.ok:
+            QTimer.singleShot(self.CLOSE_AFTER_MS, self.close)
+
+    # -------------------------------------------------------------- display
+    def _speed(self):
+        """Clip seconds cut per wall second, from finished clips and the one running."""
+        done_s, busy_s = self._done_s, self._busy_s
+        cur = self._current()
+        if cur is not None and cur in self.t_start:
+            done_s += self.clips[cur].duration * self.pct[cur] / 100
+            busy_s += time.time() - self.t_start[cur]
+        return done_s / busy_s if busy_s > 5 and done_s > 0 else None
+
+    def _refresh(self):
+        total_s = sum(c.duration for c in self.clips) or 1.0
+        cut_s = sum(c.duration * p / 100 for c, p in zip(self.clips, self.pct))
+        n_done = sum(s == "done" for s in self.state)
+        n_failed = sum(s in ("failed", "stopped") for s in self.state)
+        speed = self._speed()
+        self.total.setValue(int(1000 * cut_s / total_s))
+        self.total.setFormat(f"{n_done} of {len(self.clips)} clips · {cut_s / total_s:.0%} of the video")
+        if self.ok is None:
+            left = f" · about {_hms((total_s - cut_s) / speed)} left" if speed else ""
+            sp = f" · {speed:.1f}x real time" if speed else ""
+            self.head.setText(f"Cutting {len(self.clips)} clip(s): {n_done} done" + sp + left)
+            self.setWindowTitle(f"{self.title} — {n_done}/{len(self.clips)}")
+        elif self.ok:
+            self.head.setText(f"All {len(self.clips)} clip(s) written · closing")
+            self.setWindowTitle(f"{self.title} — done")
+        else:
+            self.head.setText(f"{n_done} of {len(self.clips)} clip(s) written, {n_failed} failed")
+            self.setWindowTitle(f"{self.title} — {n_failed} failed")
+        for i, c in enumerate(self.clips):
+            st = self.table.item(i, 1)
+            st.setText(self.state[i])
+            st.setForeground(QColor(self.COLOURS.get(self.state[i], "#dddddd")))
+            self.bars[i].setValue(self.pct[i])
+            if self.state[i] == "cutting" and i in self.t_start and self.pct[i] > 0:
+                el = time.time() - self.t_start[i]
+                rate = c.duration * self.pct[i] / 100 / max(el, 1e-6)
+                self.table.item(i, 3).setText(
+                    f"{rate:.1f}x real time · {_hms(c.duration * (100 - self.pct[i]) / 100 / rate)} left")
+            elif self.state[i] == "done" and i in self.t_start:
+                el = self.t_done.get(i, time.time()) - self.t_start[i]
+                self.table.item(i, 3).setText(
+                    f"{_hms(c.duration)} of video in {_hms(el)} -> "
+                    f"{c.output_dir or os.path.dirname(c.video_path)}")
+            elif self.state[i] == "failed":
+                self.table.item(i, 3).setText("failed: see the messages printed by the run")
+        if self.ok is None:
+            self.foot.setText(f"updated {datetime.datetime.now():%H:%M:%S} · H.264 CRF 18 · "
+                              "closing this window stops the batch")
+        elif self.ok:
+            self.foot.setText("This window closes by itself.")
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.cancel()
+            self.worker.wait(10000)
+        event.accept()
+
+
+def _launch_parser():
+    """``--clips CSV`` queues the clips listed in CSV; ``--start`` then cuts
+    them in a small progress window (or in the full tool with
+    ``--full-window``), so a dictated or queued run still shows its progress
+    on screen."""
+    import argparse
+    p = argparse.ArgumentParser(prog="video-trim", description="FNT Video Trim and Crop.")
+    p.add_argument("--clips", metavar="CSV",
+                   help="CSV of clips to queue: video, start, stop, name "
+                        "[, output_dir]. Times in seconds (or H:MM:SS).")
+    p.add_argument("--start", action="store_true",
+                   help="Cut the clips at once (needs --clips), showing only a "
+                        "progress window that closes itself when every clip is written.")
+    p.add_argument("--full-window", action="store_true",
+                   help="With --start, run the batch in the full Video Trim and Crop "
+                        "window instead of the progress window.")
+    p.add_argument("--quit-when-done", action="store_true",
+                   help="Full window: close it when every clip is written "
+                        "(a batch with failures stays up). The progress window always does.")
+    return p
+
+
+def apply_launch_args(window, args) -> None:
+    """Queue ``args.clips`` in ``window``; start if ``args.start``. A clip list
+    that cannot be read stops the launch with the reason."""
+    window._quit_when_done = bool(getattr(args, "quit_when_done", False))
+    if not getattr(args, "clips", None):
+        return
+    try:
+        for c in read_clip_list(args.clips):
+            window.queue_clip(c["video"], c["start"], c["stop"], c["name"], c["output_dir"])
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"--clips: {e}")
+    window.log_session(f"Queued {len(window.processing_queue)} clip(s) from {args.clips}")
+    if args.start and window.processing_queue:
+        QTimer.singleShot(500, window.start_batch_processing)
+
+
+def progress_window_for(args) -> Optional["TrimProgressWindow"]:
+    """The progress window a launch asks for (``--clips CSV --start``, not
+    ``--full-window``), or None when the full tool should open. SystemExit
+    with the reason when the clip list cannot be used."""
+    if not (getattr(args, "clips", None) and args.start and not args.full_window):
+        return None
+    try:
+        clips = clips_from_csv(args.clips)
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"--clips: {e}")
+    if not clips:
+        raise SystemExit(f"--clips: no clips in {args.clips}")
+    return TrimProgressWindow(clips, f"Video Trim — {os.path.basename(args.clips)}")
+
+
+def main(argv=None):
+    args, qt_args = _launch_parser().parse_known_args(
+        sys.argv[1:] if argv is None else argv)
+    app = QApplication.instance() or QApplication([sys.argv[0]] + qt_args)
+    try:
+        win = progress_window_for(args)
+    except SystemExit as e:
+        # Started without a console (pythonw, a queue): say why on screen too.
+        print(e, file=sys.stderr)
+        QMessageBox.critical(None, "Video Trim", str(e))
+        raise
+    if win is not None:
+        try:
+            from fnt.theme import apply_dark_theme   # as the Camera Grid progress window
+            apply_dark_theme(app)
+        except Exception:
+            pass
+        win.show()
+        QTimer.singleShot(300, win.start)
+        sys.exit(app.exec_())
+    window = VideoTrimTool()
+    window.show()
+    apply_launch_args(window, args)
+    sys.exit(app.exec_())
+
+
 if __name__ == "__main__":
-    video_trim()
+    main()

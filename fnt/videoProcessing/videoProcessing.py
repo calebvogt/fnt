@@ -2530,6 +2530,14 @@ class VideoProcessingGUI(QMainWindow):
         self.log_message(f"\\n{'✅' if success else '❌'} {message}")
 
         user_stopped = getattr(self, "_user_stopped", False)
+        clean = success and "failed" not in message.lower()
+
+        # Started with --quit-when-done: a clean run closes the window instead
+        # of waiting on a dialog; failures and stops stay up to be read.
+        if clean and not user_stopped and getattr(self, "_quit_when_done", False):
+            self.worker = None
+            QTimer.singleShot(1500, self.close)
+            return
 
         # Show completion dialog
         if user_stopped:
@@ -2592,6 +2600,9 @@ def _launch_parser():
                         "parallel without taking the same file.")
     p.add_argument("--no-stream-copy", action="store_true",
                    help="Re-encode every video, also those that could be copied as they are.")
+    p.add_argument("--quit-when-done", action="store_true",
+                   help="Close the window when the run ends with no failures "
+                        "(a failed or stopped run stays up).")
     return p
 
 
@@ -2612,6 +2623,7 @@ def apply_launch_args(window, args) -> None:
                              + ", ".join(t.split()[0] for t in items))
         window.codec_combo.setCurrentText(match[0])
     window._auto_skip_existing = bool(getattr(args, 'skip_existing', False))
+    window._quit_when_done = bool(getattr(args, 'quit_when_done', False))
     if getattr(args, 'no_stream_copy', False):
         window.stream_copy_check.setChecked(False)
     for d in args.input_dir:

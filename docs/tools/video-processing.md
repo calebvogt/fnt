@@ -49,6 +49,16 @@ python -m fnt.videoProcessing.avi_recovery "path/to/damaged.avi"
 
 `--map-only` reports how much survives without writing anything; `--reference <intact.avi>` names the recording to borrow header settings from. H.264 and HEVC recordings are supported. Burned-in `.smi` timestamps are not added to a rebuilt video, but these cameras burn their own clock into the picture.
 
+### Starting a run from the command line
+
+The window can be started with its folders already chosen, and started, so a run can be queued or dictated and still shows its progress on screen:
+
+```bash
+python -m fnt.videoProcessing.videoProcessing --input-dir "path/to/raw" --start --quit-when-done
+```
+
+`--input-dir` (repeatable) adds folders; `--start` presses Start with the window's default settings; `--quit-when-done` closes the window when the run ends with no failures (a run with failures, or one you stop, stays up). Also `--codec`, `--skip-existing`, `--shard K/N` and `--no-stream-copy` (`--help` lists them).
+
 ## Video Trim and Crop
 
 Interactive trimming and cropping with visual preview:
@@ -57,6 +67,20 @@ Interactive trimming and cropping with visual preview:
 - **Set start/stop times** or specify a duration
 - **Polygon crop regions** — draw arbitrary crop shapes on the preview frame
 - **Batch processing** — configure settings for multiple videos, then process all at once
+
+Clips can also be listed in a CSV and cut from the command line, with the window showing the batch's progress:
+
+```bash
+python -m fnt.videoProcessing.video_trim_pyqt --clips clips.csv --start
+```
+
+```text
+video,start,stop,name,output_dir
+intermediate/PostBFPT/VoleCosm_Camera8_20261106154500.mp4,177,686,T014_F9984_PostBFPT,2_PostBFPT
+intermediate/PostBFPT/VoleCosm_Camera8_20261106154500.mp4,806,1398,T014_F9953_PostBFPT,2_PostBFPT
+```
+
+`start` and `stop` are seconds into the video (or `H:MM:SS`); `.mp4` is added to `name`; `output_dir` is optional (default: the video's folder) and is created if needed; relative paths are taken from the CSV's folder. Clips are cut as from the window: H.264, CRF 18, no crop. With `--start` the clips are cut at once in a small progress window rather than the full tool: a row per clip (waiting, cutting, done or failed, its progress bar, speed and time left) and a bar for the batch with the speed and time left. It closes itself a few seconds after every clip is written; a batch with a failed clip stays up. Closing it stops the batch. `--full-window` runs the batch in the full Video Trim and Crop window instead (add `--quit-when-done` to close it at the end), and without `--start` the full window opens with the clips queued, to check or change before pressing Start. A clip that doesn't fit its video stops the launch with the reason. Cut from mp4s rather than recorder AVIs: seeking in these AVIs can land 10–20 s away from the time asked for, which in an mp4 it does not. Video PreProcessing turns an AVI into an mp4 in seconds when it can copy the video.
 
 ## Video Concatenation
 
