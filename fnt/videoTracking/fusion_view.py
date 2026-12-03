@@ -671,7 +671,7 @@ class ReviewWindow(QMainWindow):
         self.checks = {}
         for key, txt, on in (("masks", "Masks (outlines)", True), ("mask_fill", "Fill masks", False),
                              ("keypoints", "Keypoints", True), ("names", "Names", True),
-                             ("ghosts", "Hidden animals (ghosts)", True), ("counts", "Counts (seen + hidden, UWB)", True),
+                             ("exits", "Exits", True), ("ghosts", "Hidden animals (ghosts)", True), ("counts", "Counts (seen + hidden, UWB)", True),
                              ("track_tails", "Video tails", False), ("uwb", "UWB positions", True),
                              ("uwb_tails", "UWB tails", False), ("floor", "Floor map (video + UWB)", True),
                              ("legend", "Legend", True)):
