@@ -585,6 +585,8 @@ class Solver(QThread):
 class ReviewWindow(QMainWindow):
     def __init__(self, cfg_path: str):
         super().__init__()
+        from .mask_tracker_gui import DARK_STYLESHEET
+        self.setStyleSheet(DARK_STYLESHEET)                  # dark, as the other Mask Tracker windows
         self.cfg_path = cfg_path
         self.scene = Scene(cfg_path, "1080")
         self.player = Player({c: v["clip"] for c, v in self.scene.cams.items() if c in self.scene.cells},
