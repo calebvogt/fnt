@@ -96,15 +96,16 @@ def test_editor_accept_reject_and_next(folder):
     assert cv.states == ["ok", "pending", "pending"] and cv.sel == 1
     _key(w, Qt.Key_R)                                             # exit 2 rejected: gone
     assert len(cv.polys) == 2 and cv.sel == 1
-    _key(w, Qt.Key_Return)                                        # one still pending: saved, not checked
+    _key(w, Qt.Key_Space)                                         # one still pending: saved, not checked
     assert w.cur[1] == "CAM13"
     saved = load_exits(folder)["CAM14"]
     assert saved["source"] == "auto" and len(saved["exits"]) == 2
     assert [i.get("accepted", False) for i in saved["exit_info"]] == [True, False]
-    _key(w, Qt.Key_B)                                             # back: exit 1 still accepted
+    _key(w, Qt.Key_Space, Qt.ShiftModifier)                       # back: exit 1 still accepted
     assert w.cur[1] == "CAM14" and cv.states == ["ok", "pending"]
-    _key(w, Qt.Key_A, Qt.ShiftModifier)                           # all accepted
-    _key(w, Qt.Key_N)
+    _key(w, Qt.Key_E)                                             # mid-edit, A keeps the edit and accepts:
+    _key(w, Qt.Key_A)                                             # the last one, so saved and next camera
+    assert w.cur[1] == "CAM13" and cv.editing is None
     saved = load_exits(folder)["CAM14"]
     assert saved["source"] == "checked"
     assert saved["exits"] == [[list(p) for p in a], [list(p) for p in c]]

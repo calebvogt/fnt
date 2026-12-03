@@ -414,7 +414,7 @@ those at the top), and shows each camera's median frame.
 | Accept | **A** (**Shift+A**: every proposal on the camera) |
 | Reject | **R**, **D** or **Delete** |
 | Undo | **Ctrl+Z** |
-| Save, next camera / back | **Enter** or **N** / **B** |
+| Save, next camera / back | **Space** (or **Enter**, **N**) / **Shift+Space** (or **B**) |
 | Save and close | **Done** |
 
 A camera is saved as checked once no proposal on it is pending. The exits are
@@ -482,7 +482,10 @@ Review them in the exits window (`mask_tracker_cli exits`):
   arrivals and departures they hold.
 - Move or reshape one if needed, then press **A** to accept it (it turns green)
   or **R** to reject it (it is removed).
-- **Enter** saves the camera and opens the next one. A camera that still has
+- Deciding the last proposal on a camera saves it as checked and opens the
+  next camera. **A** and **R** work during a corner edit too: the edit is kept,
+  then the exit is decided.
+- **Space** saves the camera and opens the next one. A camera that still has
   pending proposals is saved with them pending.
 
 ### Counting through huddles

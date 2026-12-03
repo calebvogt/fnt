@@ -12,8 +12,9 @@ Mask Tracker labelling window (dark, same keys):
 - **Right-click** empty frame, or **Add exit**, to draw a new one: click its corners, **Enter** (or a click on the
   first corner, or a double-click) closes it, **Esc** drops it.
 - Wheel zooms, middle- or left-drag on empty frame pans, **+**/**-** zoom, **0** fits. **Ctrl+Z** undoes.
-- **Enter** (nothing being drawn or edited) or **N**: save and next camera; **B**: back. A camera is saved as
-  checked once no proposal on it is pending. **Done** saves and closes.
+- **Space** (also **Enter** or **N**): save and next camera; **Shift+Space** (or **B**): back. A camera is saved
+  as checked once no proposal on it is pending; deciding its last proposal (A, Shift+A or R, also mid-edit) saves
+  it and opens the next camera. **Done** saves and closes.
 """
 from __future__ import annotations
 
@@ -421,8 +422,8 @@ class ExitsWindow(QWidget):
                         "to add one, a corner to remove it; Enter keeps, Esc undoes")
         b_add = button("Add exit", self.canvas.start_draw, "Click the corners round an opening; Enter closes it")
         b_all = button("Accept all (Shift+A)", self.accept_all)
-        b_prev = button("Back (B)", lambda: self.step(-1))
-        b_next = button("Save, next camera (Enter / N)", lambda: self.step(1),
+        b_prev = button("Back (Shift+Space)", lambda: self.step(-1))
+        b_next = button("Save, next camera (Space)", lambda: self.step(1),
                         "Saves this camera (as checked once nothing on it is pending) and opens the next")
         b_done = button("Done (save and close)", self.close)
         hint = QLabel(
@@ -433,7 +434,8 @@ class ExitsWindow(QWidget):
             "it; Enter keeps, Esc undoes).<br>"
             "<b>Right-click</b> empty frame: add an exit (click corners, Enter closes, Esc drops).<br>"
             "Wheel zoom, drag empty frame to pan, <b>0</b> fit. <b>Ctrl+Z</b> undo.<br>"
-            "<b>Enter</b>/<b>N</b> save and next camera, <b>B</b> back.")
+            "<b>Space</b> save and next camera (also Enter, N), <b>Shift+Space</b> back (also B). Deciding "
+            "the last proposal on a camera opens the next one.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #999999; font-size: 11px;")
 
@@ -563,7 +565,7 @@ class ExitsWindow(QWidget):
         self.lbl.setText(f"<b>{self.label(key)}</b><br>{len(self.cameras[key])} videos; saved: {self._status(key)}"
                          + (" (edited)" if self._dirty else "")
                          + (f"<br><b>{n_pend} pending</b>" if n_pend else
-                            "<br>Nothing pending: Enter saves it as checked and opens the next camera."))
+                            "<br>Nothing pending: Space saves it as checked and opens the next camera."))
         self.exit_list.blockSignals(True)
         self.exit_list.clear()
         for i in range(len(c.polys)):
@@ -665,9 +667,14 @@ class ExitsWindow(QWidget):
     def _list_selected(self, row: int) -> None:
         self.canvas.select(row if row >= 0 else None)
 
-    def _next_pending(self) -> None:
+    def _next_pending(self, had_pending: bool = False) -> None:
+        """Select the next pending exit; when a decision just settled the camera's last one, save it and open the
+        next camera."""
         c = self.canvas
         pend = [i for i, st in enumerate(c.states) if st == "pending"]
+        if had_pending and not pend:
+            self.step(1)
+            return
         c.select(pend[0] if pend else None)
         self._refresh_info()
 
@@ -675,20 +682,21 @@ class ExitsWindow(QWidget):
         c = self.canvas
         if c.sel is None or c.states[c.sel] != "pending":
             return
+        c.finish_edit(keep=True)
         self._snapshot()
         c.states[c.sel] = "ok"
         self._dirty = True
-        self._next_pending()
+        self._next_pending(had_pending=True)
 
     def accept_all(self) -> None:
         c = self.canvas
         if "pending" not in c.states:
             return
+        c.finish_edit(keep=True)
         self._snapshot()
         c.states = ["ok"] * len(c.states)
         self._dirty = True
-        c.update()
-        self._refresh_info()
+        self._next_pending(had_pending=True)
 
     def reject_exit(self) -> None:
         c = self.canvas
@@ -697,13 +705,14 @@ class ExitsWindow(QWidget):
             return
         self._snapshot()
         c.finish_edit(keep=True)
+        was_pending = c.states[i] == "pending"
         del c.polys[i], c.states[i], c.labels[i]
         if i < len(self.info):
             del self.info[i]
         c.sel = None
         self._dirty = True
-        self._next_pending()
         c.update()
+        self._next_pending(had_pending=was_pending)
 
     def _menu(self, pos, i) -> None:
         c = self.canvas
@@ -763,9 +772,11 @@ class ExitsWindow(QWidget):
             c.update()
         elif k == Qt.Key_Z and mods & Qt.ControlModifier:
             self.undo()
-        elif k == Qt.Key_A and not busy:
+        elif k == Qt.Key_Space and not c.draw_mode:
+            self.step(-1 if mods & Qt.ShiftModifier else 1)
+        elif k == Qt.Key_A and not c.draw_mode:
             self.accept_all() if mods & Qt.ShiftModifier else self.accept_exit()
-        elif k in (Qt.Key_R, Qt.Key_D, Qt.Key_Delete) and not busy:
+        elif k in (Qt.Key_R, Qt.Key_D, Qt.Key_Delete) and not c.draw_mode:
             self.reject_exit()
         elif k == Qt.Key_E and not c.draw_mode:
             if c.editing is None:
