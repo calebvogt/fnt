@@ -97,6 +97,13 @@ def test_tracking_folders_never_count_as_videos(tracked, tmp_path):
     assert R.find_track_videos([str(tmp_path)]) == [video]
 
 
+def test_video_list_with_bom_keeps_first_video(tmp_path):
+    # PowerShell 5's Set-Content -Encoding utf8 starts the file with a BOM.
+    lst = tmp_path / "videos.txt"
+    lst.write_bytes("\ufeffC:/a/cam1.mp4\r\nC:/a/cam2.mp4\r\n".encode("utf-8"))
+    assert R.find_track_videos([str(lst)]) == ["C:/a/cam1.mp4", "C:/a/cam2.mp4"]
+
+
 # --- every Nth frame ------------------------------------------------------------
 
 def test_every_nth_frame_keeps_the_video_frame_numbers(monkeypatch, tmp_path):

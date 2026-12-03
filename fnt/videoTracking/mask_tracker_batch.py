@@ -280,7 +280,8 @@ def find_videos(items: Sequence[str]) -> List[str]:
             for root, _, files in os.walk(it):
                 out += [os.path.join(root, f) for f in sorted(files) if f.lower().endswith(VIDEO_EXTS)]
         elif it.lower().endswith(".txt"):
-            with open(it) as fh:
+            # utf-8-sig: Windows tools (PowerShell 5) start lists with a BOM.
+            with open(it, encoding="utf-8-sig") as fh:
                 out += [ln.strip() for ln in fh if ln.strip()]
         else:
             out.append(it)
