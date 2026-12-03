@@ -526,6 +526,39 @@ departure and nothing hides. In the `_MaskTracker` folder:
 - `count_events.csv`: arrivals and departures at the exits, and animals going
   into and coming out of hiding.
 
+#### With UWB (fusion)
+
+Video alone cannot tell an animal resting behind cover from one that slipped out
+unseen, for example behind a water tower next to an exit. Each such case adds a
+hidden animal that never goes. On VoleCosm VC-T015 (11/18) the four
+resource-zone cameras together held more than the trial's three voles 99% of
+the time. Their counts matched UWB on only 14–47% of seconds, although the
+animals in view alone matched on 68–99%.
+
+With UWB the count is held near the number of animals UWB puts in the camera's
+box:
+
+```bash
+python -m fnt.videoTracking.mtt_counts <tracked videos> --animals 3 \
+    --uwb <smoothed.csv> --zones <zone_definitions.csv> \
+    --zone-of RZ1_Cam1=Z1 RZ2_Cam2=Z2 ... --uwb-offset -9
+```
+
+- Each animal-second the count spends above UWB's costs 0.1; each second below
+  costs 0.02.
+- A hidden animal may leave unseen, or one arrive unseen into hiding, at a
+  cost of 1.5. So UWB must disagree for about 15 s before a hidden animal is
+  let go, and a vole resting out of sight stays counted while UWB still has it
+  in the box.
+- Those changes can happen every 5 s and wherever UWB's count changes. They are
+  listed in `count_events.csv` as `left unseen` and `arrived unseen`.
+- `counts.csv` gains a `presence` column with UWB's count.
+
+The video clock comes from the NVR segment names. `--uwb-offset` is UWB's clock
+minus the camera's: −9 s on VC-T015, from correlating counts.
+
+On VC-T015 11/18 the four cameras' counts now match UWB on 77–99% of seconds.
+
 ### Midline keypoints
 
 Keypoints along the body come from the masks themselves, with no keypoint

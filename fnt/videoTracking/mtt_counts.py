@@ -82,6 +82,12 @@ class CountSettings:
     # animal: animals side by side touch (one group, little more area than one curled-up
     # animal) but each keeps its own mask; the pieces of one animal split apart are smaller
     whole_frac: float = 0.6
+    # with a position system's count of the animals in the camera's space (UWB: ``presence``), per second:
+    w_presence_over: float = 0.1    # per animal-second the count (in view + hiding) is above it
+    w_presence_under: float = 0.02  # per animal-second below it (an animal hiding the video never saw come)
+    cost_unseen: float = 1.5        # a hiding animal leaving, or one arriving into hiding, unseen (so the
+                                    # position system must disagree ~15 s before a hidden animal is dropped)
+    presence_step_s: float = 5.0    # how often (s) a hiding animal may leave or arrive unseen
 
 
 # ------------------------------------------------------------------ inputs
@@ -371,8 +377,13 @@ def single_area(det: Detections, segs: List[Segment]) -> float:
 
 
 def solve_counts(det: Detections, segs: List[Segment], exits: Exits, cfg: CountSettings,
-                 log=print) -> Dict:
-    """One integer count per segment (step 3). Returns the solution and costs."""
+                 log=print, presence: Optional[np.ndarray] = None) -> Dict:
+    """One integer count per segment (step 3). Returns the solution and costs.
+
+    ``presence``: a position system's count of the animals in the camera's space for each second of the video
+    (index = video second; NaN where unknown). With it the count is held near it: hiding animals the video never
+    sees leave (an animal gone behind cover by an exit, then out) leave unseen when the position system says
+    they went, and the hidden count can't run up."""
     from scipy.optimize import Bounds, LinearConstraint, milp
     from scipy.sparse import lil_matrix
 
@@ -386,11 +397,28 @@ def solve_counts(det: Detections, segs: List[Segment], exits: Exits, cfg: CountS
     iU, iV = 3 * n_s + n_l, 4 * n_s + n_l
     # hiding: animals that went out of sight away from an exit, at each moment
     # some went in or came out (P[0]: hiding when the video starts)
-    hide_t = sorted({s.f1 + 0.5 for s in segs} | {float(s.f0) for s in segs})
+    use_presence = presence is not None and np.isfinite(np.asarray(presence, float)).any()
+    hide_t = {s.f1 + 0.5 for s in segs} | {float(s.f0) for s in segs}
+    if use_presence:
+        # also every few seconds, so a hiding animal can leave (unseen) when the position system says it went,
+        # not only when some track starts or ends
+        stepf = cfg.presence_step_s * fps
+        hide_t |= {float(f) + 0.25 for f in np.arange(stepf, det.last_frame, stepf)}
+        # and where the position system's count changes, so the intervals line up with it
+        pv = np.nan_to_num(np.asarray(presence, float), nan=-1.0)
+        hide_t |= {float(sec * fps) + 0.25 for sec in np.flatnonzero(np.diff(pv)) + 1
+                   if sec * fps < det.last_frame}
+    hide_t = sorted(hide_t)
     iP = 5 * n_s + n_l
-    n_var = iP + len(hide_t) + 1
+    K = len(hide_t)
+    # with a position system: per moment, hiding animals leaving (L) or arriving (A) unseen, and per interval
+    # after it, how far the count is above (E) or below (U) the position system's
+    iL, iA, iE, iU2 = iP + K + 1, iP + 2 * K + 1, iP + 3 * K + 1, iP + 4 * K + 1
+    n_var = iP + 5 * K + 1
     c = np.zeros(n_var)
     lo, hi = np.zeros(n_var), np.full(n_var, np.inf)
+    if not use_presence:
+        hi[iL:] = 0
     cap = cfg.animals if cfg.animals > 0 else 50
     hi[iN:iN + n_s] = cap
 
@@ -433,7 +461,10 @@ def solve_counts(det: Detections, segs: List[Segment], exits: Exits, cfg: CountS
             c[iV + i] = cfg.weight_over              # n above masks and area (underneath)
 
     c[iP] = cfg.cost_hidden_at_start
-    A = lil_matrix((4 * n_s + len(hide_t), n_var))
+    if use_presence:
+        c[iL:iL + K] = cfg.cost_unseen
+        c[iA:iA + K] = cfg.cost_unseen
+    A = lil_matrix((4 * n_s + K, n_var))
     lb, ub = [], []
     in_links: Dict[int, List[int]] = {}
     out_links: Dict[int, List[int]] = {}
@@ -475,8 +506,50 @@ def solve_counts(det: Detections, segs: List[Segment], exits: Exits, cfg: CountS
         A[r, iP + k - 1] = -1
         for var, sign in went.get(k, []):
             A[r, var] = sign
+        A[r, iL + k - 1] = 1                              # left unseen
+        A[r, iA + k - 1] = -1                             # arrived unseen
         lb.append(0); ub.append(0); r += 1
     cons = [LinearConstraint(A.tocsr(), np.array(lb, float), np.array(ub, float))]
+
+    pres_k = np.full(K, np.nan)
+    if use_presence:
+        # each interval between moments: the animals in view (segments then active) + hiding, against the
+        # position system's mean count over it; the deviations cost per animal-second
+        ends_at = [hide_t[k + 1] if k + 1 < K else det.last_frame + 1.0 for k in range(K)]
+        by_start = sorted(range(n_s), key=lambda i: segs[i].f0)
+        P = lil_matrix((2 * K, n_var))
+        plo, phi = [], []
+        active, j = [], 0
+        for k in range(K):
+            a, b_ = hide_t[k], ends_at[k]
+            mid = (a + b_) / 2
+            while j < n_s and segs[by_start[j]].f0 <= mid:
+                active.append(by_start[j])
+                j += 1
+            active = [i for i in active if segs[i].f1 + 0.5 >= mid]
+            s0 = int(a // fps)
+            s1 = max(int(b_ // fps), s0 + 1)              # the seconds the interval covers
+            win = presence[max(s0, 0):max(min(s1, len(presence)), max(s0, 0) + 1)] if len(presence) else []
+            win = np.asarray(win, float)
+            if not win.size or not np.isfinite(win).any():
+                P[2 * k, iE + k] = 1                      # no fixes here: rows that hold nothing
+                P[2 * k + 1, iU2 + k] = 1
+                plo += [0, 0]; phi += [np.inf, np.inf]
+                continue
+            u = float(np.nanmean(win))
+            pres_k[k] = u
+            dur = max((b_ - a) / fps, 0.0)
+            c[iE + k] = cfg.w_presence_over * dur
+            c[iU2 + k] = cfg.w_presence_under * dur
+            for i in active:
+                P[2 * k, iN + i] = 1
+                P[2 * k + 1, iN + i] = 1
+            P[2 * k, iP + k + 1] = 1
+            P[2 * k, iE + k] = -1                         # n + hiding - E <= u
+            P[2 * k + 1, iP + k + 1] = 1
+            P[2 * k + 1, iU2 + k] = 1                     # n + hiding + U >= u
+            plo += [-np.inf, u]; phi += [u, np.inf]
+        cons.append(LinearConstraint(P.tocsr(), np.array(plo, float), np.array(phi, float)))
 
     # never more than the trial's animals at once (checked where segments start)
     if cfg.animals > 0:
@@ -504,14 +577,15 @@ def solve_counts(det: Detections, segs: List[Segment], exits: Exits, cfg: CountS
         raise RuntimeError(f"count solve failed: {res.message}")
     x = np.round(res.x).astype(int)
     return dict(n=x[iN:iN + n_s], x=x[iX:iX + n_l], b=x[iB:iB + n_s], d=x[iD:iD + n_s],
-                hiding=x[iP:], hide_t=hide_t,
+                hiding=x[iP:iP + K + 1], hide_t=hide_t, unseen_left=x[iL:iL + K], unseen_arrived=x[iA:iA + K],
+                presence_k=pres_k,
                 links=links, start_kind=start_kind, end_kind=end_kind, look=look, single_area=one,
                 objective=float(res.fun))
 
 
 # ----------------------------------------------------------------- outputs
 def write_outputs(out_dir: str, det: Detections, segs: List[Segment], sol: Dict,
-                  cfg: CountSettings) -> Dict[str, str]:
+                  cfg: CountSettings, presence: Optional[np.ndarray] = None) -> Dict[str, str]:
     fps = det.fps
     n = sol["n"]
     seg_rows = []
@@ -546,6 +620,10 @@ def write_outputs(out_dir: str, det: Detections, segs: List[Segment], sol: Dict,
     cdf = pd.DataFrame(dict(frame=frames, time_s=np.round(frames / fps, 3), in_view=vis[frames],
                             hiding=hid[frames], in_space=vis[frames] + hid[frames],
                             groups=grp[frames], masks=msk[frames]))
+    if presence is not None:
+        sec = (frames / fps).astype(int)
+        ok = sec < len(presence)
+        cdf["presence"] = np.where(ok, np.asarray(presence, float)[np.minimum(sec, len(presence) - 1)], np.nan)
     ev = []
     for i, s in enumerate(segs):
         for what, k, fr, xy, kind in (("arrive", sol["b"][i], s.f0, s.xy0, sol["start_kind"][i]),
@@ -555,8 +633,15 @@ def write_outputs(out_dir: str, det: Detections, segs: List[Segment], sol: Dict,
                     what = "out of hiding" if what == "arrive" else "into hiding"
                 ev.append(dict(frame=fr, time_s=round(fr / fps, 2), event=what, animals=int(k), at=kind,
                                x=round(xy[0]), y=round(xy[1]), segment=s.id))
+    for k, t in enumerate(sol["hide_t"]):
+        for what, kk in (("left unseen", sol["unseen_left"][k]), ("arrived unseen", sol["unseen_arrived"][k])):
+            if kk:
+                fr = int(np.ceil(t))
+                ev.append(dict(frame=fr, time_s=round(fr / fps, 2), event=what, animals=int(kk), at="unseen",
+                               x=np.nan, y=np.nan, segment=-1))
     edf = pd.DataFrame(ev, columns=["frame", "time_s", "event", "animals", "at", "x", "y",
                                     "segment"]).sort_values("frame")
+    presence_note = sol.get("presence_note", "")
     paths = {k: os.path.join(out_dir, f) for k, f in
              (("counts", "counts.csv"), ("segments", "segments.csv"), ("events", "count_events.csv"))}
     cdf.to_csv(paths["counts"], index=False)
@@ -564,14 +649,18 @@ def write_outputs(out_dir: str, det: Detections, segs: List[Segment], sol: Dict,
     edf.to_csv(paths["events"], index=False)
     with open(os.path.join(out_dir, "counts_settings.json"), "w", encoding="utf-8") as fh:
         json.dump(dict(asdict(cfg), single_area_used=sol["single_area"], source=det.source,
-                       segments=len(segs), objective=sol["objective"]), fh, indent=2)
+                       segments=len(segs), objective=sol["objective"],
+                       presence=presence_note), fh, indent=2)
     return paths
 
 
 def count_video(target: str, cfg: Optional[CountSettings] = None, log=print,
-                exits: Optional[Exits] = None) -> Dict[str, str]:
+                exits: Optional[Exits] = None, presence: Optional[np.ndarray] = None,
+                presence_note: str = "") -> Dict[str, str]:
     """Count the animals of one tracked video (its path or its _MaskTracker
-    folder). The exits are its camera's in exits.json beside it (or ``exits``)."""
+    folder). The exits are its camera's in exits.json beside it (or ``exits``).
+    ``presence``: a position system's count of the animals in the camera's space for each second of the video
+    (see ``solve_counts``)."""
     cfg = cfg or CountSettings()
     out_dir = target if target.rstrip("\\/").endswith("_MaskTracker") else \
         os.path.splitext(target)[0] + "_MaskTracker"
@@ -590,8 +679,39 @@ def count_video(target: str, cfg: Optional[CountSettings] = None, log=print,
             f"step {det.step}, {'masks' if det.mask_cells else 'boxes'}, "
             f"exits {'drawn' if exits.drawn else 'not drawn (every start and end costs the same)'}")
     segs = build_segments(det, cfg, log=log)
-    sol = solve_counts(det, segs, exits, cfg, log=log)
-    return write_outputs(out_dir, det, segs, sol, cfg)
+    sol = solve_counts(det, segs, exits, cfg, log=log, presence=presence)
+    sol["presence_note"] = presence_note
+    return write_outputs(out_dir, det, segs, sol, cfg, presence)
+
+
+def presence_for_video(video: str, uwb: pd.DataFrame, box, offset_s: float = 0.0, margin: float = 0.10,
+                       cols: Optional[Dict[str, str]] = None, starts: Optional[Dict[str, float]] = None
+                       ) -> Optional[np.ndarray]:
+    """UWB animals inside ``box`` (x0, x1, y0, y1 metres) for each second of ``video``, by the video's clock from
+    its NVR segment name (UWB second = video clock second + ``offset_s``); None if the video can't be placed."""
+    import glob
+    from .mtt_exits_suggest import presence_per_second, video_starts
+    if starts is None:
+        d = os.path.dirname(os.path.abspath(video))
+        starts = video_starts(sorted(glob.glob(os.path.join(d, "*" + os.path.splitext(video)[1]))))
+    t0 = starts.get(os.path.basename(video))
+    if t0 is None:
+        return None
+    from .mtt_runs import output_dir_for
+    rs = os.path.join(output_dir_for(video), "run_settings.json")
+    n_s = 0
+    if os.path.exists(rs):
+        with open(rs, encoding="utf-8") as fh:
+            r = json.load(fh)
+        n_s = int(np.ceil((r.get("frames") or 0) / float(r.get("fps") or 30.0))) + 1
+    pres = presence_per_second(uwb, box, margin, cols)
+    if not n_s or not len(pres):
+        return None
+    first = int(t0 + offset_s)
+    out = np.array(pres.reindex(range(first, first + n_s)).fillna(0).to_numpy(float))      # a writable copy
+    # outside the fixes' span the count is unknown, not zero
+    out[(np.arange(first, first + n_s) < pres.index.min()) | (np.arange(first, first + n_s) > pres.index.max())] = np.nan
+    return out
 
 
 def main(argv=None) -> int:
@@ -599,10 +719,36 @@ def main(argv=None) -> int:
     p.add_argument("targets", nargs="+", help="Tracked videos or their _MaskTracker folders.")
     p.add_argument("--animals", type=int, default=0, help="Animals in the trial (a cap; 0: none).")
     p.add_argument("--min-score", type=float, default=CountSettings.min_score)
+    p.add_argument("--uwb", default=None, metavar="CSV",
+                   help="Position fixes (FNT UWB smoothed CSV): the count is held near the animals UWB puts in the "
+                        "camera's box, so a hidden animal that left unseen is let go.")
+    p.add_argument("--zones", default=None, metavar="CSV", help="With --uwb: box corners (zone_name, x, y).")
+    p.add_argument("--zone-of", dest="zone_of", nargs="+", default=[], metavar="CAMERA=ZONE",
+                   help="With --uwb: the box each camera films, by folder or camera name (e.g. RZ1_Cam1=Z1).")
+    p.add_argument("--uwb-offset", dest="uwb_offset", type=float, default=0.0, metavar="S",
+                   help="UWB second = video clock second + S.")
+    p.add_argument("--uwb-margin", dest="uwb_margin", type=float, default=0.10, metavar="M")
     a = p.parse_args(argv)
     cfg = CountSettings(animals=a.animals, min_score=a.min_score)
+    u = boxes = None
+    if a.uwb:
+        if not a.zones or not a.zone_of:
+            p.error("--uwb needs --zones and --zone-of")
+        u = pd.read_csv(a.uwb, usecols=["identity", "Timestamp", "smoothed_x", "smoothed_y"])
+        z = pd.read_csv(a.zones)
+        zones = {k: (g.x.min(), g.x.max(), g.y.min(), g.y.max()) for k, g in z.groupby("zone_name")}
+        boxes = {kv.split("=", 1)[0]: zones[kv.split("=", 1)[1]] for kv in a.zone_of}
     for t in a.targets:
-        count_video(t, cfg)
+        pres, note = None, ""
+        if u is not None:
+            from .frame_activity import camera_key
+            video = t[:-len("_MaskTracker")] + ".mp4" if t.rstrip("\\/").endswith("_MaskTracker") else t
+            box = boxes.get(os.path.basename(os.path.dirname(os.path.abspath(video)))) or \
+                boxes.get(camera_key(video)[1])
+            if box is not None:
+                pres = presence_for_video(video, u, box, a.uwb_offset, a.uwb_margin)
+                note = f"UWB {os.path.basename(a.uwb)}, box {box}, offset {a.uwb_offset:+g} s"
+        count_video(t, cfg, presence=pres, presence_note=note)
     return 0
 
 

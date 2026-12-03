@@ -90,6 +90,35 @@ def test_an_animal_lost_away_from_the_exits_is_hiding_not_gone(tmp_path):
     assert list(ev.event) == ["arrive", "into hiding", "out of hiding", "leave"]
 
 
+def test_a_position_system_lets_a_hidden_animal_leave_unseen(tmp_path):
+    rows = _animal(range(3, 20), 12, 300)                  # comes in, goes behind cover, never seen again
+    video = _write(tmp_path, rows, 400)                    # 40 s
+    c, ev = _count(video)                                  # video alone: hiding to the end
+    assert (c.loc[c.index >= 30, "hiding"] == 1).all()
+    gone = np.r_[np.ones(15), np.zeros(25)]                # UWB: in the box until 15 s, then gone
+    count_video(str(video), CountSettings(animals=4, gap_s=0.5), log=None, presence=gone)
+    out = video.parent / (video.stem + "_MaskTracker")
+    c = pd.read_csv(out / "counts.csv").set_index("frame")
+    ev = pd.read_csv(out / "count_events.csv")
+    assert (c.loc[30:140, "hiding"] == 1).all()            # still hidden while UWB has it in the box
+    assert (c.loc[c.index >= 160, "in_space"] == 0).all()  # gone once UWB says so
+    assert "left unseen" in set(ev.event)
+    assert c.loc[100, "presence"] == 1 and c.loc[300, "presence"] == 0
+
+
+def test_a_position_system_keeps_a_resting_animal_hidden(tmp_path):
+    rows = _animal(range(3, 20), 12, 300)                  # comes in and rests out of sight
+    rows += _animal(range(360, 390), 300, 12)              # out again 34 s later, leaves
+    video = _write(tmp_path, rows, 400)
+    pres = np.r_[np.ones(39), np.zeros(1)]
+    count_video(str(video), CountSettings(animals=4, gap_s=0.5), log=None, presence=pres)
+    out = video.parent / (video.stem + "_MaskTracker")
+    c = pd.read_csv(out / "counts.csv").set_index("frame")
+    ev = pd.read_csv(out / "count_events.csv")
+    assert (c.loc[30:350, "in_space"] == 1).all()
+    assert "left unseen" not in set(ev.event)
+
+
 def test_animals_side_by_side_each_with_its_own_mask_count_apart(tmp_path):
     rows = _animal(range(0, 30), 12, 300, y=40)            # a walker: one animal's mask size
     for f in range(40, 100):                               # two curled up side by side: each
