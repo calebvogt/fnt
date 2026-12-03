@@ -130,6 +130,28 @@ def test_a_correction_in_the_window_is_saved_and_held(tmp_path):
     shutil.rmtree(tmp_path / "names", ignore_errors=True)
 
 
+def test_a_jump_while_playing_plays_on_from_there_and_space_is_always_play(tmp_path):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtGui import QKeyEvent
+    from PyQt5.QtWidgets import QAbstractButton, QApplication
+    from fnt.videoTracking.fusion_view import ReviewWindow
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    w = ReviewWindow(_run(tmp_path))
+    w.show()
+    w.toggle_play()
+    w.timer.stop()                                        # ticks by hand
+    w.timeline.seek.emit(90)                              # a click on the timeline while playing
+    app.processEvents()
+    assert w.n == 90 and w.f0 == 90                       # the play clock starts again from there
+    w.t0 -= 0.5                                           # half a second later
+    w._tick()
+    assert w.n > 90
+    assert all(b.focusPolicy() == Qt.NoFocus for b in w.findChildren(QAbstractButton))
+    w.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Space, Qt.NoModifier))
+    assert not w.playing
+    w.close()
+
+
 def test_zooming_keeps_the_point_under_the_pointer_and_clicks_land_on_the_canvas():
     from PyQt5.QtCore import QPoint, QPointF
     from PyQt5.QtGui import QImage
