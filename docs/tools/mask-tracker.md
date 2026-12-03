@@ -398,12 +398,27 @@ In the Mask Tracker window, **Exits...** on the Inference tab's Video Queue
 opens the same window for the queued videos' folders (or a folder you pick
 when the queue is empty).
 
-The window lists every folder and camera, unchecked ones first (a `--focus`
-file of `folder/camera` lines puts those at the top), and shows each camera's
-median frame. Click the corners round each exit and close the outline as in the
-ROI editor; corners can be dragged and **Delete** removes an exit. **Space**
-confirms the camera as it is and moves on; **PgUp** / **PgDn** step through the
-list; **Done** (or **Esc**) saves and closes the window. The exits are saved per camera in `exits.json` in each video folder. A
+The window is dark and uses the labelling window's keys. It lists every folder
+and camera, unchecked ones first (a `--focus` file of `folder/camera` lines puts
+those at the top), and shows each camera's median frame.
+
+| Action | How |
+|---|---|
+| Select an exit | Click it |
+| Move an exit | Drag it |
+| Pan | Drag empty frame, or middle-drag |
+| Zoom | Wheel, or **+** / **-**; **0** fits |
+| Exit's menu (accept, reject, edit corners, grow, shrink) | Right-click the exit |
+| Edit corners | **E** or double-click. Drag a corner; right-click an edge to add one, or a corner to remove it. **Enter** keeps the edit, **Esc** undoes it |
+| Add an exit | Right-click empty frame, or **Add exit**. Click its corners; **Enter**, a click on the first corner or a double-click closes it, **Esc** drops it |
+| Accept | **A** (**Shift+A**: every proposal on the camera) |
+| Reject | **R**, **D** or **Delete** |
+| Undo | **Ctrl+Z** |
+| Save, next camera / back | **Enter** or **N** / **B** |
+| Save and close | **Done** |
+
+A camera is saved as checked once no proposal on it is pending. The exits are
+saved per camera in `exits.json` in each video folder. A
 fixed outline cannot follow an exit that moves (a tube that slides in its hole
 over a trial), so check those cameras across the trial. Cameras are told apart
 by the start of the video name (`CAM13_...`); recorder names that put the camera
@@ -465,11 +480,10 @@ Review them in the exits window (`mask_tracker_cli exits`):
 
 - Proposed exits are dashed yellow and listed with UWB's agreement and how many
   arrivals and departures they hold.
-- Drag corners to fix one, then press **A** to accept it (it turns green) or
-  **R** to reject it (it is removed).
-- Once the last proposal on a camera is decided, the camera is saved as checked
-  and the next one opens.
-- **Space** accepts every remaining proposal at once.
+- Move or reshape one if needed, then press **A** to accept it (it turns green)
+  or **R** to reject it (it is removed).
+- **Enter** saves the camera and opens the next one. A camera that still has
+  pending proposals is saved with them pending.
 
 ### Counting through huddles
 

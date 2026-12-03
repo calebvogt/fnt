@@ -52,83 +52,115 @@ def test_cameras_and_median(folder):
     assert abs(int(med.mean()) - 60) <= 3           # the bright clip is outvoted
 
 
-def test_editor_saves_drawn_and_confirmed(folder):
-    from PyQt5.QtCore import Qt
-    from PyQt5.QtGui import QKeyEvent
+def _window(folder, **kw):
     from PyQt5.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])  # noqa: F841
+    global _APP
+    _APP = QApplication.instance() or QApplication([])    # kept: a QApplication that goes deletes its widgets
     from fnt.videoTracking.mtt_exits_editor import ExitsWindow
-    save_camera_exits(folder, "CAM14", [[(5, 5), (9, 5), (9, 9)]], (64, 48), "auto", score=0.4)
     cams = cameras_in([folder])
-    w = ExitsWindow(cams, focus=["T001/CAM14"])
-    assert [k[1] for k in w.keys] == ["CAM14", "CAM13"]         # focus first
+    w = ExitsWindow(cams, **kw)
     for k in w.keys:                                              # load frames synchronously
         w._on_loaded((k, median_frame(cams[k])))
-    w.list.setCurrentRow(0)
-    w.confirm_next()                                              # CAM14 right as it is
-    assert load_exits(folder)["CAM14"] == {"exits": [[[5, 5], [9, 5], [9, 9]]],
-                                           "frame_size": [64, 48], "source": "checked",
-                                           "score": 0.4}
-    assert w.cur[1] == "CAM13"
-    w.canvas._points = [(10, 10), (20, 10), (20, 20), (10, 20)]
-    w.canvas.close_outline()                                      # drawn on CAM13
-    w.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_PageUp, Qt.NoModifier))
-    assert load_exits(folder)["CAM13"]["exits"] == [[[10, 10], [20, 10], [20, 20], [10, 20]]]
-    assert w.cur[1] == "CAM14"
-    w.close()
+    w.resize(900, 600)
+    w.show()
+    return w
 
 
-def test_editor_accept_reject_proposals(folder):
+def _drag(cv, a, b):
+    """Left-drag on the canvas from a to b (widget points); QTest.mouseMove sends nothing offscreen."""
+    from PyQt5.QtCore import QEvent, QPointF, Qt
+    from PyQt5.QtGui import QMouseEvent
+    from PyQt5.QtWidgets import QApplication
+    for kind, pt, btns in ((QEvent.MouseButtonPress, a, Qt.LeftButton), (QEvent.MouseMove, b, Qt.LeftButton),
+                           (QEvent.MouseButtonRelease, b, Qt.NoButton)):
+        QApplication.sendEvent(cv, QMouseEvent(kind, QPointF(pt), Qt.LeftButton, btns, Qt.NoModifier))
+
+
+def _key(w, k, mods=None):
     from PyQt5.QtCore import Qt
     from PyQt5.QtGui import QKeyEvent
-    from PyQt5.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])  # noqa: F841
-    from fnt.videoTracking.mtt_exits_editor import ExitsWindow
+    w.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, k, mods if mods is not None else Qt.NoModifier))
+
+
+def test_editor_accept_reject_and_next(folder):
+    from PyQt5.QtCore import Qt
     a, b, c = [(1, 1), (5, 1), (5, 5)], [(20, 20), (30, 20), (30, 30)], [(40, 5), (50, 5), (50, 15)]
     save_camera_exits(folder, "CAM14", [a, b, c], (64, 48), "auto", score=0.8,
                       exit_info=[{"agree": 0.7, "events": 50}, {"agree": 0.2, "events": 9}, {"agree": 0.5}])
-    cams = cameras_in([folder])
-    w = ExitsWindow(cams, focus=["T001/CAM14"])
-    for k in w.keys:
-        w._on_loaded((k, median_frame(cams[k])))
-    assert w.canvas.states == ["pending"] * 3
-    assert "UWB agrees 70%" in w.exit_list.item(0).text() and w.exit_list.currentRow() == 0
-    key = lambda k: w.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, k, Qt.NoModifier))
-    key(Qt.Key_A)                                                 # exit 1 accepted
-    assert w.canvas.states == ["ok", "pending", "pending"] and w.exit_list.currentRow() == 1
-    key(Qt.Key_R)                                                 # exit 2 rejected: gone
-    assert len(w.canvas.exits()) == 2 and w.cur[1] == "CAM14"
-    key(Qt.Key_A)                                                 # the last one: camera checked, next camera
+    w = _window(folder, focus=["T001/CAM14"])
+    assert [k[1] for k in w.keys] == ["CAM14", "CAM13"]         # focus first
+    cv = w.canvas
+    assert cv.states == ["pending"] * 3 and cv.sel == 0
+    assert "UWB agrees 70%" in w.exit_list.item(0).text()
+    _key(w, Qt.Key_A)                                             # exit 1 accepted, exit 2 selected
+    assert cv.states == ["ok", "pending", "pending"] and cv.sel == 1
+    _key(w, Qt.Key_R)                                             # exit 2 rejected: gone
+    assert len(cv.polys) == 2 and cv.sel == 1
+    _key(w, Qt.Key_Return)                                        # one still pending: saved, not checked
     assert w.cur[1] == "CAM13"
     saved = load_exits(folder)["CAM14"]
-    assert saved["source"] == "checked" and saved["exits"] == [[list(p) for p in a], [list(p) for p in c]]
+    assert saved["source"] == "auto" and len(saved["exits"]) == 2
+    assert [i.get("accepted", False) for i in saved["exit_info"]] == [True, False]
+    _key(w, Qt.Key_B)                                             # back: exit 1 still accepted
+    assert w.cur[1] == "CAM14" and cv.states == ["ok", "pending"]
+    _key(w, Qt.Key_A, Qt.ShiftModifier)                           # all accepted
+    _key(w, Qt.Key_N)
+    saved = load_exits(folder)["CAM14"]
+    assert saved["source"] == "checked"
+    assert saved["exits"] == [[list(p) for p in a], [list(p) for p in c]]
     assert [i.get("agree") for i in saved["exit_info"]] == [0.7, 0.5]
+    assert not any("accepted" in i for i in saved["exit_info"])
     w.close()
 
 
-def test_editor_done_and_esc_save_and_close(folder):
-    from PyQt5.QtCore import Qt
-    from PyQt5.QtGui import QKeyEvent
-    from PyQt5.QtWidgets import QApplication, QPushButton
-    app = QApplication.instance() or QApplication([])  # noqa: F841
-    from fnt.videoTracking.mtt_exits_editor import ExitsWindow
-    cams = cameras_in([folder])
-    w = ExitsWindow(cams)
-    for k in w.keys:
-        w._on_loaded((k, median_frame(cams[k])))
-    w.show()
-    w.canvas._points = [(1, 1), (9, 1), (9, 9)]
-    w.canvas.close_outline()
+def test_editor_move_edit_undo(folder):
+    from PyQt5.QtCore import QPoint, Qt
+    save_camera_exits(folder, "CAM14", [[(10, 10), (30, 10), (30, 30), (10, 30)]], (64, 48), "auto")
+    w = _window(folder, focus=["T001/CAM14"])
+    cv = w.canvas
+    at = lambda x, y: QPoint(*[int(round(v)) for v in cv.to_widget(x, y)])
+    # drag the exit's body: the whole shape moves
+    _drag(cv, at(20, 20), at(25, 22))
+    p = np.array(cv.polys[0])
+    assert np.allclose(p.min(axis=0), (15, 12), atol=0.5) and np.allclose(p.max(axis=0), (35, 32), atol=0.5)
+    # edit corners: drag one
+    _key(w, Qt.Key_E)
+    assert cv.editing == 0
+    _drag(cv, at(35, 32), at(40, 40))
+    assert np.allclose(cv.polys[0][2], (40, 40), atol=0.5)
+    _key(w, Qt.Key_Escape)                                        # Esc undoes the corner edit
+    assert cv.editing is None and np.allclose(cv.polys[0][2], (35, 32), atol=0.5)
+    cv.scale_exit(0, 2.0)                                         # grow (the right-click menu's action)
+    assert np.ptp(np.array(cv.polys[0])[:, 0]) == pytest.approx(40, abs=0.5)
+    _key(w, Qt.Key_Z, Qt.ControlModifier)                         # undo the grow
+    _key(w, Qt.Key_Z, Qt.ControlModifier)                         # and the move
+    assert np.allclose(np.array(cv.polys[0]).min(axis=0), (10, 10), atol=0.5)
+    w.close()
+
+
+def test_editor_draw_new_and_done(folder):
+    from PyQt5.QtCore import QPoint, Qt
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QPushButton
+    w = _window(folder)
+    cv = w.canvas
+    cam = w.cur[1]
+    at = lambda x, y: QPoint(*[int(round(v)) for v in cv.to_widget(x, y)])
+    cv.start_draw()
+    for x, y in ((2, 2), (12, 2), (12, 12)):
+        QTest.mouseClick(cv, Qt.LeftButton, Qt.NoModifier, at(x, y))
+    _key(w, Qt.Key_Return)                                        # closes the outline
+    assert len(cv.polys) == 1 and cv.states == ["ok"] and not cv.draw_mode
+    cv.start_draw()
+    QTest.mouseClick(cv, Qt.LeftButton, Qt.NoModifier, at(30, 30))
+    _key(w, Qt.Key_Escape)                                        # drops an outline in progress
+    assert len(cv.polys) == 1 and not cv.draw_mode
+    assert w.isVisible()                                          # Esc never closes the window
     done = [b for b in w.findChildren(QPushButton) if b.text().startswith("Done")]
-    assert len(done) == 1
-    done[0].click()                                               # saves the edit, closes
+    done[0].click()                                               # saves, closes
     assert not w.isVisible()
-    assert load_exits(folder)[w.cur[1]]["exits"] == [[[1, 1], [9, 1], [9, 9]]]
-    w2 = ExitsWindow(cams)
-    w2.show()
-    w2.canvas._points = [(2, 2)]                                  # an outline in progress:
-    w2.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
-    assert w2.isVisible()                                         # Esc does not close
-    w2.canvas._points = []
-    w2.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
-    assert not w2.isVisible()
+    saved = load_exits(folder)[cam]
+    assert saved["source"] == "checked"
+    assert np.allclose(saved["exits"][0], [[2, 2], [12, 2], [12, 12]], atol=0.5)
+
+
