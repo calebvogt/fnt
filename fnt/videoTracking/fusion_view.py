@@ -604,6 +604,12 @@ class ReviewWindow(QMainWindow):
         self.setWindowTitle(f"Fusion View - {self.scene.title or os.path.basename(cfg_path)}")
         self._init_usv()
         self._build()
+        # buttons, boxes and the slider never take the keyboard: Space is play/pause and the arrows step, wherever
+        # the last click was (a focused "+1 s" button took Space for itself, the slider took the arrows)
+        from PyQt5.QtWidgets import QAbstractButton, QSlider as _QS
+        for wdg in self.findChildren(QAbstractButton) + self.findChildren(_QS) + self.findChildren(QComboBox):
+            wdg.setFocusPolicy(Qt.NoFocus)
+        self.view.setFocusPolicy(Qt.StrongFocus)
         self._refresh_names()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
@@ -949,9 +955,11 @@ class ReviewWindow(QMainWindow):
         if n is not None:
             self.show_frame(n)
 
-    def show_frame(self, n):
+    def show_frame(self, n, _from_tick=False):
         n = int(np.clip(n, 0, self.scene.n_frames - 1))
         self.n = n
+        if self.playing and not _from_tick:
+            self._restart_clock()                  # a jump while playing: play on from the new place
         sizes = self._cell_sizes()
         self._shown = set(sizes)
         img = self.scene.draw(self.scene.compose(self.player.read(n, sizes)), n, self.overlays())
@@ -986,6 +994,8 @@ class ReviewWindow(QMainWindow):
         self.show_frame(self.n + d)
 
     def toggle_play(self):
+        if not self.playing and self.n >= self.scene.n_frames - 1:
+            self.show_frame(0)                     # at the end: play from the start
         self.playing = not self.playing
         self.play_btn.setText("Pause" if self.playing else "Play")
         if self.playing:
@@ -1006,7 +1016,7 @@ class ReviewWindow(QMainWindow):
             self.toggle_play()
             return
         if target > self.n:
-            self.show_frame(target)
+            self.show_frame(target, _from_tick=True)
             # the nearest frame that can come next, decoded while this one is on screen (never one beyond it: a
             # later frame than the one asked for would mean going back)
             nxt = target + (self.scene.hold if self.analysed_only.isChecked() else 1)

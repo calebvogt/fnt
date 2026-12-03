@@ -734,7 +734,8 @@ opens it at a clock time on the run's day, or at a frame.
   camera at its own proportions with the legend beside it.
 
 - **Play and scroll**: slider, play/pause at 0.25-8x, step by an analysed
-  frame, a second or ten seconds (arrow keys, Shift, Ctrl; Space plays). A
+  frame, a second or ten seconds (arrow keys, Shift, Ctrl; Space plays, whatever
+  was clicked last; a jump while playing plays on from the new place). A
   timeline has a row per animal, coloured by the camera that names it (faint
   where unsure); click it to go there. Tracks made at a frame step play their
   analysed frames only (option).
@@ -744,8 +745,8 @@ opens it at a clock time on the run's day, or at a frame.
   back to the whole grid. Zoomed in, the grid is drawn at 4K so the cameras and
   labels stay sharp; whole, at 1080 for speed. A click that doesn't drag still
   picks an animal.
-- **Show** (toggles): masks (outlines; fill), keypoints, names, hidden animals
-  (ghosts), counts, video tails, UWB positions
+- **Show** (toggles): masks (outlines; fill), keypoints, names, exits (green),
+  hidden animals (ghosts), counts, video tails, UWB positions
   (a filled dot and the animal's name on the overhead camera; who UWB puts in
   or near each box on the zone cameras), UWB tails, a floor map in metres with
   the video positions (squares) and UWB positions (dots and names) side by
