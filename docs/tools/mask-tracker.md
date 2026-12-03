@@ -695,6 +695,31 @@ On a VoleCosm minute it named 83% of tracked detections, 4% of them unsure; a
 box holding several animals at once is never anchored, so its tracks take their
 names from the doorway handoffs.
 
+**Box maps (where in a box):** a zone camera's picture can be mapped onto the
+floor (`mtt_box_map`: a homography, pixels to UWB metres, in `box_map.json`
+beside the videos, keyed by camera like `exits.json`). Each track's UWB distance
+then counts where in the box the animal is, not only whether it is in it. That
+breaks the tie between two animals in one box when they are apart.
+
+```python
+from fnt.videoTracking.mtt_box_map import fit_box_map, save_box_map
+r = fit_box_map(pixel_xy, uwb_xy)          # lone-animal moments; RANSAC, best of several
+save_box_map(video_folder, "VoleCosm_Camera2", r.pop("H"), **r)
+```
+
+`mtt_identity` uses `box_map.json` on its own when it is beside a camera's
+videos. A camera's `"box_map"` in identity.json can also give the path or the
+matrix, or `false` to switch it off.
+
+On VoleCosm VC-T015 the maps were fitted from four days of moments with one vole
+on camera and one UWB animal in the box:
+
+- UWB's median error inside the 0.51 m box was 0.12–0.14 m.
+- Two voles 0.2 m or more apart were named right 86–100% of the time; two
+  touching, at chance.
+- Names given while two animals were together stay `unsure`, and Fusion View
+  draws them faint.
+
 An animal counts as in the arena only from its first UWB fix to its last, so
 nothing seen before its release (hands at the release point) takes its name.
 On the 35-minute VoleCosm VC-T005 drop test each vole was first named within a
