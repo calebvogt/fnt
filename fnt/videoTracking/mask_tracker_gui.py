@@ -2536,6 +2536,8 @@ class _ClipExtractWorker(QThread):
                 use_masks=True,
             )
             tracker = MultiObjectTracker(config)
+            if hasattr(inference, "use_source"):     # its camera's flat-field / trial's ROI
+                inference.use_source(self.video_path)
 
             cap = cv2.VideoCapture(self.video_path)
             cap.set(cv2.CAP_PROP_POS_FRAMES, self.start_frame)
@@ -2635,6 +2637,8 @@ class _BatchClipExtractWorker(QThread):
                         current_cap.release()
                     current_cap = cv2.VideoCapture(video_path)
                     current_path = video_path
+                    if hasattr(inference, "use_source"):     # its camera's flat-field / trial's ROI
+                        inference.use_source(video_path)
 
                 fps = current_cap.get(cv2.CAP_PROP_FPS) or 30.0
                 frame_h = int(current_cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -7935,6 +7939,7 @@ class MaskTrackerWindow(QMainWindow):
         if frame is not None:
             if self.preview.annotations:
                 self.preview.annotations.clear()
+            frame = self._flat_correct(frame, self._video_cap_path)
             self.preview.set_frame(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             self.lbl_frame_info.setText(
                 f"Frame: {frame_idx + 1} / {self._video_frame_count}"
@@ -8968,11 +8973,35 @@ class MaskTrackerWindow(QMainWindow):
             f"Cleared {len(ids_to_remove)} inferred annotation(s) from {n_frames} frame(s)."
         )
 
+    def _flat_correct(self, img: np.ndarray, path: Optional[str]) -> np.ndarray:
+        """``img`` with its camera's lighting evened out, when the project has a flat-field
+        (mtt_flatfield); ``path``: the video it comes from, or a training frame cut from one.
+        Training frames stay as cut; only what is shown (and SAM's input) is corrected."""
+        d = (getattr(self, "_project_config", None) or {}).get("flatfield")
+        if not d or img is None:
+            return img
+        from .mtt_flatfield import FlatField, VIDEO_EXT, project_sources
+        from .mtt_roi import frame_source
+        srcs = project_sources(self._project_config)
+        cache = getattr(self, "_flat_cache", None)
+        if cache is None or cache[0] is not d or cache[1] != len(srcs):
+            by_stem = {}
+            for p in srcs:
+                by_stem.setdefault(os.path.splitext(os.path.basename(p))[0], p)
+            cache = self._flat_cache = (d, len(srcs), FlatField.from_dict(d), by_stem)
+        ff, by_stem = cache[2], cache[3]
+        if ff is None:
+            return img
+        src = path if str(path or "").lower().endswith(VIDEO_EXT) else frame_source(path or "", by_stem)
+        cam = ff.for_source(src)
+        return img if cam is None else cam.apply(img)
+
     def _load_annotation_frame(self, path: str):
         img = cv2.imread(path)
         if img is None:
             QMessageBox.warning(self, "Error", f"Could not read image:\n{path}")
             return
+        img = self._flat_correct(img, path)
         img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         self._wait_for_prediction()
         self.preview.clear()
@@ -9218,6 +9247,7 @@ class MaskTrackerWindow(QMainWindow):
             _, _, path = self._extracted_frames[self.current_frame_idx]
             img = cv2.imread(path)
             if img is not None:
+                img = self._flat_correct(img, path)
                 self._segmenter.set_image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
                 self._image_set = True
         # Points clicked while the model was loading get their mask now.
@@ -10219,6 +10249,8 @@ class MaskTrackerWindow(QMainWindow):
                 "aug_hsv_s": aug_hsv_s,
                 # The project's ROI travels with the model (mtt_roi).
                 "roi": self._project_config.get("roi") or None,
+                # So does its per-camera flat-field (mtt_flatfield).
+                "flatfield": self._project_config.get("flatfield") or None,
                 "_architecture": "yolo",
             }
         else:
@@ -10717,6 +10749,9 @@ class MaskTrackerWindow(QMainWindow):
                 from .mask_tracker_inference import MaskRCNNInference
                 engine = MaskRCNNInference(model_dir, device="auto")
             engine.load_model()
+            from .mtt_roi import frame_source, frame_sources
+            pdir = getattr(self, "_project_dir", None)
+            srcs = frame_sources(pdir) if pdir and hasattr(engine, "use_source") else {}
 
             annotated_images = []
             labels = []
@@ -10724,6 +10759,8 @@ class MaskTrackerWindow(QMainWindow):
                 img = cv2.imread(fp)
                 if img is None:
                     continue
+                if srcs:        # its camera's flat-field / trial's ROI
+                    engine.use_source(frame_source(fp, srcs) or "")
                 img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
                 result = engine.predict(img_rgb, confidence_threshold=0.3)
 

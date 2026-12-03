@@ -59,15 +59,19 @@ Detector = Callable[[np.ndarray], List[Tuple[np.ndarray, float]]]
 
 # ---------------------------------------------------------------- detection
 def yolo_detector(model_dir: str, conf: float = 0.25, imgsz: Optional[int] = None,
-                  device: str = "") -> Detector:
+                  device: str = "", source: Optional[str] = None) -> Detector:
     """Frame -> [(full-frame bool mask, score)], filtered as batch inference filters
-    (specks dropped, one mask per animal, the model's ROI applied)."""
+    (specks dropped, one mask per animal, the model's ROI applied). ``source``: the video the
+    frames come from, for a model trained with per-camera flat-field correction."""
     from ultralytics import YOLO
     from .mask_tracker_batch import drop_fragments, one_per_animal, resolve_weights
     from .mtt_roi import model_roi
 
+    from .mtt_flatfield import model_flatfield
     model = YOLO(resolve_weights(model_dir))
     roi = model_roi(model_dir)
+    ff = model_flatfield(model_dir)
+    flat = ff.for_source(source) if ff is not None else None
     if imgsz is None:
         try:
             import json
@@ -78,6 +82,8 @@ def yolo_detector(model_dir: str, conf: float = 0.25, imgsz: Optional[int] = Non
 
     def detect(frame):
         h, w = frame.shape[:2]
+        if flat is not None:
+            frame = flat.apply(frame)
         img = frame if roi is None else roi.apply(frame)[0]
         r = model.predict(img, imgsz=imgsz, conf=conf, retina_masks=True,
                           device=device or None, verbose=False)[0]

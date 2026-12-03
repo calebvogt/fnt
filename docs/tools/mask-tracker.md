@@ -123,6 +123,39 @@ marked *proposed* until saved from the editor.
     This is not FNT's separate **ROI Tool** (zones for occupancy analysis of
     finished tracks).
 
+## Uneven lighting (flat-field)
+
+A lamp over a box lights its centre and leaves its edges dark; brightening the
+whole picture blows the centre out, and animals at the edges are hard to see
+and to learn. A flat-field evens out each camera's lighting:
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli flatfield-build --project <project> --frames 40
+```
+
+For every camera (the folder a project's videos are in, e.g. `A7_Ch1`) it
+takes one frame from each of 40 of that folder's videos, takes their median
+(the animals move, the lamp does not) and blurs it into a map of the light.
+Each frame is then divided by that map and stretched between a fixed black
+and white level, the same for every frame of the camera, so a video stays
+consistent.
+
+The maps are saved in `project_config.json` and travel with each model, like
+the ROI. The labelling window shows corrected frames, and SAM works on them.
+Training exports corrected frames, and every prediction corrects frames the
+same way. Training frames themselves stay as cut from the videos.
+
+`--clear` removes the flat-field. Build it before training a model; a model
+trained without one keeps predicting on uncorrected frames. Rebuild it after a
+camera is moved or its lamp changed.
+
+Flat-field and CLAHE compared:
+
+- **Flat-field** removes the lamp's fall-off only, so a mouse looks the same
+  at the edge as at the centre.
+- **CLAHE** (local histogram equalisation) also evens lighting, but it
+  sharpens texture everywhere, the bedding included.
+
 ## Training
 
 **Train Model** (bottom of the Mask tab) trains on the approved frames: those
@@ -183,6 +216,9 @@ The same without the window, e.g. on the CPU while another job has the GPU:
 python -m fnt.videoTracking.mask_tracker_cli predict-frames --project <project> \
     --model <model folder> --focus <list.txt> --device cpu
 ```
+
+A new project with no labels yet takes its classes from `project_config.json` (else from the model), so the
+predictions are saved; the count it prints is of the masks it saved.
 
 The next frames worth labelling are the ones the model gets wrong: low-scored
 masks, animals it missed, counts that jump. Pick them from videos and trials the

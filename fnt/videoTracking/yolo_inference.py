@@ -30,6 +30,8 @@ class YOLOInference:
         self._frame_count: int = 0
         self._empty_count: int = 0
         self.roi = None          # the model's region of interest (mtt_roi), if trained with one
+        self._ff_all = None      # the model's flat-field (mtt_flatfield), if trained with one
+        self.flat = None         # ... for the camera of the frames now being predicted
 
     def load_model(self):
         from ultralytics import YOLO
@@ -48,6 +50,10 @@ class YOLOInference:
             from .mtt_roi import ROI
             self._roi_all = ROI.from_dict(config.get("roi"))
             self.roi = self._roi_all.for_source(None) if self._roi_all is not None else None
+            from .mtt_flatfield import FlatField
+            self._ff_all = FlatField.from_dict(config.get("flatfield"))
+            if self._ff_all is not None:
+                self.flat = self._ff_all.for_source(None)    # one camera: it, until use_source says
 
         weights_path = os.path.join(self.model_dir, "weights_best.pt")
         if not os.path.exists(weights_path):
@@ -59,7 +65,8 @@ class YOLOInference:
         mask_str = "masks" if self._use_masks else "boxes-only"
         print(f"[YOLO Inference] Model loaded on {device}, "
               f"inference={imgsz}px, {mask_str}"
-              + (f", ROI: {self.roi.describe()}" if self.roi is not None else ""))
+              + (f", ROI: {self.roi.describe()}" if self.roi is not None else "")
+              + (f", {self._ff_all.describe()}" if self._ff_all is not None else ""))
 
     def use_source(self, path: str) -> None:
         """Prepare frames of the video (or training frame) at ``path`` with its
@@ -67,6 +74,9 @@ class YOLOInference:
         roi_all = getattr(self, "_roi_all", None)
         if roi_all is not None and roi_all.by_folder:
             self.roi = roi_all.for_source(path)
+        ff_all = getattr(self, "_ff_all", None)
+        if ff_all is not None:
+            self.flat = ff_all.for_source(path)     # its camera's lighting correction
 
     def _resolve_device(self) -> str:
         import torch
@@ -96,6 +106,8 @@ class YOLOInference:
 
         orig_h, orig_w = frame_rgb.shape[:2]
         origin = (0, 0)
+        if getattr(self, "flat", None) is not None:     # its camera's lighting evened out, as trained
+            frame_rgb = self.flat.apply(frame_rgb)
         if self.roi is not None:        # the frame as the model was trained on it
             frame_rgb, origin = self.roi.apply(frame_rgb)
         img_h, img_w = frame_rgb.shape[:2]

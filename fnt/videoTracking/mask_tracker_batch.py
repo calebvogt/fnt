@@ -156,7 +156,7 @@ READ_AHEAD = 30
 def infer_video(model, video: str, name: str, step: int, conf: float, imgsz: int,
                 device: str = "", iou: float = 0.5,
                 on_frame: Optional[Callable] = None,
-                should_stop: Optional[Callable[[], bool]] = None, roi=None,
+                should_stop: Optional[Callable[[], bool]] = None, roi=None, flat=None,
                 frames: Optional[Sequence[int]] = None, tiers: Optional[Sequence[int]] = None,
                 gate: Optional[dict] = None) -> dict:
     """Segment every ``step``-th frame of ``video`` (or the given ``frames``, in order, with
@@ -195,6 +195,8 @@ def infer_video(model, video: str, name: str, step: int, conf: float, imgsz: int
         pos = pos + 1 if ok else -1
         if not ok:
             continue
+        if flat is not None:       # mtt_flatfield.CameraFlat: this camera's lighting evened out
+            frame = flat.apply(frame)
         img = frame if roi is None else roi.apply(frame)[0]
         r = model.predict(img, imgsz=imgsz, conf=conf, iou=iou, retina_masks=True,
                           device=device or None, verbose=False)[0]
@@ -314,7 +316,9 @@ def run_batch(model_dir: str, videos: Sequence[str], step: int = 250, conf: floa
             imgsz = int(json.load(open(cfg)).get("imgsz", imgsz))
     model = YOLO(weights)
     from .mtt_roi import model_roi
+    from .mtt_flatfield import model_flatfield
     roi = model_roi(weights)
+    ff = model_flatfield(weights)
     plans = {}
     if gate is not None:
         from .frame_activity import DEFAULT_GATE, activity_ratios, plan_frames
@@ -324,7 +328,8 @@ def run_batch(model_dir: str, videos: Sequence[str], step: int = 250, conf: floa
            else f"every {step} frames")
     log(f"[batch] {name}: {len(videos)} video(s), {len(videos) - len(todo)} already done, "
         f"{len(todo)} to go; {how}, conf {conf}, imgsz {imgsz}"
-        + (f"; ROI: {roi.describe()}" if roi is not None else ""))
+        + (f"; ROI: {roi.describe()}" if roi is not None else "")
+        + (f"; {ff.describe()}" if ff is not None else ""))
     if gate is not None and todo:
         t = time.time()
         # Each camera's baseline comes from all its clips given, done or not.
@@ -360,6 +365,7 @@ def run_batch(model_dir: str, videos: Sequence[str], step: int = 250, conf: floa
             s = infer_video(model, v, name, step, conf, imgsz, device,
                             on_frame=on_frame, should_stop=should_stop,
                             roi=roi.for_source(v) if roi is not None else None,  # its trial's own
+                            flat=ff.for_source(v) if ff is not None else None,   # its camera's
                             frames=frames, tiers=tiers, gate=gate)
             done += int(s["complete"])
             log(f"[batch] {k + 1}/{len(todo)} {os.path.basename(v)}: {s['samples']} frames, "

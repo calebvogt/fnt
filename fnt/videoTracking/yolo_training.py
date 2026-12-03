@@ -53,6 +53,10 @@ class YOLOTrainingConfig:
     # to its crop and its excluded areas filled grey. Saved with the model, so
     # every prediction prepares frames the same way.
     roi: Optional[Dict] = None
+    # The project's per-camera flat-field (mtt_flatfield.FlatField.to_dict()):
+    # frames are exported with their camera's lighting evened out. Saved with
+    # the model, so every prediction corrects frames the same way.
+    flatfield: Optional[Dict] = None
 
     def resolve_run_dir(self) -> str:
         name = self.run_name or datetime.now().strftime("yolo_%Y%m%d_%H%M%S")
@@ -81,6 +85,7 @@ def convert_coco_to_yolo(
     output_dir: str,
     val_fraction: float = 0.2,
     roi: Optional[Dict] = None,
+    flatfield: Optional[Dict] = None,
 ) -> str:
     """Convert COCO JSON annotations to YOLO segmentation format.
 
@@ -94,13 +99,19 @@ def convert_coco_to_yolo(
     crop with its excluded areas grey, and labels are cut to match: a label
     centred in an excluded or cut-away area is dropped.
 
+    With a ``flatfield`` (mtt_flatfield.FlatField.to_dict()), each frame is
+    written with its source video's camera's lighting evened out first.
+
     Returns the path to data.yaml.
     """
     from .mtt_roi import ROI, frame_source, frame_sources
+    from .mtt_flatfield import FlatField
     roi_all = ROI.from_dict(roi)
-    # Per-trial outlines: each frame uses its source video's trial folder's.
+    ff = FlatField.from_dict(flatfield)
+    # Per-trial outlines and per-camera flat-fields: each frame uses its source video's.
     sources = (frame_sources(str(Path(images_dir).parent))
-               if roi_all is not None and roi_all.by_folder else {})
+               if (roi_all is not None and roi_all.by_folder) or ff is not None else {})
+    n_flat = 0
     n_dropped = 0
     with open(coco_json) as f:
         coco = json.load(f)
@@ -138,12 +149,16 @@ def convert_coco_to_yolo(
         origin, out_w, out_h = (0, 0), w, h
         roi_obj = (roi_all.for_source(frame_source(fname, sources))
                    if roi_all is not None else None)
-        if roi_obj is not None:
+        flat = ff.for_source(frame_source(fname, sources)) if ff is not None else None
+        if roi_obj is not None or flat is not None:
             img = cv2.imdecode(np.fromfile(src, np.uint8), cv2.IMREAD_COLOR) \
                 if os.path.exists(src) else None
             if img is not None:
                 h, w = img.shape[:2]
-                cut, origin = roi_obj.apply(img)
+                if flat is not None:
+                    img = flat.apply(img)
+                    n_flat += 1
+                cut, origin = roi_obj.apply(img) if roi_obj is not None else (img, (0, 0))
                 out_h, out_w = cut.shape[:2]
                 cv2.imencode(Path(fname).suffix or ".png", cut)[1].tofile(dst)
         elif os.path.exists(src) and not os.path.exists(dst):
@@ -212,6 +227,8 @@ def convert_coco_to_yolo(
         f.write(yaml_content)
 
     print(f"[YOLO Convert] {len(train_ids)} train, {len(val_ids)} val images")
+    if ff is not None:
+        print(f"[YOLO Convert] {ff.describe()}: {n_flat} of {len(image_ids)} frames corrected")
     if roi_all is not None:
         print(f"[YOLO Convert] ROI: {roi_all.describe()}; "
               f"{n_dropped} label(s) outside it dropped")
@@ -399,6 +416,7 @@ def train_yolo_seg(
     yolo_data_dir = tempfile.mkdtemp(prefix="fnt_yolo_")
     data_yaml = convert_coco_to_yolo(
         cfg.coco_json_path, cfg.images_dir, yolo_data_dir, cfg.val_fraction, roi=cfg.roi,
+        flatfield=cfg.flatfield,
     )
     too_long = _paths_past_max_path(yolo_data_dir)
     if too_long:

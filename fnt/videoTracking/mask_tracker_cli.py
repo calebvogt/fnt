@@ -386,6 +386,15 @@ def _parser():
     q.add_argument("--max-det", type=int, default=100, help="At most this many masks per frame.")
     q.add_argument("--device", default="auto",
                    help="auto (default), cpu (leaves the GPU to another job) or cuda.")
+    f_ = sub.add_parser("flatfield-build",
+                        help="Even out each camera's uneven lighting: build a flat-field map per camera "
+                             "(the folder of the project's videos) and save it in the project; the "
+                             "labelling window, training and every prediction then use it.")
+    f_.add_argument("--project", required=True, help="Project folder or its project_config.json.")
+    f_.add_argument("--frames", type=int, default=40,
+                    help="Frames per camera, each from a different video (default 40).")
+    f_.add_argument("--seed", type=int, default=0, help="Which videos and frames are sampled.")
+    f_.add_argument("--clear", action="store_true", help="Remove the project's flat-field instead.")
     w = sub.add_parser("behavior-window",
                        help="Masks on every frame of a stretch of video, tracks, mask-first pose and "
                             "candidate behaviour bouts (tracks.h5, tracks/pairs/bouts CSVs).")
@@ -523,6 +532,26 @@ def main(argv=None) -> int:
         predict_frames(project, args.model, read_focus(args.focus) if args.focus else None,
                        args.conf, args.max_det, args.device)
         return 0
+    if args.cmd == "flatfield-build":
+        import json as _json
+        from .mtt_flatfield import build, project_sources, save_project_flatfield
+        project = os.path.dirname(args.project) if args.project.endswith(".json") else args.project
+        if args.clear:
+            save_project_flatfield(project, None)
+            print("flat-field removed")
+            return 0
+        with open(os.path.join(project, "project_config.json"), encoding="utf-8") as fh:
+            videos = project_sources(_json.load(fh))
+        if not videos:
+            print("no videos registered in the project: extract frames first")
+            return 1
+        ff = build(videos, args.frames, args.seed)
+        if not ff.cameras:
+            print("no camera had enough readable frames; nothing saved")
+            return 1
+        save_project_flatfield(project, ff)
+        print(f"saved: {ff.describe()} -> {os.path.join(project, 'project_config.json')}")
+        return 0
     if args.cmd == "behavior-window":
         import cv2
         from .behavior_features import run_window, yolo_detector
@@ -536,7 +565,7 @@ def main(argv=None) -> int:
                 print(f"  {i}/{total} frames", flush=True)
 
         paths = run_window(args.video, args.start, n, args.out,
-                           yolo_detector(args.model, args.conf, args.imgsz, args.device),
+                           yolo_detector(args.model, args.conf, args.imgsz, args.device, source=args.video),
                            os.path.basename(os.path.normpath(args.model)), args.crops, progress)
         for k, v in paths.items():
             print(f"{k}: {v}")
