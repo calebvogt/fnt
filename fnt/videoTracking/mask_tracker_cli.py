@@ -81,6 +81,19 @@ def add_inference_settings(g) -> None:
     g.add_argument("--frame-step", dest="frame_step", type=int, default=None, metavar="N",
                    help="Detect and track every Nth frame (1 = every frame). Frame numbers "
                         "and times stay the video's; e.g. 3 on 30 fps video = 10 per second.")
+    _on_off(g, "activity-gate",
+            "Run the model only where the video moves (read from the MP4's frame sizes): every "
+            "analysed frame of busy seconds, a few a second of uncertain ones, the keyframes "
+            "elsewhere; other analysed frames hold the last detections (trajectories: held = 1). "
+            "With --frame-step 3 on 30 fps video, 10 per second where animals move.",
+            "Run the model on every analysed frame.")
+    g.add_argument("--activity-hi", dest="activity_hi", type=float, default=None, metavar="X",
+                   help="Activity gate: a second is busy above X times its camera's still level "
+                        "(default 2).")
+    g.add_argument("--activity-lo", dest="activity_lo", type=float, default=None, metavar="X",
+                   help="Activity gate: uncertain above X (default 1.3).")
+    g.add_argument("--activity-low-fps", dest="activity_low_fps", type=float, default=None,
+                   metavar="F", help="Activity gate: frames a second in uncertain seconds (default 2).")
     g.add_argument("--iou", type=float, default=None, help="IoU threshold for matching.")
     g.add_argument("--matching", choices=["hungarian", "greedy"], default=None,
                    help="Assignment for the centroid linker.")
@@ -132,9 +145,14 @@ _VALUE_FLAGS = [("--settings-from", "settings_from"), ("--parallel", "parallel")
                 ("--nc-threshold", "nc_threshold"), ("--cls-window", "cls_window"),
                 ("--min-bout", "min_bout"), ("--uncertain-gap", "uncertain_gap"),
                 ("--linker", "linker"), ("--gate-px", "gate_px"), ("--two-pass-conf", "two_pass_conf"),
-                ("--iou-weight", "iou_weight"), ("--motion", "motion")]
+                ("--iou-weight", "iou_weight"), ("--motion", "motion"),
+                ("--activity-hi", "activity_hi"), ("--activity-lo", "activity_lo"),
+                ("--activity-low-fps", "activity_low_fps")]
 _ON_OFF_FLAGS = [("masks", "masks"), ("tracked-video", "tracked_video"),
-                 ("save-masks", "save_masks"), ("preview", "preview"), ("takeover", "takeover")]
+                 ("save-masks", "save_masks"), ("preview", "preview"), ("takeover", "takeover"),
+                 ("activity-gate", "activity_gate")]
+#: --activity-* flag dest -> frame_activity setting.
+_ACTIVITY = {"activity_hi": "hi", "activity_lo": "lo", "activity_low_fps": "low_fps"}
 
 
 def settings_argv(args) -> List[str]:
@@ -186,6 +204,12 @@ def inference_settings(args) -> Dict:
         v = getattr(args, a, None)
         if v is not None:
             out[k] = v
+    on = getattr(args, "activity_gate", None)
+    given = {k: getattr(args, a) for a, k in _ACTIVITY.items() if getattr(args, a, None) is not None}
+    if on is False:
+        out["activity_gate"] = None
+    elif on or given:                   # an --activity-* value turns the gate on
+        out["activity_gate"] = {**(out.get("activity_gate") or {}), **given}
     md = getattr(args, "max_disappear", None)
     if md is not None:
         m = str(md).lower()

@@ -13743,7 +13743,8 @@ class MaskTrackerWindow(QMainWindow):
         if "linker" in d:
             self.combo_track_linker.setCurrentIndex(1 if str(d["linker"]).lower() == "centroid" else 0)
             note("linker")
-        for key in ("gate_px", "two_pass_conf", "iou_weight", "motion", "takeover"):
+        # Not on the tab: kept for the run (activity_gate: see MaskInferenceConfig).
+        for key in ("gate_px", "two_pass_conf", "iou_weight", "motion", "takeover", "activity_gate"):
             if key in d:
                 self._track_linker_extra[key] = d[key]
                 note(key)

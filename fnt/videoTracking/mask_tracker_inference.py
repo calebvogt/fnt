@@ -80,6 +80,15 @@ class MaskInferenceConfig:
     # video plays them at fps / N (same length as the source).
     # max_disappeared_frames counts analysed frames.
     frame_step: int = 1
+    # Activity gate (frame_activity settings; {} = its defaults; None = off).
+    # The model runs on the analysed frames (every frame_step-th) of seconds
+    # where something moves, read from the MP4's frame sizes without decoding,
+    # on a few frames a second of uncertain seconds and on the keyframes
+    # elsewhere; every other analysed frame holds the last detections (a still
+    # scene: nothing moved). Trajectories mark those rows held = 1. The grid
+    # of analysed frames stays every frame_step-th, so counts, relinking and
+    # the Fusion View read a gated run like any other.
+    activity_gate: Optional[Dict] = None
 
 
 _SYSTEM_PROFILE_CACHE: Optional[Dict] = None
@@ -684,6 +693,16 @@ class MultiObjectTracker:
     def update(self, detections: Dict, frame_idx: int, fps: float = 30.0,
                frame_hw: Optional[Tuple[int, int]] = None) -> Dict[int, Dict]:
         """Process detections for one frame and return matched track assignments."""
+        current_dets = self.prepare_dets(detections)
+        masks = detections["masks"]
+        if frame_hw is None and masks is not None and len(masks) > 0:
+            frame_hw = tuple(masks[0].shape[:2])
+        return self.update_dets(current_dets, frame_idx, fps, frame_hw)
+
+    def prepare_dets(self, detections: Dict) -> List[Dict]:
+        """A model's detections (boxes, masks, scores, labels) as the dicts
+        ``update_dets`` takes: centroid, bbox, mask, score, label, area, shape
+        and, for bytetrack, crop."""
         n_det = len(detections["scores"]) if len(detections["scores"]) > 0 else 0
 
         masks = detections["masks"]
@@ -727,10 +746,7 @@ class MultiObjectTracker:
             if want_crop:
                 det["crop"] = crop
             current_dets.append(det)
-
-        if frame_hw is None and has_masks and len(masks) > 0:
-            frame_hw = tuple(masks[0].shape[:2])
-        return self.update_dets(current_dets, frame_idx, fps, frame_hw)
+        return current_dets
 
     def update_dets(self, current_dets: List[Dict], frame_idx: int, fps: float = 30.0,
                     frame_hw: Optional[Tuple[int, int]] = None) -> Dict[int, Dict]:
@@ -1139,6 +1155,28 @@ def _detect_architecture(model_dir: str) -> str:
     return "maskrcnn"
 
 
+def activity_plan(video_path: str, n_frames: int, fps: float, step: int,
+                  gate: Optional[Dict]) -> Optional[Tuple[set, Dict]]:
+    """The analysed frames (multiples of ``step``) the activity gate sends to
+    the model, and the gate settings used; None when the video has no readable
+    MP4 index (then every analysed frame is detected).
+
+    frame_activity plans every frame of busy seconds, ``low_fps`` a second of
+    uncertain ones and the keyframes elsewhere; each planned frame counts for
+    the analysed frame at or before it, and frame 0 is always detected."""
+    from .frame_activity import DEFAULT_GATE, activity_ratios, plan_frames
+    g = {**DEFAULT_GATE, **(gate or {})}
+    act = activity_ratios([video_path], g["baseline_s"], g["quantile"]).get(video_path)
+    if act is None:
+        return None
+    fs, ratio = act
+    frames, _ = plan_frames(fs, ratio, **{**g, "n_frames": n_frames, "fps": fps, "busy_fps": 0.0})
+    step = max(1, int(step))
+    fresh = {int(f) - int(f) % step for f in frames}
+    fresh.add(0)
+    return fresh, g
+
+
 def run_inference_on_video(
     video_path: str,
     model_dir: str,
@@ -1237,6 +1275,22 @@ def run_inference_on_video(
               + (f", matching={config.matching_algorithm}"
                  if str(getattr(config, 'linker', '')).lower() == 'centroid' else ""))
 
+        fresh = None                                  # activity gate: the analysed frames detected
+        gate_cfg = getattr(config, "activity_gate", None)
+        if gate_cfg is not None:
+            plan = activity_plan(video_path, total_frames, fps, step, gate_cfg)
+            n_grid = (total_frames + step - 1) // step
+            if plan is None:
+                print("[MTT Inference]   activity gate: no readable MP4 index, every analysed frame is detected")
+                rec["activity_gate"] = {"settings": gate_cfg, "planned": False}
+            else:
+                fresh, used = plan
+                print(f"[MTT Inference]   activity gate: the model sees {len(fresh)} of {n_grid} analysed "
+                      f"frames ({len(fresh) / max(n_grid, 1):.0%}); the others hold the last detections")
+                rec["activity_gate"] = {"settings": used, "planned": True}
+        held_frames: List[int] = []
+        last_det = None
+
         video_stem = Path(video_path).stem
         video_dir = str(Path(video_path).parent)
         output_dir = os.path.join(video_dir, f"{video_stem}_MaskTracker")
@@ -1286,20 +1340,35 @@ def run_inference_on_video(
                 if progress:
                     progress(frame_idx, total_frames)
                 continue
-            ret, frame = cap.read()
-            if not ret:
-                break
+            hold = fresh is not None and last_det is not None and frame_idx not in fresh
+            if hold and not (writer or frame_callback):
+                # A still second: nothing to draw, so the frame need not be converted.
+                if not cap.grab():
+                    break
+                frame = None
+            else:
+                ret, frame = cap.read()
+                if not ret:
+                    break
             t1 = time.time()
 
-            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            detections = inference.predict(
-                frame_rgb, config.confidence_threshold, config.max_detections,
-            )
+            if hold:
+                detections, prepared = last_det
+                prepared = [dict(d) for d in prepared]       # the tracker keeps the dicts it is given
+                held_frames.append(frame_idx)
+            else:
+                frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                detections = inference.predict(
+                    frame_rgb, config.confidence_threshold, config.max_detections,
+                )
+                prepared = tracker.prepare_dets(detections)
+                if fresh is not None:
+                    last_det = (detections, prepared)
             t2 = time.time()
             if len(detections["scores"]) == 0:
                 n_no_det += 1
 
-            matched = tracker.update(detections, frame_idx, fps, frame_hw=(h, w))
+            matched = tracker.update_dets(prepared, frame_idx, fps, (h, w))
             if mask_writer is not None and matched:
                 mask_writer.add_frame(frame_idx, matched)
             t3 = time.time()
@@ -1377,6 +1446,12 @@ def run_inference_on_video(
         rec["linker_resolved"] = tracker.resolved_settings()
         print(f"[MTT Inference] Linker: {rec['linker_resolved']}")
         df_raw = tracker.get_trajectories(categories=inference.categories)
+        if fresh is not None:
+            print(f"[MTT Inference] Activity gate: {len(held_frames)} analysed frame(s) held the last "
+                  f"detections")
+            rec["activity_gate"]["held_frames"] = len(held_frames)
+            if not df_raw.empty:
+                df_raw["held"] = df_raw["frame"].isin(set(held_frames)).astype(int)
 
         csv_path = os.path.join(output_dir, "trajectories.csv")
 

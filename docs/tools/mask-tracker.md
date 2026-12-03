@@ -287,6 +287,30 @@ third of the model time (every frame is still decoded). Frame numbers and
 analysed frames, and the tracked video shows the analysed frames at fps / N, so it
 keeps the source's length. **Max disappear** then counts analysed frames.
 
+**Activity gate** (`--activity-gate`, command line only) runs the model only
+where the video moves, for long recordings from fixed cameras. How much each
+second moves is read from the MP4's own index of frame sizes, without decoding
+a frame (`frame_activity`; a still scene compresses to tiny frames, a moving
+animal multiplies their size). The model sees:
+
+- every analysed frame of busy seconds (above `--activity-hi` times the camera's
+  still level, default 2, widened by a second);
+- `--activity-low-fps` frames a second (default 2) of uncertain seconds (above
+  `--activity-lo`, default 1.3);
+- the keyframes elsewhere, which catch an animal resting without moving.
+
+Every other analysed frame holds the last detections: nothing moved, so the
+animals are where they were. `trajectories.csv` gets a `held` column (1 on
+those rows), `run_settings.json` records the gate's settings and how many
+frames were held, and the mask store has every analysed frame. Counts,
+relinking and the Fusion View read a gated run like any other.
+
+With `--frame-step 3` on 30 fps video, the gate gives 10 positions per second
+wherever animals move. A video without a readable MP4 index (AVI, a recording
+cut off before its index) is detected on every analysed frame. Check the
+thresholds on a camera before a long run: on the VoleCosm resource-zone cameras
+(VC-T015, one day) about 21% of seconds were busy.
+
 How detections join tracks (**Linker**, `--linker`):
 
 - **ByteTrack** (default since 2026-11-20). Each analysed frame, a detection's

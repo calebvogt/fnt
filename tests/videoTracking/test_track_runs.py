@@ -127,6 +127,63 @@ def test_every_nth_frame_keeps_the_video_frame_numbers(monkeypatch, tmp_path):
     cap.release()
 
 
+def test_activity_gate_holds_the_still_frames(monkeypatch, tmp_path):
+    # Analysed frames 0, 3, 6, 9; the gate sends only 0 and 6 to the model.
+    monkeypatch.setattr(MI, "MaskRCNNInference", _FakeModel)
+    monkeypatch.setattr(MI, "_detect_architecture", lambda d: "maskrcnn")
+    monkeypatch.setattr(MI, "activity_plan", lambda v, n, fps, step, g: ({0, 6}, {"hi": 2.0}))
+    calls = []
+    orig = _FakeModel.predict
+    monkeypatch.setattr(_FakeModel, "predict", lambda self, f, c, m: calls.append(1) or orig(self, f, c, m))
+    video = str(tmp_path / "cam1.avi")
+    make_video(video)
+    cfg = MI.MaskInferenceConfig(confidence_threshold=0.4, max_detections=1, use_masks=True,
+                                 save_masks=True, frame_step=3, activity_gate={})
+    res = MI.run_inference_on_video(video, str(tmp_path / "model"), cfg, create_tracked_video=False)
+    import pandas as pd
+    df = pd.read_csv(res["csv_path"]).sort_values("frame")
+    assert len(calls) == 2                                       # the model ran on 0 and 6 only
+    assert list(df["frame"]) == [0, 3, 6, 9]                     # still a uniform grid
+    assert list(df["held"]) == [0, 1, 0, 1]
+    assert df["object_id"].nunique() == 1                       # holding keeps the one track
+    h0, h3 = df[df.frame == 0].iloc[0], df[df.frame == 3].iloc[0]
+    assert (h3["x"], h3["y"]) == (h0["x"], h0["y"])            # a held frame repeats the last position
+    rec = R.read_run_settings(res["output_dir"])
+    assert rec["activity_gate"]["planned"] and rec["activity_gate"]["held_frames"] == 2
+    from fnt.videoTracking.track_store import TrackMaskReader
+    with TrackMaskReader(res["tracks_h5"]) as rd:
+        assert sorted(rd.frames_present()) == [0, 3, 6, 9]            # masks on held frames too
+        m0 = rd.mask_for_row(rd.rows_for_frame(0)[0])
+        m3 = rd.mask_for_row(rd.rows_for_frame(3)[0])
+        assert m0 is not None and np.array_equal(m0, m3)
+
+
+def test_activity_gate_without_an_index_detects_every_analysed_frame(monkeypatch, tmp_path):
+    monkeypatch.setattr(MI, "MaskRCNNInference", _FakeModel)
+    monkeypatch.setattr(MI, "_detect_architecture", lambda d: "maskrcnn")
+    video = str(tmp_path / "cam1.avi")                         # AVI: no MP4 index to read
+    make_video(video)
+    cfg = MI.MaskInferenceConfig(confidence_threshold=0.4, max_detections=1, use_masks=True,
+                                 save_masks=False, frame_step=3, activity_gate={})
+    res = MI.run_inference_on_video(video, str(tmp_path / "model"), cfg, create_tracked_video=False)
+    import pandas as pd
+    df = pd.read_csv(res["csv_path"])
+    assert sorted(df["frame"]) == [0, 3, 6] and "held" not in df.columns
+    assert R.read_run_settings(res["output_dir"])["activity_gate"]["planned"] is False
+
+
+def test_activity_gate_flags():
+    d = C.inference_settings(_track_args(["--activity-gate", "--frame-step", "3"]))
+    assert d == {"activity_gate": {}, "frame_step": 3}
+    d = C.inference_settings(_track_args(["--activity-hi", "2.5", "--activity-low-fps", "1"]))
+    assert d == {"activity_gate": {"hi": 2.5, "low_fps": 1.0}}
+    assert C.inference_settings(_track_args(["--no-activity-gate"])) == {"activity_gate": None}
+    a = _track_args(["--activity-gate", "--activity-lo", "1.5"])
+    again = argparse.ArgumentParser()
+    C.add_inference_settings(again)
+    assert C.inference_settings(again.parse_args(C.settings_argv(a))) == C.inference_settings(a)
+
+
 # --- settings from the command line ---------------------------------------------
 
 def _track_args(argv):
