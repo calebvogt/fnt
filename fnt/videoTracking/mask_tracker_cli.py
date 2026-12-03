@@ -498,7 +498,76 @@ def _parser():
     x_.add_argument("--focus", default=None,
                     help="Text file of folder/camera names (e.g. T001_PAH/CAM14), one per line, "
                          "shown first among the unchecked.")
+    xs = sub.add_parser("exits-suggest",
+                        help="Propose each camera's exits from where its tracks start and end (tracked videos "
+                             "needed), optionally checked against UWB; confirm them with 'exits'.")
+    xs.add_argument("--videos", nargs="+", required=True,
+                    help="Tracked video files and/or folders (searched recursively).")
+    xs.add_argument("--preview", default=None, metavar="DIR",
+                    help="Write a picture per camera here: its median frame, the exits shaded, track starts "
+                         "(green) and ends (magenta).")
+    xs.add_argument("--write", action="store_true",
+                    help="Save the proposals to exits.json (source 'auto'); exits a person checked are kept.")
+    xs.add_argument("--force", action="store_true", help="With --write: replace checked exits too.")
+    xs.add_argument("--uwb", default=None, metavar="CSV",
+                    help="Position fixes (FNT UWB smoothed CSV) to check each start/end against: an exit is where "
+                         "the animals in the box change.")
+    xs.add_argument("--zones", default=None, metavar="CSV",
+                    help="With --uwb: box corners (zone_name, x, y in metres).")
+    xs.add_argument("--zone-of", dest="zone_of", nargs="+", default=[], metavar="CAMERA=ZONE",
+                    help="With --uwb: the box each camera films, by folder or camera name (e.g. RZ1_Cam1=Z1).")
+    xs.add_argument("--uwb-offset", dest="uwb_offset", type=float, default=0.0, metavar="S",
+                    help="UWB second = video clock second + S (e.g. -9).")
+    xs.add_argument("--uwb-columns", dest="uwb_columns", default=None, metavar="K=COL,...",
+                    help="UWB column names (animal, time, x, y); default identity, Timestamp, smoothed_x, smoothed_y.")
+    xs.add_argument("--uwb-margin", dest="uwb_margin", type=float, default=0.10, metavar="M",
+                    help="Metres added round each box (default 0.10).")
+    xs.add_argument("--min-agree", dest="min_agree", type=float, default=None,
+                    help="With --uwb: an exit needs UWB to agree with this share of its starts/ends (default 0.4).")
     return p
+
+
+def exits_suggest_main(args) -> int:
+    import pandas as pd
+    from .mtt_exits import cameras_in
+    from . import mtt_exits_suggest as X
+    cams = cameras_in(args.videos)
+    if not cams:
+        print("no videos found", file=sys.stderr)
+        return 1
+    cfg = X.SuggestSettings()
+    if args.min_agree is not None:
+        cfg.min_agree = args.min_agree
+    boxes, u, cols = {}, None, {}
+    if args.uwb:
+        if not args.zones or not args.zone_of:
+            print("--uwb needs --zones and --zone-of", file=sys.stderr)
+            return 1
+        if args.uwb_columns:
+            cols = dict(kv.split("=", 1) for kv in args.uwb_columns.split(","))
+        c = {"animal": "identity", "time": "Timestamp", "x": "smoothed_x", "y": "smoothed_y", **cols}
+        u = pd.read_csv(args.uwb, usecols=list(c.values()))
+        z = pd.read_csv(args.zones)
+        zones = {k: (g.x.min(), g.x.max(), g.y.min(), g.y.max()) for k, g in z.groupby("zone_name")}
+        for kv in args.zone_of:
+            cam, zone = kv.split("=", 1)
+            if zone not in zones:
+                print(f"zone {zone} not in {args.zones}", file=sys.stderr)
+                return 1
+            boxes[cam] = zones[zone]
+    fails = 0
+    for (folder, cam), vids in cams.items():
+        presence = None
+        if u is not None:
+            box = boxes.get(os.path.basename(folder)) or boxes.get(cam)
+            if box is None:
+                print(f"{os.path.basename(folder)}/{cam}: no --zone-of for it; not checked against UWB")
+            else:
+                presence = X.presence_per_second(u, box, args.uwb_margin, cols)
+        r = X.suggest_camera(folder, cam, vids, cfg, write=args.write, force=args.force, preview_dir=args.preview,
+                             presence=presence, offset_s=args.uwb_offset)
+        fails += not r["exits"]
+    return 1 if fails == len(cams) else 0
 
 
 def main(argv=None) -> int:
@@ -619,6 +688,8 @@ def main(argv=None) -> int:
               f"{'; overwrote ' + str(len(res['conflicts'])) + ' changed frame(s)' if res['conflicts'] else ''}"
               f"{'; backup ' + res['backup'] if res['backup'] else ''}")
         return 0
+    if args.cmd == "exits-suggest":
+        return exits_suggest_main(args)
     if args.cmd == "exits":
         from PyQt5.QtWidgets import QApplication
         from .mtt_exits import cameras_in

@@ -410,6 +410,54 @@ by the start of the video name (`CAM13_...`); recorder names that put the camera
 second (`VoleCosm_Camera1_{...}_<time>.mp4`, several cameras in one folder) keep
 it (`VoleCosm_Camera1`).
 
+#### Exits proposed from the tracks
+
+Once a camera's videos are tracked, its exits can be proposed instead of drawn
+from scratch. A track begins where an animal came into view and ends where it
+left, so the openings are where tracks start and end most.
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli exits-suggest --videos <folders or files> \
+    --preview <folder for pictures> [--write] \
+    [--uwb <smoothed.csv> --zones <zone_definitions.csv> --zone-of RZ1_Cam1=Z1 RZ2_Cam2=Z2 ... --uwb-offset -9]
+```
+
+Most starts and ends are not arrivals or departures, so these are set aside
+first:
+
+- starts and ends at the file's first or last second;
+- tracks under a second long;
+- an end followed within 5 s by a start close by (the tracker lost the animal
+  for a moment);
+- starts and ends with another animal close by (a pile merging or splitting).
+
+The rest are mapped, and the places where they pile up are the proposed exits.
+
+A resource zone also has places where animals hide without leaving: under a
+feeder, behind a water tower, inside a tube. Tracks start and end there too. With
+UWB (`--uwb`, plus the box each camera films and the clock offset), each start
+or end is checked against the voles UWB places in the box 5–30 s before and
+after it. An arrival should add one, a departure take one away. An exit needs
+UWB to agree with at least 40% of the starts and ends inside it
+(`--min-agree`); places below that are hides and are left out.
+
+On VoleCosm VC-T015 the openings in the walls scored 46–75% and the hides
+12–34%.
+
+`--preview` writes a picture per camera:
+
+- the median frame;
+- the proposed exits shaded amber, with UWB's agreement;
+- arrivals as green dots and departures as magenta dots, with no colour where
+  none pile up;
+- starts and ends UWB disagreed with in pale blue, with the hides outlined in
+  grey.
+
+`--write` saves the proposals to `exits.json` with `source: "auto"` and a score:
+the share of the remaining starts and ends they hold. Exits a person has checked
+are never replaced unless you add `--force`. Open the exits window to confirm or
+adjust them; saving there marks them checked.
+
 ### Counting through huddles
 
 In a huddle the model cannot tell animals apart: they lie on and under each
