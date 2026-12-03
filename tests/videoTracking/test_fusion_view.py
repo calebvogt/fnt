@@ -69,6 +69,38 @@ def test_the_scene_draws_names_and_finds_the_animal_clicked(tmp_path):
     assert d["A"] < d["B"]
 
 
+def test_hidden_animals_are_ghosts_until_they_come_back_and_masks_are_outlines(tmp_path):
+    from fnt.videoTracking.identity_view import Overlays, Scene
+    cfg = _run(tmp_path)
+    sc = Scene(cfg)
+    det = sc.detections("cam1", 100)[0]
+    d = sc.cams["cam1"]["dir"]
+    x, y = det["centroid"]
+    # mtt_counts' outputs: the animal goes out of sight after frame 100 (away from an exit), back at 110
+    pd.DataFrame(dict(frame=range(0, 120), time_s=np.arange(120) / 30, in_view=[1] * 101 + [0] * 9 + [1] * 10,
+                      hiding=[0] * 101 + [1] * 9 + [0] * 10, in_space=1, groups=1, masks=1,
+                      presence=1.0)).to_csv(os.path.join(d, "counts.csv"), index=False)
+    pd.DataFrame([dict(frame=100, time_s=3.33, event="into hiding", animals=1, at="hiding", x=x, y=y, segment=0),
+                  dict(frame=110, time_s=3.67, event="out of hiding", animals=1, at="hiding", x=x, y=y, segment=1)]
+                 ).to_csv(os.path.join(d, "count_events.csv"), index=False)
+    pd.DataFrame([dict(segment=0, frame_start=0, frame_end=100, x_end=x, y_end=y),
+                  dict(segment=1, frame_start=110, frame_end=119, x_end=x, y_end=y)]
+                 ).to_csv(os.path.join(d, "segments.csv"), index=False)
+    sc = Scene(cfg)
+    assert sc.ghosts_at("cam1", 100) == [] and sc.ghosts_at("cam1", 110) == []
+    g = sc.ghosts_at("cam1", 105)
+    assert len(g) == 1 and g[0]["names"] == ["A"] and len(g[0]["shape"]) == 1
+    assert sc.count_at("cam1", 105) == dict(in_view=0, hiding=1, presence=1.0)
+    base = sc.compose({})
+    plain = sc.draw(base.copy(), 100, Overlays(names=False, keypoints=False, legend=False, uwb=False, counts=False))
+    filled = sc.draw(base.copy(), 100, Overlays(names=False, keypoints=False, legend=False, uwb=False, counts=False,
+                                                mask_fill=True))
+    cx, cy = np.round(sc.to_canvas("cam1", [det["centroid"]])[0]).astype(int)
+    assert not plain[cy, cx].any() and filled[cy, cx].any()            # outlines only: the middle is untouched
+    ghost = sc.draw(base.copy(), 105, Overlays(names=False, keypoints=False, legend=False, uwb=False, counts=False))
+    assert ghost.any()
+
+
 def test_a_correction_in_the_window_is_saved_and_held(tmp_path):
     from PyQt5.QtWidgets import QApplication
     from fnt.videoTracking.fusion_view import ReviewWindow
