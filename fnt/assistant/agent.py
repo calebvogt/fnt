@@ -93,6 +93,19 @@ def proposed_read(text, specs):
     return {"function": {"name": "run_fnt", "arguments": {"command": found[0]}}}
 
 
+_CLAIM = re.compile(r"\b(has|have) been (run|executed|started|stopped|compressed|processed|re-?encoded|tracked|"
+                    r"analy[sz]ed|exported|created|built|opened|recovered|removed|launched|completed)\b|"
+                    r"\b(I|I've|I have) (ran|run|started|stopped|executed|opened|launched)\b", re.I)
+CHECK_NOTE = ("(FNT-AI check: nothing was run in this request, but your answer says something was. If the user asked "
+              "for something to be done, call run_fnt now with the command. If you need a path or value the user did "
+              "not give, ask for it. Otherwise answer without saying anything was done.)")
+
+
+def claims_done(text):
+    """The answer says a command ran (a small model sometimes says so without calling any tool)."""
+    return bool(_CLAIM.search(text or ""))
+
+
 def context_tokens(backend, model):
     e = backend.engine_for(model) if hasattr(backend, "engine_for") else backend
     return getattr(e, "n_ctx", None) or DEFAULT_CONTEXT
@@ -217,7 +230,7 @@ class Agent:
         self.cancelled.clear()
         self._deadline = time.monotonic() + 60 * self.minutes
         check = self._guard()
-        failures, ran_proposal = {}, False
+        failures, ran_proposal, checked, ran_any = {}, False, False, False
         for _ in range(self.max_steps):
             try:
                 check()
@@ -242,6 +255,12 @@ class Agent:
                         msg = {"role": "assistant", "content": msg.get("content", ""), "tool_calls": [call]}
                         on_event("text", "\n")
             self.messages.append({k: v for k, v in msg.items() if v or k == "content"})
+            if not msg.get("tool_calls") and not ran_any and not checked and claims_done(msg.get("content")):
+                checked = True                            # it says it ran something it never ran: one nudge
+                self._record("check", text=msg.get("content", "")[:500])
+                self.messages.append({"role": "user", "content": CHECK_NOTE})
+                on_event("text", "\n")
+                continue
             if not msg.get("tool_calls"):
                 self._record("answer", text=msg.get("content", ""))
                 on_event("done", msg.get("content", ""))
@@ -253,6 +272,7 @@ class Agent:
                                           "content": "(not run: stopped)"})
                     continue
                 out = self._call(raw, on_event)
+                ran_any = ran_any or getattr(self, "_ran_command", False)
                 if len(out) > MAX_TOOL_CHARS:
                     out = out[:MAX_TOOL_CHARS] + f"\n[... {len(out) - MAX_TOOL_CHARS:,} more characters not shown]"
                 self.messages.append({"role": "tool", "tool_name": fn.get("name", ""), "content": out})
@@ -274,6 +294,7 @@ class Agent:
 
     def _call(self, raw, on_event):
         fn = raw.get("function", {})
+        self._ran_command = False
         try:
             call = toolbox.Call(raw, self.knowledge, self.folder)
         except ValueError as e:
@@ -292,6 +313,7 @@ class Agent:
             if not ok:
                 on_event("declined", {"label": call.label})
                 return "Declined by the user; it was not run."
+        self._ran_command = call.argv is not None or call.name in ("open_tool", "stop_job")
         output = self.run_call(call) if self.run_call else call.run(should_stop=self._stop_now)
         self._record("result", label=call.label, output=output[:4000])
         on_event("result", {"label": call.label, "output": output})

@@ -112,7 +112,9 @@ def test_command_help_is_compact_and_names_subcommands():
     h = k.command_help("audio analyze")
     assert h.splitlines()[0].startswith("fnt audio analyze") and "--model MODEL" in h and "REQUIRED" in h
     assert "No command" in k.command_help("video")
-    assert k.index().splitlines()[0].startswith("audio analyze")
+    index = k.index().splitlines()
+    assert index[0] == "audio: audio" and index[1].strip().startswith("audio analyze")
+    assert any(line.startswith("grid TRIAL") for line in index)               # what it takes without a flag
 
 
 def test_a_pinned_pack_is_used_as_it_is(tmp_path, monkeypatch):

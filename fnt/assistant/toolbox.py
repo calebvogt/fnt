@@ -112,6 +112,41 @@ def open_window(key: str, popen=subprocess.Popen) -> str:
     return f"Opened {spec.title}."
 
 
+def as_command(name: str, args: Dict, specs: Dict) -> Optional[str]:
+    """A small model often calls a command line as if it were a tool of its own: `mask_tracker` with
+    {"command": "pack-session --project X"}, `fed preview` with {"file": "p.yaml"}, `avi-recovery` with
+    {"--map-only": true}. The FNT command it meant, or None if `name` isn't an FNT command line."""
+    words = name.replace("_", "-").split()
+    if not words or words[0] not in specs:
+        return None
+    parts = list(words)
+    rest = dict(args)
+    cmd = str(rest.pop("command", "") or "").strip()
+    if cmd:
+        inner = commands.parse(cmd)
+        if inner[:len(words)] == words:
+            inner = inner[len(words):]
+        parts += inner
+    for k, v in rest.items():
+        if v in (None, False, ""):
+            continue
+        flag = k if k.startswith("-") else None
+        if flag is None:
+            sub = parts[1] if len(parts) > 1 and "" not in specs[words[0]]["commands"] else ""
+            cmd_spec = specs[words[0]]["commands"].get(sub, {})
+            dests = {o["dest"]: o["flags"][-1] for o in cmd_spec.get("options", [])}
+            positional = {p["dest"] for p in cmd_spec.get("positionals", [])}
+            key = k.replace("-", "_")
+            if key in positional or k in ("path", "paths", "file", "folder", "input") and key not in dests:
+                parts += [str(x) for x in (v if isinstance(v, list) else [v])]
+                continue
+            flag = dests.get(key, "--" + k.replace("_", "-"))
+        parts.append(flag)
+        if v is not True:
+            parts += [str(x) for x in (v if isinstance(v, list) else [v])]
+    return " ".join(f'"{p}"' if " " in p else p for p in parts)
+
+
 class Call:
     """One tool request from the model, checked: its kind (read / open / change), a one-line label for the window
     and the log, and run(). ValueError (a sentence for the model) if it isn't something FNT-AI can do."""
@@ -125,7 +160,12 @@ class Call:
                 args = json.loads(args)
             except ValueError:
                 args = {"command": args}
-        self.args, self.knowledge, self.folder = args if isinstance(args, dict) else {}, knowledge, folder
+        args = args if isinstance(args, dict) else {}
+        if self.name not in NAMES and self.name not in COMMAND_NAMES:
+            meant = as_command(self.name, args, knowledge.specs)
+            if meant:                                     # a command line called as a tool: the command it meant
+                self.name, args = "run_fnt", {"command": meant}
+        self.args, self.knowledge, self.folder = args, knowledge, folder
         self.argv, self.note = None, ""
         if self.name in COMMAND_NAMES:
             command = str(self.args.get("command") or "").strip()

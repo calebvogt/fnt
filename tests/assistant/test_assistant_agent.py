@@ -89,6 +89,38 @@ def test_a_proposed_read_command_is_run_once_and_answered_from(tmp_path):
     assert ran == [("run_fnt", "fnt audio export --input D:/x --list-models", "read")]
 
 
+def test_a_command_line_called_as_a_tool_becomes_the_command_it_meant(tmp_path):
+    specs = tiny_knowledge().specs
+    assert toolbox.as_command("audio", {"command": "export --input D:/x"}, specs) == "audio export --input D:/x"
+    assert toolbox.as_command("audio analyze", {"model": "D:/m", "threshold": 0.7, "dry_run": True}, specs) == \
+        "audio analyze --model D:/m --threshold 0.7 --dry-run"
+    assert toolbox.as_command("grid", {"trial": "E:/my trial", "days": 3}, specs) == 'grid "E:/my trial" --days 3'
+    assert toolbox.as_command("shell", {"command": "rm x"}, specs) is None
+    agent, _, ran = _agent([{"tool_calls": [call("audio", command="export --input D:/x --list-models")]}, "done"],
+                           tmp_path)
+    agent.ask("which models?")
+    assert ran == [("run_fnt", "fnt audio export --input D:/x --list-models", "read")]
+
+
+def test_saying_it_ran_something_it_never_ran_gets_one_nudge(tmp_path):
+    agent, backend, ran = _agent(["The analysis has been started.",
+                                  {"tool_calls": [call("run_fnt", command="audio export --input D:/x")]},
+                                  "Exported."], tmp_path, approve=lambda label, note: True)
+    assert agent.ask("export D:/x") == "Exported."
+    assert ran == [("run_fnt", "fnt audio export --input D:/x", "change")]
+    assert "nothing was run" in backend.sent[1][-1]["content"]
+    agent, backend, _ = _agent(["It has been stopped.", "It has been stopped."], tmp_path)
+    assert agent.ask("stop it") == "It has been stopped."                     # one nudge only, then it answers
+    assert len(backend.sent) == 2
+
+
+def test_a_positional_given_as_a_flag_is_explained():
+    import pytest
+    from fnt.assistant import commands
+    with pytest.raises(commands.CommandError, match="TRIAL WITHOUT a flag"):
+        commands.classify(["grid", "--trial", "E:/t"], tiny_knowledge().specs)
+
+
 def test_help_docs_and_folders_answer_from_the_pack_and_disk(tmp_path):
     (tmp_path / "a.wav").write_bytes(b"x" * 2048)
     (tmp_path / "sub").mkdir()

@@ -117,7 +117,13 @@ def validate(argv: List[str], specs: Dict[str, Dict]) -> Tuple[str, List[str]]:
             prefixed = [k for k in known if k.startswith(f) and k.startswith("--")]
             if len(prefixed) != 1:
                 where = f"{argv[0]} {sub}".strip()
-                raise CommandError(f"`{where}` has no option {f}. Its options: "
+                pos = spec["commands"][sub].get("positionals", [])
+                bare = ""
+                if pos:
+                    names = " ".join((p.get("metavar") or p["dest"]).upper() for p in pos)
+                    bare = (f" It takes {names} WITHOUT a flag, right after the command: "
+                            f"`{where} \"<{(pos[0].get('metavar') or pos[0]['dest'])}>\" ...`.")
+                raise CommandError(f"`{where}` has no option {f}.{bare} Its options: "
                                    f"{', '.join(sorted(k for k in known if k.startswith('--')))}. "
                                    f"See fnt_help \"{where}\".")
             f = prefixed[0]

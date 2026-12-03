@@ -239,14 +239,26 @@ class Knowledge:
         return compact_help(words[0], words[1], cmds[words[1]], spec.get("global_options", []))
 
     def index(self, width: int = 100) -> str:
-        """One line per command, for the instructions the model gets."""
+        """The commands for the instructions the model gets: each command line with what it is for, then its
+        subcommands (and what each takes without a flag), one line each."""
         lines = []
         for name, spec in self.specs.items():
-            for sub, cmd in spec["commands"].items():
-                where = f"{name} {sub}".strip()
-                line = f"{where:34s} {cmd['help'] or spec.get('summary', '')}"
-                lines.append(line[:width].rstrip())
+            cmds = spec["commands"]
+            if "" in cmds:
+                pos = _bare(cmds[""])
+                lines.append(f"{(name + ' ' + pos).strip():34s} {spec.get('summary', '')}"[:width].rstrip())
+                continue
+            lines.append(f"{name}: {spec.get('summary', '')}")
+            for sub, cmd in cmds.items():
+                where = f"  {name} {sub} {_bare(cmd)}".rstrip()
+                lines.append(f"{where:34s} {cmd['help']}"[:width].rstrip())
         return "\n".join(lines)
+
+
+def _bare(cmd: Dict) -> str:
+    """What a command takes without a flag, e.g. 'TRIAL' or 'PATHS...'."""
+    return " ".join((p.get("metavar") or p["dest"]).upper() + ("..." if p.get("nargs") in ("+", "*") else "")
+                    for p in cmd.get("positionals", []) if p.get("nargs") not in ("?", "*"))
 
 
 def compact_help(cli: str, sub: str, cmd: Dict, global_options: List[Dict] = (), width: int = 110) -> str:

@@ -19,8 +19,11 @@ RULES = """\
   one sentence and stop.
 - FNT-AI never deletes anything; if asked to, say the user can do it in the tool's window.
 - Paths: use exactly the folders and files the user names, in double quotes. Relative paths are in the working
-  folder. To see what is in a folder, call list_folder.
-- If a request is unclear (which folder? which model? which video?), ask one short question instead of guessing.
+  folder. To see what is in a folder, call list_folder. Never make up a path: if the user did not name the folder,
+  file or model a command needs, ask for it in one short question instead of guessing.
+- Put every value the user gives (a number, days, a threshold, "start now", "only show me") into the command as
+  the matching option from fnt_help.
+- Never say something was run, started, stopped or done unless run_fnt returned it in this request.
 - Answer briefly, in plain words. Show the command you ran, as `fnt ...`, so the user can run it again."""
 
 HOW_TO = {"json": """\
