@@ -312,6 +312,13 @@ class Scene:
     # ---------------------------------------------------------------- names
     def set_identities(self, ids: pd.DataFrame):
         self.ids = ids
+        # second masks on an animal already detected (mtt_identity's duplicates.csv): not drawn, not picked
+        self.dups: set = set()
+        p = os.path.join(self.out_dir, "duplicates.csv")
+        if os.path.exists(p):
+            d = pd.read_csv(p)
+            if len(d) and {"camera", "frame", "drop"} <= set(d.columns):
+                self.dups = set(zip(d.camera, d.frame.astype(int), d["drop"].astype(int)))
         self.names_at = _Names(ids)
         self._ghost_shapes = {}                        # their names follow the identities
         found = sorted(a for a in ids.animal.unique() if isinstance(a, str) and a) if len(ids) else []
@@ -440,6 +447,8 @@ class Scene:
             return []
         out = []
         for row in r.rows_for_frame(frame):
+            if (cam, int(frame), int(r.object_id[row])) in getattr(self, "dups", ()):
+                continue                               # a second mask on an animal already detected
             bb = r.bbox[row]
             x0, y0 = max(int(bb[0]) - 2, 0), max(int(bb[1]) - 2, 0)
             x1, y1 = min(int(bb[2]) + 3, r.width), min(int(bb[3]) + 3, r.height)
