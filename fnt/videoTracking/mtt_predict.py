@@ -120,6 +120,33 @@ def clear_predictions(coco, names: Iterable[str]) -> None:
                 coco.remove_annotation(ann["id"])
 
 
+def ensure_categories(coco, project_dir: str, model_dir: Optional[str] = None) -> List[str]:
+    """Give annotations with no categories yet (a new project: no annotations.json) the project's own,
+    from its project_config.json, else the model's class names (training_config.json, in class order).
+    Without categories every prediction would be dropped. Returns the names added."""
+    if coco.categories:
+        return []
+    names: List[str] = []
+    cfg = os.path.join(project_dir, "project_config.json")
+    if os.path.exists(cfg):
+        with open(cfg, encoding="utf-8") as f:
+            cats = json.load(f).get("categories") or []
+        names = [str(c.get("name", "") if isinstance(c, dict) else c).strip() for c in cats]
+    if not any(names) and model_dir:
+        tc = os.path.join(model_dir, "training_config.json")
+        if os.path.exists(tc):
+            with open(tc, encoding="utf-8") as f:
+                cats = json.load(f).get("categories") or {}
+            if isinstance(cats, dict):
+                names = [str(cats[k]) for k in sorted(cats, key=lambda k: int(k))]
+            else:
+                names = [str(c.get("name", "") if isinstance(c, dict) else c) for c in cats]
+    names = [n for n in dict.fromkeys(n.strip() for n in names) if n]
+    for n in names:
+        coco.add_category(n)
+    return names
+
+
 def add_predictions(coco, filename: str, width: int, height: int, detections: List[Dict]) -> float:
     """Add a frame's detections as pending predictions; returns the top score.
     A prediction on a spot the reviewer already rejected (mostly the same mask:
@@ -171,6 +198,12 @@ def predict_frames(project: str, model_dir: str, frames: Optional[Iterable[str]]
     if not todo:
         log("[predict] no unreviewed frames")
         return out
+    added = ensure_categories(coco, pdir, model_dir)
+    if added:
+        log(f"[predict] the annotations had no categories; added {', '.join(added)}")
+    if not coco.categories:
+        log("[predict] no categories in the annotations, the project or the model: nothing to save the masks as")
+        return out
     engine = load_engine(model_dir, device)
     log(f"[predict] {os.path.basename(os.path.normpath(model_dir))}: {len(todo)} unreviewed frame(s), "
         f"confidence >= {confidence:.2f}")
@@ -188,9 +221,12 @@ def predict_frames(project: str, model_dir: str, frames: Optional[Iterable[str]]
             continue
         dets = frame_detections(engine, cv2.cvtColor(img, cv2.COLOR_BGR2RGB), confidence, max_det)
         if dets:
+            n0 = len(coco.annotations)
             add_predictions(coco, name, img.shape[1], img.shape[0], dets)
-            out["predicted"] += 1
-            out["masks"] += len(dets)
+            saved = len(coco.annotations) - n0          # a rejected spot is not offered again
+            if saved:
+                out["predicted"] += 1
+                out["masks"] += saved
         if (i + 1) % 25 == 0:
             log(f"[predict] {i + 1}/{len(todo)}")
     if os.path.exists(ann_path):

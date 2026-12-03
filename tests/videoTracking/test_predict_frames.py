@@ -88,6 +88,48 @@ def test_focus_limits_the_frames(project, monkeypatch):
     assert out["frames"] == 1 and out["masks"] == 2
 
 
+def _fresh_project(tmp_path, categories):
+    """A project as a script makes it: frames and project_config.json, no annotations.json yet."""
+    d = tmp_path / "new"
+    (d / "training_frames").mkdir(parents=True)
+    (d / "annotations").mkdir()
+    for k in range(2):
+        cv2.imwrite(str(d / "training_frames" / f"g{k}.png"), np.zeros((H, W, 3), np.uint8))
+    (d / "project_config.json").write_text(json.dumps({"project_dir": str(d), "categories": categories}))
+    return d
+
+
+def test_new_project_gets_its_categories_and_keeps_the_masks(tmp_path, monkeypatch):
+    d = _fresh_project(tmp_path, ["mouse"])
+    monkeypatch.setattr(P, "load_engine", lambda model_dir, device="auto": _Engine())
+    out = P.predict_frames(str(d), "unused", log=lambda m: None)
+    c = json.loads((d / "annotations" / "annotations.json").read_text())
+    assert [x["name"] for x in c["categories"]] == ["mouse"]
+    assert out["predicted"] == 2 and out["masks"] == 4 == len(c["annotations"])
+    assert all(a["inferred"] and a["category_id"] == c["categories"][0]["id"] for a in c["annotations"])
+
+
+def test_new_project_falls_back_to_the_models_classes(tmp_path, monkeypatch):
+    d = _fresh_project(tmp_path, [])
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "training_config.json").write_text(json.dumps({"categories": {"2": "pup", "1": "mouse"}}))
+    monkeypatch.setattr(P, "load_engine", lambda model_dir, device="auto": _Engine())
+    out = P.predict_frames(str(d), str(model), log=lambda m: None)
+    c = json.loads((d / "annotations" / "annotations.json").read_text())
+    assert [x["name"] for x in c["categories"]] == ["mouse", "pup"]
+    assert out["masks"] == 4 == len(c["annotations"])
+
+
+def test_no_categories_anywhere_saves_nothing_and_says_so(tmp_path, monkeypatch):
+    d = _fresh_project(tmp_path, [])
+    msgs = []
+    monkeypatch.setattr(P, "load_engine", lambda *a, **k: pytest.fail("engine loaded with nothing to save to"))
+    out = P.predict_frames(str(d), str(tmp_path / "no_model"), log=msgs.append)
+    assert out["masks"] == 0 and out["predicted"] == 0
+    assert any("no categories" in m for m in msgs)
+
+
 def test_overlapping_masks_keep_the_higher_score():
     m = _box(5, 5, 25, 25)
     dets = [{"segmentation": mask_to_rle(m), "score": 0.5},
