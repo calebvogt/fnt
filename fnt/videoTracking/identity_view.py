@@ -70,6 +70,9 @@ def load_config(cfg_path: str):
     out_dir = cfg.get("out") or os.path.dirname(os.path.abspath(cfg_path))
     cams = {}
     for c, v in cfg["cameras"].items():
+        if not v.get("tracks"):                    # a camera shown without tracks (no model for it yet)
+            cams[c] = dict(dir=None, clip=v["clip"], store=None, midline=None, trajectories=None)
+            continue
         d = v["tracks"] if not v["tracks"].endswith(".csv") else os.path.dirname(v["tracks"])
         store = glob.glob(os.path.join(d, "*_tracks.h5"))
         mid = glob.glob(os.path.join(d, "*_midline.csv"))
@@ -83,6 +86,8 @@ def frame_step_of(cfg: Dict, cams: Dict) -> int:
     if cfg.get("frame_step"):
         return int(cfg["frame_step"])
     for v in cams.values():
+        if not v["dir"]:
+            continue
         p = os.path.join(v["dir"], "run_settings.json")
         if os.path.exists(p):
             with open(p, encoding="utf-8") as fh:
@@ -154,7 +159,7 @@ class Scene:
         # trajectories (for tails and the floor map), per camera and object
         self.tracks: Dict[str, Dict[int, tuple]] = {}
         for c, v in self.cams.items():
-            if not os.path.exists(long_path(v["trajectories"])):
+            if not v["trajectories"] or not os.path.exists(long_path(v["trajectories"])):
                 continue
             tj = pd.read_csv(long_path(v["trajectories"]), usecols=["frame", "object_id", "x", "y", "confidence"])
             tj = tj[tj.confidence >= 0.35].sort_values("frame")
@@ -169,7 +174,8 @@ class Scene:
         self.ghosts: Dict[str, Dict[str, np.ndarray]] = {}
         self._ghost_shapes: Dict[tuple, list] = {}
         for c, v in self.cams.items():
-            self._load_counts(c, v["dir"])
+            if v["dir"]:
+                self._load_counts(c, v["dir"])
         # each camera's exits: identity.json's "exits" for it, else exits.json beside its clip
         from .frame_activity import camera_key
         from .mtt_exits import load_exits
