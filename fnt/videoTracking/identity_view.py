@@ -4,6 +4,13 @@ name (from ``mtt_identity``), and optionally the UWB (or other position-tracking
 animal on the overhead camera, who UWB puts in each box, the tails of both, and a floor map with the video and UWB
 positions side by side - so the alignment the names rest on can be judged by eye.
 
+Masks are drawn as outlines in the animal's colour (the head caps' written IDs stay readable to check the names
+against; a fill is an option). A named animal the model missed for a moment (up to ``hold_s``) keeps its last
+outline, dashed, instead of blinking. Where ``mtt_counts`` has run on a camera's tracks (``counts.csv``,
+``count_events.csv``, ``segments.csv`` beside them), an animal that went out of sight away from an exit stays as a
+hatched ghost at its last outline, with its name, until it comes back or the count lets it go (left unseen, with
+UWB), and each such camera shows its count: seen + hidden = in the zone, beside UWB's.
+
 A ``Scene`` is built from the ``identity.json`` that ``mtt_identity`` ran on; ``compose`` puts one frame of every
 camera into the grid and ``draw`` draws the chosen ``Overlays`` on it. Frame n of every clip is the same moment
 (``fnt-grid --clips``).
@@ -37,7 +44,11 @@ class Overlays:
     uwb: bool = False              # UWB positions on the overhead camera, who UWB puts in each box
     uwb_tails: bool = False        # each animal's recent UWB path
     floor: bool = False            # a floor map (metres) with the video and UWB positions, in a free cell
+    ghosts: bool = True            # hidden animals (mtt_counts) as hatched ghosts at their last outline
+    counts: bool = True            # each counted camera's line: seen + hidden = in the zone, and UWB's count
+    mask_fill: bool = False        # fill masks (else outlines only: the head caps stay readable)
     tail_s: float = 3.0
+    hold_s: float = 1.0            # a named animal missed this long keeps its last outline (dashed); 0: off
 
 
 def video_of(track_dir: str) -> str:
@@ -126,6 +137,7 @@ class Scene:
         self._dets: "OrderedDict[tuple, list]" = OrderedDict()            # (cam, frame) -> detections
         self._rle_ds: Dict[str, object] = {}
         self.size_of = {c: ((r.width, r.height) if r.width else (1920, 1080)) for c, r in self.readers.items()}
+        self.set_size(size)
         # keypoints, as arrays sorted by frame
         self.kp = {}
         for c, v in self.cams.items():
@@ -150,6 +162,12 @@ class Scene:
                 fl = self.floor[c].to_floor(xy) if c in self.floor else None
                 per[int(obj)] = (g.frame.to_numpy(int), xy, fl)
             self.tracks[c] = per
+        # mtt_counts' outputs, where they were made: the ghosts of hidden animals and the counts
+        self.counts: Dict[str, pd.DataFrame] = {}
+        self.ghosts: Dict[str, Dict[str, np.ndarray]] = {}
+        self._ghost_shapes: Dict[tuple, list] = {}
+        for c, v in self.cams.items():
+            self._load_counts(c, v["dir"])
         if identities is None:
             p = os.path.join(self.out_dir, "identities.csv")
             identities = pd.read_csv(p, keep_default_na=False) if os.path.exists(p) else pd.DataFrame(
@@ -166,16 +184,120 @@ class Scene:
         geo = EncodeSettings(width=self.W, height=self.H)
         self.cells = {cam: geo.cell_rect(layout, r, c) for (r, c), cam in layout.assignments.items() if cam in self.cams}
         free = [(r, c) for r in range(layout.rows) for c in range(layout.cols) if (r, c) not in layout.assignments]
+        if not free and len(self.cells) == 1:
+            # one camera: its picture at its own shape on the left, the legend beside it
+            (cam,) = self.cells
+            w, h = getattr(self, "size_of", {}).get(cam, (1920, 1080))
+            cw = int(self.W * 0.78)
+            self.cells[cam] = (0, 0, cw, min(self.H, int(cw * h / w)))
+            self.legend_cell = (cw, 0, self.W - cw, self.H)
+            self.floor_cell = None
+            return
         leg = free[len(free) // 2 - 1] if free else (0, 0)
         self.legend_cell = geo.cell_rect(layout, *leg)
         rest = [f for f in free if f != leg]
         same_row = [f for f in rest if f[0] == leg[0]]
         self.floor_cell = geo.cell_rect(layout, *(same_row or rest)[0]) if rest else None
 
+    # ---------------------------------------------------------------- counts and ghosts
+    def _load_counts(self, cam, d):
+        """A camera's counts (mtt_counts) and, replayed from its events, each hidden animal's stretch: from going out
+        of sight (at the segment it left) until it comes back (out of hiding, nearest first) or is let go (left
+        unseen, longest hidden first); held to the solved hidden count frame by frame."""
+        from .track_store import long_path
+        paths = [os.path.join(d, f) for f in ("counts.csv", "count_events.csv", "segments.csv")]
+        if not all(os.path.exists(long_path(q)) for q in paths):
+            return
+        cnt = pd.read_csv(long_path(paths[0]))
+        ev = pd.read_csv(long_path(paths[1]))
+        seg = pd.read_csv(long_path(paths[2])).set_index("segment")
+        self.counts[cam] = cnt.set_index("frame")
+        ev = ev.assign(eff=ev.frame + (ev.event == "into hiding")).sort_values(["eff", "event"])
+        open_, done = [], []           # [start, segment or -1, x, y, k]
+        evi, E = 0, ev.to_dict("records")
+
+        def close(g, f, k=1):
+            g[4] -= k
+            done.append((g[0], f - 1, g[1], g[2], g[3]))
+            if g[4] <= 0:
+                open_.remove(g)
+        for f, hid in zip(cnt.frame.to_numpy(int), cnt.hiding.to_numpy(int)):
+            while evi < len(E) and E[evi]["eff"] <= f:
+                e = E[evi]
+                evi += 1
+                k = int(e["animals"])
+                if e["event"] == "into hiding":
+                    open_.append([int(e["eff"]), int(e["segment"]), float(e["x"]), float(e["y"]), k])
+                elif e["event"] == "arrived unseen":
+                    open_.append([int(e["eff"]), -1, np.nan, np.nan, k])
+                elif e["event"] in ("out of hiding", "left unseen"):
+                    for _ in range(k):
+                        if not open_:
+                            break
+                        if e["event"] == "left unseen":
+                            g = min(open_, key=lambda g: g[0])
+                        else:
+                            g = min(open_, key=lambda g: np.hypot(g[2] - e["x"], g[3] - e["y"])
+                                    if g[1] >= 0 else 1e9)
+                        close(g, int(e["eff"]))
+            while sum(g[4] for g in open_) > hid:            # the solved count is the truth: unplaced go first
+                close(min(open_, key=lambda g: (g[1] >= 0, g[0])), int(f))
+            while sum(g[4] for g in open_) < hid:
+                open_.append([int(f), -1, np.nan, np.nan, 1])
+        last = int(cnt.frame.max()) + 1 if len(cnt) else 0
+        for g in list(open_):
+            while g in open_:
+                close(g, last + 1)
+        a = np.array(done, float).reshape(-1, 5)
+        self.ghosts[cam] = dict(f0=a[:, 0].astype(int), f1=a[:, 1].astype(int), seg=a[:, 2].astype(int),
+                                xy=a[:, 3:5], segs=seg)
+
+    def ghosts_at(self, cam, n) -> List[Dict]:
+        """The hidden animals on a camera at frame n: [{"seg", "xy", "shape": [(mask, origin)], "names"}]."""
+        g = self.ghosts.get(cam)
+        if not g:
+            return []
+        out = []
+        for i in np.flatnonzero((g["f0"] <= n) & (g["f1"] >= n)):
+            sid = int(g["seg"][i])
+            shape, names = self._ghost_shape(cam, sid) if sid >= 0 else ([], [])
+            out.append(dict(seg=sid, xy=g["xy"][i], shape=shape, names=names))
+        return out
+
+    def _ghost_shape(self, cam, sid):
+        """A segment's last masks (the group near its end point) and the names on them."""
+        key = (cam, sid)
+        if key not in self._ghost_shapes:
+            segs = self.ghosts[cam]["segs"]
+            shape, names = [], []
+            if sid in segs.index:
+                r = segs.loc[sid]
+                f = int(r.frame_end)
+                for det in self.detections(cam, f):
+                    if np.hypot(det["centroid"][0] - r.x_end, det["centroid"][1] - r.y_end) < 250 \
+                            and det["mask"] is not None:
+                        shape.append((det["mask"], det["origin"]))
+                        a, unsure, _ = self.names_at.get(cam, det["object_id"], f)
+                        if a and a not in [x.rstrip("?") for x in names]:
+                            names.append(a + ("?" if unsure else ""))
+            self._ghost_shapes[key] = (shape, names)
+        return self._ghost_shapes[key]
+
+    def count_at(self, cam, n) -> Optional[Dict]:
+        """A counted camera's in view / hiding / UWB (presence) at frame n."""
+        c = self.counts.get(cam)
+        if c is None or not len(c):
+            return None
+        i = int(np.clip(np.searchsorted(c.index.to_numpy(), n, "right") - 1, 0, len(c) - 1))
+        r = c.iloc[i]
+        return dict(in_view=int(r.in_view), hiding=int(r.hiding),
+                    presence=float(r.presence) if "presence" in c and pd.notna(r.presence) else None)
+
     # ---------------------------------------------------------------- names
     def set_identities(self, ids: pd.DataFrame):
         self.ids = ids
         self.names_at = _Names(ids)
+        self._ghost_shapes = {}                        # their names follow the identities
         found = sorted(a for a in ids.animal.unique() if isinstance(a, str) and a) if len(ids) else []
         self.animals = sorted(set(self.idn.animals) | set(found)) if self.idn else found
         self.names = {a: self.cfg.get("names", {}).get(a, a) for a in self.animals}
@@ -352,6 +474,7 @@ class Scene:
         nd = self.analysed(n)
         tail = int(round(ov.tail_s * self.fps))
         where = {a: [] for a in self.animals}
+        hidden_in: Dict[str, List[str]] = {}
         video_pos: Dict[str, tuple] = {}               # animal -> ("floor", xy) | ("box", zone)
         texts = []
         for cam, (cx, cy, cw, ch) in self.cells.items():
@@ -369,24 +492,31 @@ class Scene:
                             continue
                         a = self.names_at.get(cam, obj, int(fr[i0 + k]))[0]
                         cv2.line(sub, tuple(pts[k - 1]), tuple(pts[k]), self.colour(a), th, cv2.LINE_AA)
+            seen = set()
+            hidden_names = set()
+            if ov.ghosts and cam in self.ghosts:
+                for g in self.ghosts_at(cam, nd):
+                    hidden_names |= {a.rstrip("?") for a in g["names"]}
+                    for a in g["names"]:
+                        hidden_in.setdefault(a.rstrip("?"), []).append(cam)
+                    col = self.colour(g["names"][0].rstrip("?")) if g["names"] else (235, 235, 235)
+                    for m, o in g["shape"]:
+                        self._outline(sub, m, o, sx, sy, cw, ch, col, False, ghost=True)
+                    if g["shape"] or g["names"]:
+                        gx, gy = (g["xy"] if np.isfinite(g["xy"]).all()
+                                  else [g["shape"][0][1][0], g["shape"][0][1][1]] if g["shape"] else [0, 0])
+                        texts.append(((" ".join(self.names.get(a.rstrip("?"), a) + ("?" if a.endswith("?") else "")
+                                                for a in g["names"]) + " hidden") if g["names"] else "hidden",
+                                      cx + gx * sx, cy + gy * sy - 40 * s, col, 0.75, False))
             for det in self.detections(cam, nd):
                 name, unsure, fixed = self.names_at.get(cam, det["object_id"], nd)
                 if not name and det["score"] < 0.35:
                     continue
                 col = self.colour(name)
+                if name:
+                    seen.add(name)
                 if ov.masks and det["mask"] is not None:
-                    cs, _ = cv2.findContours(det["mask"].astype(np.uint8), cv2.RETR_EXTERNAL,
-                                             cv2.CHAIN_APPROX_SIMPLE, offset=det["origin"])
-                    cs = [np.round(c.astype(np.float32) * [sx, sy]).astype(np.int32) for c in cs]
-                    if cs:
-                        bx, by, bw, bh = cv2.boundingRect(np.concatenate(cs))
-                        x0, y0, x1, y1 = max(bx, 0), max(by, 0), min(bx + bw + 1, cw), min(by + bh + 1, ch)
-                        if x1 > x0 and y1 > y0:
-                            roi = sub[y0:y1, x0:x1]
-                            lay = roi.copy()
-                            cv2.fillPoly(lay, [c - [x0, y0] for c in cs], col)
-                            sub[y0:y1, x0:x1] = cv2.addWeighted(lay, 0.35, roi, 0.65, 0)
-                        cv2.polylines(sub, cs, True, col, th, cv2.LINE_AA)
+                    self._outline(sub, det["mask"], det["origin"], sx, sy, cw, ch, col, ov.mask_fill)
                 bx1, by1, bx2, _ = det["bbox"]
                 if ov.names:
                     texts.append(((self.names[name] + ("?" if unsure else "")) if name else "?",
@@ -398,6 +528,33 @@ class Scene:
                         video_pos[name] = ("floor", self.floor[cam].to_floor(np.array([det["centroid"]], float))[0])
                     elif self.idn and "zone" in self.idn.cams.get(cam, {}):
                         video_pos.setdefault(name, ("box", self.idn.cams[cam]["zone"]))
+            if ov.masks and ov.hold_s > 0:            # a named animal missed a moment: its last outline, dashed
+                back = int(ov.hold_s * self.fps)
+                for f in range(nd - self.hold, nd - back - 1, -self.hold):
+                    if f < 0:
+                        break
+                    for det in self.detections(cam, f):
+                        name, unsure, _ = self.names_at.get(cam, det["object_id"], f)
+                        if not name or name in seen or name in hidden_names or det["mask"] is None:
+                            continue
+                        seen.add(name)
+                        col = self.colour(name)
+                        self._outline(sub, det["mask"], det["origin"], sx, sy, cw, ch, col, False, dashed=True)
+                        if ov.names:
+                            bx1, by1, bx2, _ = det["bbox"]
+                            texts.append((self.names[name] + ("?" if unsure else ""), cx + (bx1 + bx2) / 2 * sx,
+                                          cy + by1 * sy - 10 * s, col, 0.9 if cw > 1300 * s else 0.75, False))
+            if ov.counts and cam in self.counts:
+                k = self.count_at(cam, nd)
+                if k:
+                    txt = f"seen {k['in_view']} + hidden {k['hiding']} = {k['in_view'] + k['hiding']} in zone" + \
+                        (f"   |   UWB {k['presence']:.0f}" if k["presence"] is not None else "")
+                    y = ch - int(24 * s)
+                    (tw, tht), _ = cv2.getTextSize(txt, cv2.FONT_HERSHEY_SIMPLEX, 0.8 * s, th)
+                    cv2.rectangle(sub, (int(8 * s), y - tht - int(10 * s)), (int(22 * s) + tw, y + int(10 * s)),
+                                  (0, 0, 0), -1)
+                    cv2.putText(sub, txt, (int(14 * s), y), cv2.FONT_HERSHEY_SIMPLEX, 0.8 * s, (120, 230, 120), th,
+                                cv2.LINE_AA)
             if ov.keypoints and cam in self.kp:
                 fr, ob, pts_all = self.kp[cam]
                 i0, i1 = np.searchsorted(fr, nd), np.searchsorted(fr, nd, "right")
@@ -418,8 +575,45 @@ class Scene:
         if ov.floor and self.floor_cell and self.idn:
             self._draw_floor(img, n, nd, tail, ov, video_pos)
         if ov.legend:
-            self._draw_legend(img, n, where, video_pos, ov)
+            self._draw_legend(img, n, where, video_pos, ov, hidden_in)
         return img
+
+    def _outline(self, sub, mask, origin, sx, sy, cw, ch, col, fill, dashed=False, ghost=False):
+        """A mask in a cell: its outline in the animal's colour (thick; dashed when held over a miss), filled
+        if asked; a ghost is hatched inside with a dashed edge."""
+        import cv2
+        th = max(1, round(2 * self.s))
+        cs, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE, offset=origin)
+        cs = [np.round(c.astype(np.float32) * [sx, sy]).astype(np.int32) for c in cs]
+        if not cs:
+            return
+        bx, by, bw, bh = cv2.boundingRect(np.concatenate(cs))
+        x0, y0, x1, y1 = max(bx, 0), max(by, 0), min(bx + bw + 1, cw), min(by + bh + 1, ch)
+        if (fill or ghost) and x1 > x0 and y1 > y0:
+            roi = sub[y0:y1, x0:x1]
+            inside = np.zeros(roi.shape[:2], np.uint8)
+            cv2.fillPoly(inside, [c - [x0, y0] for c in cs], 1)
+            if ghost:                                  # diagonal hatching
+                lines = np.zeros_like(inside)
+                gap = max(6, round(14 * self.s))
+                for c in range(-inside.shape[0], inside.shape[1], gap):
+                    cv2.line(lines, (c, 0), (c + inside.shape[0], inside.shape[0]), 1, th)
+                sel = (lines & inside).astype(bool)
+                roi[sel] = (0.35 * roi[sel] + 0.65 * np.array(col)).astype(np.uint8)
+            else:
+                lay = roi.copy()
+                lay[inside.astype(bool)] = col
+                sub[y0:y1, x0:x1] = cv2.addWeighted(lay, 0.35, roi, 0.65, 0)
+        if dashed or ghost:
+            dash, gap = max(4, round(10 * self.s)), max(3, round(7 * self.s))
+            for c in cs:
+                c = c.reshape(-1, 2)
+                for i in range(0, len(c), dash + gap):
+                    seg = c[i:i + dash]
+                    if len(seg) > 1:
+                        cv2.polylines(sub, [seg.reshape(-1, 1, 2)], False, col, 2 * th, cv2.LINE_AA)
+        else:
+            cv2.polylines(sub, cs, True, col, 2 * th, cv2.LINE_AA)
 
     def _draw_uwb(self, sub, cam, n, tail, ov, sx, sy):
         import cv2
@@ -537,7 +731,7 @@ class Scene:
         k = max(3, round(10 * self.s))
         cv2.rectangle(img, (int(p[0]) - k, int(p[1]) - k), (int(p[0]) + k, int(p[1]) + k), self.colour(a), -1)
 
-    def _draw_legend(self, img, n, where, video_pos, ov):
+    def _draw_legend(self, img, n, where, video_pos, ov, hidden_in=None):
         import cv2
         from .mtt_identity import box_dist
         s, th = self.s, max(1, round(2 * self.s))
@@ -553,11 +747,12 @@ class Scene:
         for i, a in enumerate(self.animals):
             y = int(ly + (170 + i * 70) * s)
             cv2.circle(img, (int(lx + 50 * s), int(y - 10 * s)), max(4, round(16 * s)), self.colours[a], -1, cv2.LINE_AA)
-            seen = ", ".join(sorted(set(where[a]))) or "not seen"
+            hid = sorted(set((hidden_in or {}).get(a, [])))
+            seen = ", ".join(sorted(set(where[a]))) or (f"hidden in {', '.join(hid)}" if hid else "not seen")
             if a in here and a in video_pos:
                 kind, v = video_pos[a]
                 d = (np.linalg.norm(v - here[a]) if kind == "floor"
                      else box_dist(here[a][0], here[a][1], self.idn.boxes[v]))
                 seen += f"  {float(d):.2f} m"
             cv2.putText(img, f"{self.names[a]}  {seen}", (int(lx + 85 * s), y), cv2.FONT_HERSHEY_SIMPLEX, 1.0 * s,
-                        (230, 230, 230) if where[a] else (120, 120, 120), th, cv2.LINE_AA)
+                        (230, 230, 230) if where[a] or hid else (120, 120, 120), th, cv2.LINE_AA)

@@ -6,8 +6,10 @@ nothing rendered first:
 
 * **Play and scroll**: slider, play/pause at 0.25-8x, step by an analysed frame, a second or ten; a timeline with a
   row per animal (which camera names it, faint where unsure; click to go there).
-* **Overlays** (toggles): masks, keypoints, names, video tails, UWB positions (rings on the overhead camera; who UWB
-  puts in each box on the zone cameras), UWB tails, and a floor map with the video and UWB positions side by side.
+* **Overlays** (toggles): masks (outlines; filled as an option), keypoints, names, hidden animals as ghosts and each
+  zone camera's count (seen + hidden, beside UWB's; from ``mtt_counts``), video tails, UWB positions (rings on the
+  overhead camera; who UWB puts in each box on the zone cameras), UWB tails, and a floor map with the video and UWB
+  positions side by side.
   The legend gives each animal's distance between its video and UWB positions.
 * **Go to** the moments worth checking: unsure names, a track whose name changes (a possible swap), handoffs between
   cameras, long unnamed tracks, your corrections.
@@ -665,7 +667,9 @@ class ReviewWindow(QMainWindow):
         ov = QGroupBox("Show")
         ovl = QVBoxLayout(ov)
         self.checks = {}
-        for key, txt, on in (("masks", "Masks", True), ("keypoints", "Keypoints", True), ("names", "Names", True),
+        for key, txt, on in (("masks", "Masks (outlines)", True), ("mask_fill", "Fill masks", False),
+                             ("keypoints", "Keypoints", True), ("names", "Names", True),
+                             ("ghosts", "Hidden animals (ghosts)", True), ("counts", "Counts (seen + hidden, UWB)", True),
                              ("track_tails", "Video tails", False), ("uwb", "UWB positions", True),
                              ("uwb_tails", "UWB tails", False), ("floor", "Floor map (video + UWB)", True),
                              ("legend", "Legend", True)):
@@ -1226,6 +1230,8 @@ def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("config", nargs="?", help="the identity.json mtt_identity ran on")
+    ap.add_argument("--at", default=None, metavar="HH:MM:SS",
+                    help="open at this clock time (of the run's day) or frame number (a plain integer)")
     a = ap.parse_args(argv)
     app = QApplication.instance() or QApplication(sys.argv)
     path = a.config or QFileDialog.getOpenFileName(None, "Open identity.json", "", "*.json")[0]
@@ -1234,6 +1240,15 @@ def main(argv=None) -> int:
     w = ReviewWindow(path)
     w.resize(1800, 1000)
     w.show()
+    if a.at:
+        if a.at.isdigit():
+            n = int(a.at)
+        else:
+            from datetime import datetime
+            st = w.scene.start
+            t = datetime.combine(st.date(), datetime.strptime(a.at, "%H:%M:%S").time(), tzinfo=st.tzinfo)
+            n = int((t - st).total_seconds() * w.scene.fps)
+        w.show_frame(max(0, min(n, w.scene.n_frames - 1)))
     return app.exec_()
 
 

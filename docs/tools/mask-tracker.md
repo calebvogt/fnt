@@ -711,11 +711,27 @@ marks corrected tracklets (`fixed`).
 ### Fusion View
 
 ```bash
-python -m fnt.videoTracking.fusion_view identity.json
+python -m fnt.videoTracking.fusion_view identity.json [--at HH:MM:SS | --at FRAME]
 ```
 
 A window for checking and correcting the names, without rendering a video:
-the camera grid drawn live with each animal's mask, keypoints and name.
+the camera grid drawn live with each animal's mask, keypoints and name. `--at`
+opens it at a clock time on the run's day, or at a frame.
+
+- **Masks are outlines** in the animal's colour, so you can read the ID written
+  on a head cap through them and check the name against it. **Fill masks**
+  brings back the shaded mask.
+- **Missed detections:** a named animal the model missed for up to 1 s keeps
+  its last outline, dashed, instead of blinking out.
+- **Hidden animals:** where `mtt_counts` has run on a camera's tracks (its
+  `counts.csv`, `count_events.csv` and `segments.csv` beside them), an animal
+  that went out of sight away from an exit stays as a hatched ghost at its
+  last outline, with its name. It stays until it comes back into view or the
+  count lets it go (`left unseen`, with UWB).
+- **Counts:** each counted camera shows its count, seen + hidden = in the
+  zone, beside UWB's. The legend says which camera an animal is hidden in.
+- **One camera:** a single-camera identity.json (`"layout": "RZ2"`) shows the
+  camera at its own proportions with the legend beside it.
 
 - **Play and scroll**: slider, play/pause at 0.25-8x, step by an analysed
   frame, a second or ten seconds (arrow keys, Shift, Ctrl; Space plays). A
@@ -728,7 +744,8 @@ the camera grid drawn live with each animal's mask, keypoints and name.
   back to the whole grid. Zoomed in, the grid is drawn at 4K so the cameras and
   labels stay sharp; whole, at 1080 for speed. A click that doesn't drag still
   picks an animal.
-- **Show** (toggles): masks, keypoints, names, video tails, UWB positions
+- **Show** (toggles): masks (outlines; fill), keypoints, names, hidden animals
+  (ghosts), counts, video tails, UWB positions
   (a filled dot and the animal's name on the overhead camera; who UWB puts in
   or near each box on the zone cameras), UWB tails, a floor map in metres with
   the video positions (squares) and UWB positions (dots and names) side by
