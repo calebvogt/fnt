@@ -248,7 +248,8 @@ class Identity:
             on = (t >= ts[0] - self.p.present_pad_s) & (t <= ts[-1] + self.p.present_pad_s)
             xy[~on] = FAR
             self.uxy[a], self.present[a] = xy, on
-        self.cams = cfg["cameras"]
+        # cameras shown without tracks (Fusion View's "clip" only) take no part in naming
+        self.cams = {c: v for c, v in cfg["cameras"].items() if v.get("tracks")}
         self.floor = {c: FloorMap.load(v["floor_map"]) for c, v in self.cams.items() if v.get("floor_map")}
         # zone cameras with their picture mapped onto the floor (mtt_box_map: "box_map" in the camera's entry, a
         # box_map.json path or the matrix, else box_map.json beside its videos): the UWB distance of a track is then
