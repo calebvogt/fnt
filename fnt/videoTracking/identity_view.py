@@ -5,7 +5,8 @@ animal on the overhead camera, who UWB puts in each box, the tails of both, and 
 positions side by side - so the alignment the names rest on can be judged by eye.
 
 Masks are drawn as outlines in the animal's colour (the head caps' written IDs stay readable to check the names
-against; a fill is an option). A named animal the model missed for a moment (up to ``hold_s``) keeps its last
+against; a fill is an option); a name the naming is unsure of (mostly two animals together) is drawn faint and thin,
+with a "?". A named animal the model missed for a moment (up to ``hold_s``) keeps its last
 outline, dashed, instead of blinking. Where ``mtt_counts`` has run on a camera's tracks (``counts.csv``,
 ``count_events.csv``, ``segments.csv`` beside them), an animal that went out of sight away from an exit stays as a
 hatched ghost at its last outline, with its name, until it comes back or the count lets it go (left unseen, with
@@ -542,10 +543,12 @@ class Scene:
                 if not name and det["score"] < 0.35:
                     continue
                 col = self.colour(name)
+                if unsure:                                 # a guess (two animals together): faint and thin
+                    col = tuple(int(0.45 * c + 0.55 * 150) for c in col)
                 if name:
                     seen.add(name)
                 if ov.masks and det["mask"] is not None:
-                    self._outline(sub, det["mask"], det["origin"], sx, sy, cw, ch, col, ov.mask_fill)
+                    self._outline(sub, det["mask"], det["origin"], sx, sy, cw, ch, col, ov.mask_fill, thin=unsure)
                 bx1, by1, bx2, _ = det["bbox"]
                 if ov.names:
                     texts.append(((self.names[name] + ("?" if unsure else "")) if name else "?",
@@ -607,7 +610,7 @@ class Scene:
             self._draw_legend(img, n, where, video_pos, ov, hidden_in)
         return img
 
-    def _outline(self, sub, mask, origin, sx, sy, cw, ch, col, fill, dashed=False, ghost=False):
+    def _outline(self, sub, mask, origin, sx, sy, cw, ch, col, fill, dashed=False, ghost=False, thin=False):
         """A mask in a cell: its outline in the animal's colour (thick; dashed when held over a miss), filled
         if asked; a ghost is hatched inside with a dashed edge."""
         import cv2
@@ -642,7 +645,7 @@ class Scene:
                     if len(seg) > 1:
                         cv2.polylines(sub, [seg.reshape(-1, 1, 2)], False, col, 2 * th, cv2.LINE_AA)
         else:
-            cv2.polylines(sub, cs, True, col, 2 * th, cv2.LINE_AA)
+            cv2.polylines(sub, cs, True, col, th if thin else 2 * th, cv2.LINE_AA)
 
     def _draw_uwb(self, sub, cam, n, tail, ov, sx, sy):
         import cv2

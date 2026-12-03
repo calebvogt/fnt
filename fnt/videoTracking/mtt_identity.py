@@ -250,6 +250,29 @@ class Identity:
             self.uxy[a], self.present[a] = xy, on
         self.cams = cfg["cameras"]
         self.floor = {c: FloorMap.load(v["floor_map"]) for c, v in self.cams.items() if v.get("floor_map")}
+        # zone cameras with their picture mapped onto the floor (mtt_box_map: "box_map" in the camera's entry, a
+        # box_map.json path or the matrix, else box_map.json beside its videos): the UWB distance of a track is then
+        # where in the box, not only whether in it, so two animals apart in one box are told apart
+        from .mtt_box_map import box_map_for
+        self.box_h: Dict[str, np.ndarray] = {}
+        for c, v in self.cams.items():
+            if c in self.floor or v.get("box_map") is False:
+                continue
+            bm = v.get("box_map")
+            H = None
+            if isinstance(bm, list):
+                H = np.asarray(bm, float)
+            elif isinstance(bm, str) and os.path.exists(bm):
+                H = box_map_for(os.path.dirname(bm), v.get("camera_key"))
+            elif v.get("tracks"):
+                d = v["tracks"] if not v["tracks"].endswith(".csv") else os.path.dirname(v["tracks"])
+                clips = [q for q in glob.glob(os.path.join(glob.escape(os.path.dirname(d.rstrip("\\/"))),
+                                                          os.path.basename(d.rstrip("\\/"))[:-len("_MaskTracker")] + ".*"))
+                         if not q.endswith((".csv", ".json"))] if d.rstrip("\\/").endswith("_MaskTracker") else []
+                if clips:
+                    H = box_map_for(clips[0])
+            if H is not None:
+                self.box_h[c] = H
         self.exits = {}
         for c, v in self.cams.items():
             if v.get("exits"):
@@ -367,6 +390,9 @@ class Identity:
         t = dict(id=-1, cam=cam, obj=int(obj), f0=int(fr[0]), f1=int(fr[-1]), frames=np.asarray(fr, int),
                  xy=np.asarray(xy, float))
         t["floor"] = self.floor[cam].to_floor(t["xy"]) if cam in self.floor else None
+        if cam in getattr(self, "box_h", {}):
+            from .mtt_box_map import to_floor
+            t["box_xy"] = to_floor(self.box_h[cam], t["xy"])
         return t
 
     def tracklets(self) -> List[Dict]:
@@ -393,6 +419,10 @@ class Identity:
                 d = np.linalg.norm(t["floor"][::3] - uv, axis=1)
             else:
                 d = box_dist(uv[:, 0], uv[:, 1], self.boxes[self.cams[t["cam"]]["zone"]])
+                if t.get("box_xy") is not None:
+                    # where in the box: the tie-breaker between two animals in it (UWB is too coarse to tell two
+                    # touching animals apart, so it only weighs in when they are apart)
+                    d = np.maximum(d, np.linalg.norm(t["box_xy"][::3] - uv, axis=1))
             out.append(float(np.mean(np.minimum(d, 1.0))))
         return np.array(out)
 

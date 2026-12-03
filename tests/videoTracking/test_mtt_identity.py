@@ -2,6 +2,20 @@
 the overhead camera's floor, where UWB alone could not tell it from another vole close by."""
 import json
 
+
+def test_a_box_map_takes_pixels_to_the_floor_and_survives_noise(tmp_path):
+    from fnt.videoTracking.mtt_box_map import box_map_for, fit_box_map, save_box_map, to_floor
+    rng = np.random.default_rng(1)
+    H = np.array([[0.0005, 0.0, 0.2], [0.0, -0.0005, 0.72], [0.0, 0.0, 1.0]])     # 1000x1000 px onto a 0.5 m box
+    px = rng.uniform(0, 1000, (2000, 2))
+    uv = to_floor(H, px) + rng.normal(0, 0.03, (2000, 2))
+    uv[:1200] = rng.uniform(0.2, 0.7, (1200, 2))                 # most pairs are noise, as UWB in a box
+    r = fit_box_map(px, uv)
+    assert np.abs(to_floor(r["H"], [[500, 500]]) - to_floor(H, [[500, 500]])).max() < 0.03
+    save_box_map(str(tmp_path), "VoleCosm_Camera2", r.pop("H"), **r)
+    video = tmp_path / "VoleCosm_Camera2_{68E5}_20260209000000.mp4"
+    assert box_map_for(str(video)) is not None and box_map_for(str(tmp_path / "x.mp4")) is None
+
 import numpy as np
 import pandas as pd
 
