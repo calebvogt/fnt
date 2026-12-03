@@ -299,6 +299,9 @@ class Identity:
         if cam in self._tj:
             return self._tj[cam]
         p, v = self.p, self.cams[cam]
+        if not os.path.exists(_tracks_csv(v["tracks"])):   # tracked, nothing detected: no trajectories written
+            self._tj[cam] = pd.DataFrame(columns=["frame", "object_id", "x", "y", "confidence"])
+            return self._tj[cam]
         tj = pd.read_csv(_tracks_csv(v["tracks"]))
         tj = tj[(tj.confidence >= p.min_conf) & (tj.frame < self.n)].reset_index(drop=True)
         store = _mask_store(v["tracks"]) if self.dedupe_on(cam) else None
@@ -770,6 +773,16 @@ class Identity:
         """Name every tracklet. ``doors``: the door-position file (default ``doors_path``: ``doors.json`` in the
         ``out`` folder), read when it exists, else derived from the data and written there."""
         tl = self.tracklets()
+        if not tl or not self.animals:
+            # nothing tracked, or no animal in the arena yet (before release): every tracklet left unnamed
+            log(f"{len(tl)} tracklets, {len(self.animals)} animals with UWB fixes: nothing to name")
+            self.links_ = pd.DataFrame(columns=["a", "b", "kind", "w", "cam_a", "cam_b", "frame_a", "frame_b", "kept"])
+            self.broken_, self.conflict_cuts_ = [], 0
+            return pd.DataFrame([dict(camera=t["cam"], object_id=t["obj"], frame_first=t["f0"], frame_last=t["f1"],
+                                      detections=len(t["frames"]), animal="", fixed=False, unsure=False, margin="",
+                                      anchors="", uwb_m="") for t in tl],
+                                columns=["camera", "object_id", "frame_first", "frame_last", "detections", "animal",
+                                         "fixed", "unsure", "margin", "anchors", "uwb_m"])
         if len(self.duplicates_):
             log(f"{len(self.duplicates_)} duplicate mask(s) left out (a second mask on an animal already detected): "
                 + ", ".join(f"{c} {n}" for c, n in self.duplicates_.camera.value_counts().items()))
