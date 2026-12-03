@@ -109,6 +109,21 @@ conda activate fnt
 fnt
 ```
 
+### FNT-AI (optional offline assistant)
+
+FNT-AI runs a small language model on your computer. Ask it in plain words, and
+it runs the FNT command that does the job: it checks each command against
+FNT's own options, asks before anything that writes, and never deletes. Set it
+up from the launcher's **FNT-AI** tab, or from a terminal:
+
+```bash
+pip install -e ".[assistant]" --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+fnt assistant pull
+```
+
+On a Mac, use `.../whl/metal` in place of `.../whl/cpu`. See
+[docs/tools/assistant.md](docs/tools/assistant.md).
+
 ### Updating
 
 Because the package is installed in editable mode, updating is simple:

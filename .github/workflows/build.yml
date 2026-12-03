@@ -166,6 +166,12 @@ jobs:
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -e .
 
+      - name: Build FNT-AI's knowledge pack (docs + every command line's options, for this release)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m fnt.assistant pack --out fnt/assistant/pack/knowledge.json
+
       - name: Build executable with PyInstaller
         run: |
           pyinstaller fnt.spec

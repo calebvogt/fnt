@@ -1,0 +1,65 @@
+# Models FNT-AI offers, smallest first. The pick for a computer is the highest-ranked model that fits its memory
+# (catalog.recommend): ~4B on a laptop or a PC without a usable GPU, larger on a GPU or Apple Silicon. When a better
+# local model comes out, add it here, run `fnt assistant eval` on it and the current one, and keep the better.
+#   name        FNT-AI's name for it
+#   size_gb     the download, roughly what it needs in memory
+#   gguf_repo   the Hugging Face repository, gguf_file the file in it (llama.cpp)
+#   mlx_repo    the Hugging Face repository for Apple's MLX engine (Apple Silicon): mlx-community's 4-bit builds
+#   rank        how capable it is (higher is better)
+#   tool_format "xml" for models that write tool calls as <function=...> (Qwen3.5 and later), else JSON
+# Qwen's own GGUF repositories, as of 2026-12.
+
+[[model]]
+name = "qwen3-1.7b"
+size_gb = 1.7
+rank = 1
+gguf_repo = "Qwen/Qwen3-1.7B-GGUF"
+gguf_file = "Qwen3-1.7B-Q8_0.gguf"
+mlx_repo = "mlx-community/Qwen3-1.7B-4bit"
+note = "Smallest that can drive FNT; quick on an old CPU, but easily confused."
+
+[[model]]
+name = "qwen3-4b"
+size_gb = 2.3
+rank = 4
+gguf_repo = "Qwen/Qwen3-4B-GGUF"
+gguf_file = "Qwen3-4B-Q4_K_M.gguf"
+mlx_repo = "mlx-community/Qwen3-4B-4bit"
+note = "The pick for a laptop or a PC without a usable GPU."
+
+[[model]]
+name = "qwen3-8b"
+size_gb = 4.7
+rank = 6
+gguf_repo = "Qwen/Qwen3-8B-GGUF"
+gguf_file = "Qwen3-8B-Q4_K_M.gguf"
+mlx_repo = "mlx-community/Qwen3-8B-4bit"
+note = "Steadier at multi-step requests; wants a GPU or Apple Silicon."
+
+[[model]]
+name = "qwen3-14b"
+size_gb = 8.4
+rank = 7
+gguf_repo = "Qwen/Qwen3-14B-GGUF"
+gguf_file = "Qwen3-14B-Q4_K_M.gguf"
+mlx_repo = "mlx-community/Qwen3-14B-4bit"
+note = "Strong all-rounder for 16 GB+ of fast memory."
+
+[[model]]
+name = "qwen3-30b-a3b"
+size_gb = 17.3
+rank = 8
+gguf_repo = "Qwen/Qwen3-30B-A3B-GGUF"
+gguf_file = "Qwen3-30B-A3B-Q4_K_M.gguf"
+mlx_repo = "mlx-community/Qwen3-30B-A3B-4bit"
+note = "Mixture of experts (3B active): large-model answers at small-model speed on Apple Silicon."
+
+[[model]]
+name = "qwen3.6-35b-a3b"
+size_gb = 20.4
+rank = 10
+tool_format = "xml"
+gguf_repo = "unsloth/Qwen3.6-35B-A3B-GGUF"
+gguf_file = "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf"
+mlx_repo = "mlx-community/Qwen3.6-35B-A3B-4bit"
+note = "April 2026 mixture of experts (3B active), for Macs with 48 GB+ of memory."

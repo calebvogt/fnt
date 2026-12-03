@@ -88,6 +88,18 @@ tracking = [
     "torchvision>=0.20.1",
     "pycocotools>=2.0.6",
 ]
+assistant = [
+    # FNT-AI, the offline assistant (fnt/assistant). llama-cpp-python has no
+    # wheels on PyPI: install with the prebuilt ones,
+    #   pip install -e ".[assistant]" --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+    # (.../whl/metal on a Mac), or let `fnt assistant install` (or the FNT-AI
+    # tab) do it.
+    "llama-cpp-python>=0.3.16",
+    "mlx-lm; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "huggingface_hub",
+    "jinja2",
+    "requests",
+]
 dev = [
     "pytest>=8.0",
 ]
@@ -110,4 +122,4 @@ include = ["fnt*"]
 
 [tool.setuptools.package-data]
 fnt = ["../icons/*.ico", "../icons/*.png", "fed3/ui/*.svg", "abma/brains/*.npz", "abma/brains/anatomy/*.json", "abma/bodies/*.json",
-       "abma/gui/brain_map_page/*"]
+       "abma/gui/brain_map_page/*", "assistant/models.toml", "assistant/evals/*.toml", "assistant/pack/*.json"]

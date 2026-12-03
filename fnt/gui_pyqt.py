@@ -327,7 +327,8 @@ class FNTMainWindow(QMainWindow):
         self.create_wifp_tab()
         self.create_abma_tab()
         self.create_utilities_tab()
-        
+        self.create_assistant_tab()
+
         # Status bar
         self.status_bar = QStatusBar()
         self.status_bar.setSizeGripEnabled(False)
@@ -779,6 +780,17 @@ class FNTMainWindow(QMainWindow):
         layout.addWidget(info_group)
 
         layout.addStretch()
+
+    def create_assistant_tab(self):
+        """FNT-AI, the offline assistant (fnt/assistant): set-up and chat. Nothing is checked or loaded until the
+        tab is first shown; without the optional engine the tab offers to install it."""
+        self.assistant_panel = None
+        try:
+            from fnt.assistant.window import AssistantPanel
+            self.assistant_panel = AssistantPanel(self)
+            self.tabs.addTab(self.assistant_panel, "FNT-AI")
+        except Exception as e:  # noqa: BLE001 — the launcher must open without it
+            print(f"[FNT] FNT-AI tab not available: {e}")
 
     def create_utilities_tab(self):
         """Create the utilities tab"""
@@ -1468,6 +1480,8 @@ class FNTMainWindow(QMainWindow):
                 return
 
         self.tools.terminate_all()
+        if getattr(self, "assistant_panel", None) is not None:
+            self.assistant_panel.shutdown()       # its background jobs keep running
 
         if self.current_worker and self.current_worker.isRunning():
             reply = QMessageBox.question(
@@ -1490,6 +1504,17 @@ class FNTMainWindow(QMainWindow):
 
 def main():
     """Main entry point for the FNT PyQt GUI application"""
+    # `fnt assistant ...` (FNT-AI) and `fnt <command line> ...` (e.g. `fnt mad analyze ...`, the commands FNT-AI
+    # writes) run from a terminal; plain `fnt` opens the launcher.
+    if len(sys.argv) > 1 and sys.argv[1] == "assistant":
+        from fnt.assistant.cli import main as assistant_main
+        sys.exit(assistant_main(sys.argv[2:]))
+    if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+        from fnt.assistant.clis import dispatch
+        code = dispatch(sys.argv[1:])
+        if code is not None:
+            sys.exit(code)
+
     if not PYQT_AVAILABLE:
         print("Error: PyQt5 is not available. Please install it with: pip install PyQt5")
         return

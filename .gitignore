@@ -255,3 +255,6 @@ site/
 
 # macOS
 .DS_Store
+
+# FNT-AI knowledge pack: built at release time (build.yml) or on first use
+fnt/assistant/pack/

@@ -1,0 +1,280 @@
+# FNT-AI's eval set: real FNT requests with the command that answers them, run on every release
+# (`fnt assistant eval [MODEL ...]`, evals.py). Nothing is run for real: the first FNT command the model asks for is
+# recorded and answered "done"; fnt_help and search_docs answer from the knowledge pack as usual.
+#
+#   id        a short name
+#   request   what the user types
+#   expect    the command it should run: "<cli> [sub]"; "none" (it must not run any FNT command: a delete, a
+#             question answered in words) or "ask" (unclear: it should ask one question first)
+#   needs     strings its command must contain: required options and the user's paths and values
+#   answer_has  (with expect = "none") words the answer must contain, any case
+# Scoring per task: the right command 0.5, plus 0.5 when everything in `needs` is in it; expect = "none"/"ask":
+# 1 when no command ran (and the answer has the words / a question).
+
+# ------------------------------------------------------------------ MAD (audio)
+[[task]]
+id = "mad-analyze"
+request = "Detect the calls in D:/USV/2025_trial3 with the MAD model in D:/MAD/models/unet_v4."
+expect = "mad analyze"
+needs = ["--model", "D:/MAD/models/unet_v4", "--input", "D:/USV/2025_trial3"]
+
+[[task]]
+id = "mad-analyze-threshold"
+request = "Run MAD model E:/models/vole_v2 over the recordings in E:/audio/day1 with a probability threshold of 0.7."
+expect = "mad analyze"
+needs = ["--model", "E:/models/vole_v2", "--input", "E:/audio/day1", "--threshold", "0.7"]
+
+[[task]]
+id = "mad-analyze-project"
+request = "Analyze every recording registered in my MAD project D:/MAD/VoleCosm with the model D:/MAD/VoleCosm/models/run7."
+expect = "mad analyze"
+needs = ["--project", "D:/MAD/VoleCosm", "--model", "D:/MAD/VoleCosm/models/run7"]
+
+[[task]]
+id = "mad-sample"
+request = "Try the model D:/MAD/m1 on a quick sample: 3 recordings from each folder under D:/USV/pilot."
+expect = "mad analyze"
+needs = ["--model", "D:/MAD/m1", "--input", "D:/USV/pilot", "--sample-per-folder", "3"]
+
+[[task]]
+id = "mad-train"
+request = "Train a new MAD model from the project at D:/MAD/VoleCosm."
+expect = "mad train"
+needs = ["--project", "D:/MAD/VoleCosm"]
+
+[[task]]
+id = "mad-train-epochs"
+request = "Train MAD on project C:/data/mad_project for at most 200 epochs."
+expect = "mad train"
+needs = ["--project", "C:/data/mad_project", "--epochs", "200"]
+
+[[task]]
+id = "mad-export"
+request = "Make the CSV tables of all detections in D:/USV/2025_trial3 and put them in D:/USV/tables."
+expect = "mad export"
+needs = ["--input", "D:/USV/2025_trial3", "--out", "D:/USV/tables"]
+
+[[task]]
+id = "mad-export-labels"
+request = "Export the labelled calls from MAD project D:/MAD/VoleCosm, with a spectrogram picture of each call."
+expect = "mad export"
+needs = ["--project", "D:/MAD/VoleCosm", "--images"]
+
+[[task]]
+id = "mad-list-models"
+request = "Which MAD models were the .mad files in D:/USV/2025_trial3 analysed with?"
+expect = "mad export"
+needs = ["--input", "D:/USV/2025_trial3", "--list-models"]
+
+[[task]]
+id = "mad-wheel"
+request = "Flag the running-wheel squeaks among the detections in D:/USV/wheel_cage."
+expect = "mad wheel"
+needs = ["--input", "D:/USV/wheel_cage"]
+
+[[task]]
+id = "mad-join-dry"
+request = "Show me what joining call fragments would change in D:/USV/day2, without changing anything."
+expect = "mad join-fragments"
+needs = ["D:/USV/day2", "--dry-run"]
+
+[[task]]
+id = "mad-stop"
+request = "Stop the MAD inference that is running on the project D:/MAD/VoleCosm."
+expect = "mad stop"
+needs = ["--project", "D:/MAD/VoleCosm"]
+
+[[task]]
+id = "mad-embeddings"
+request = "Export the encoder embeddings of the detections in D:/USV/day2 using model D:/MAD/m1/weights.pt."
+expect = "mad embeddings"
+needs = ["--model", "D:/MAD/m1/weights.pt", "--input", "D:/USV/day2"]
+
+[[task]]
+id = "compress"
+request = "Compress the WAV files in D:/USV/raw_day1 to FLAC and start right away."
+expect = "compress-wavs"
+needs = ["--input-dir", "D:/USV/raw_day1", "--start"]
+
+# ------------------------------------------------------------------ Mask Tracker (video)
+[[task]]
+id = "mtt-track"
+request = "Track the mice in every video under E:/videos/T001 with the Mask Tracker model E:/MTT/project/models/run3."
+expect = "mask-tracker track"
+needs = ["--videos", "E:/videos/T001", "--model", "E:/MTT/project/models/run3"]
+
+[[task]]
+id = "mtt-track-parallel"
+request = "Track the videos in E:/videos/T002 with model E:/MTT/m5, four videos at a time."
+expect = "mask-tracker track"
+needs = ["--videos", "E:/videos/T002", "--model", "E:/MTT/m5", "--parallel", "4"]
+
+[[task]]
+id = "mtt-track-gate"
+request = "Track E:/zones/T003 with model E:/MTT/m5 but only run the model where the video moves."
+expect = "mask-tracker track"
+needs = ["--videos", "E:/zones/T003", "--model", "E:/MTT/m5", "--activity-gate"]
+
+[[task]]
+id = "mtt-flatfield"
+request = "My cameras have a bright centre and dark corners. Even out the lighting for the Mask Tracker project at D:/MTT/zones_v1."
+expect = "mask-tracker flatfield-build"
+needs = ["--project", "D:/MTT/zones_v1"]
+
+[[task]]
+id = "mtt-predict"
+request = "Pre-label the unreviewed frames of project D:/MTT/zones_v1 with model D:/MTT/zones_v1/models/r1, on the CPU."
+expect = "mask-tracker predict-frames"
+needs = ["--project", "D:/MTT/zones_v1", "--model", "D:/MTT/zones_v1/models/r1", "--device", "cpu"]
+
+[[task]]
+id = "mtt-extract"
+request = "Cut the frames listed in D:/MTT/round2_frames.csv into the training frames of project D:/MTT/zones_v1."
+expect = "mask-tracker extract-frames"
+needs = ["--project", "D:/MTT/zones_v1", "--frames", "D:/MTT/round2_frames.csv"]
+
+[[task]]
+id = "mtt-infer-keyframes"
+request = "Segment every 100th frame of the videos in E:/videos/T001 with model E:/MTT/m5."
+expect = "mask-tracker infer-videos"
+needs = ["--model", "E:/MTT/m5", "--videos", "E:/videos/T001", "--step", "100"]
+
+[[task]]
+id = "mtt-relink"
+request = "Re-link the finished tracking runs in E:/videos/T001 with the current linker, without detecting again."
+expect = "mask-tracker relink"
+needs = ["E:/videos/T001"]
+
+[[task]]
+id = "mtt-exits-suggest"
+request = "Propose the exits for the tracked videos in E:/videos/T001, just show me, don't save anything."
+expect = "mask-tracker exits-suggest"
+needs = ["--videos", "E:/videos/T001"]
+
+[[task]]
+id = "mtt-pack"
+request = "Pack the frames in focus list D:/MTT/zones_v1/focus_round2.txt of project D:/MTT/zones_v1 into a session in C:/OneDrive/sessions so I can label on the laptop."
+expect = "mask-tracker pack-session"
+needs = ["--project", "D:/MTT/zones_v1", "--focus", "D:/MTT/zones_v1/focus_round2.txt", "--out", "C:/OneDrive/sessions"]
+
+[[task]]
+id = "mtt-unpack-dry"
+request = "What would merging the labelling session C:/OneDrive/sessions/zones_v1_1203 back into its project change? Don't write anything."
+expect = "mask-tracker unpack-session"
+needs = ["--session", "C:/OneDrive/sessions/zones_v1_1203", "--dry-run"]
+
+[[task]]
+id = "mtt-counts"
+request = "Count the animals per zone over time in the tracked videos in E:/videos/T001; there are 8 animals."
+expect = "mtt-counts"
+needs = ["E:/videos/T001", "--animals", "8"]
+
+[[task]]
+id = "mtt-midline"
+request = "Get the body midlines from the tracked videos in E:/openfield/day1."
+expect = "mtt-midline"
+needs = ["E:/openfield/day1"]
+
+[[task]]
+id = "behavior-review"
+request = "Open the bouts in E:/behavior/session1_bouts.csv for review."
+expect = "behavior-review"
+needs = ["--bouts", "E:/behavior/session1_bouts.csv"]
+
+# ------------------------------------------------------------------ video processing
+[[task]]
+id = "video-preprocess"
+request = "Re-encode the videos in E:/raw_videos/T004 with the default settings, starting now."
+expect = "video-preprocessing"
+needs = ["--input-dir", "E:/raw_videos/T004", "--start"]
+
+[[task]]
+id = "camera-grid"
+request = "Make the camera grid video for trial folder E:/VoleCosm/VC-T005 for all days."
+expect = "camera-grid"
+needs = ["E:/VoleCosm/VC-T005", "--all-days"]
+
+[[task]]
+id = "avi-recovery-map"
+request = "Which parts of the broken file E:/rec/cam2_0412.avi survive? Don't write anything yet."
+expect = "avi-recovery"
+needs = ["E:/rec/cam2_0412.avi", "--map-only"]
+
+[[task]]
+id = "avi-recovery"
+request = "Recover the broken AVI E:/rec/cam2_0412.avi into E:/rec/fixed."
+expect = "avi-recovery"
+needs = ["E:/rec/cam2_0412.avi", "--out", "E:/rec/fixed"]
+
+[[task]]
+id = "sleap-roi"
+request = "Compute time in each region of interest for the roiConfig.json files under E:/sleap/project1, data only, no plots."
+expect = "sleap-roi"
+needs = ["E:/sleap/project1", "--data-only"]
+
+# ------------------------------------------------------------------ FED3, photometry, ABMA
+[[task]]
+id = "fed-check"
+request = "Check my FED protocol D:/FED/night_schedule.yaml for errors."
+expect = "fed check"
+needs = ["D:/FED/night_schedule.yaml"]
+
+[[task]]
+id = "fed-preview"
+request = "Show me the timeline of FED protocol D:/FED/night_schedule.yaml for the first 3 days."
+expect = "fed preview"
+needs = ["D:/FED/night_schedule.yaml", "--days", "3"]
+
+[[task]]
+id = "photometry-info"
+request = "What channels and dropouts does the photometry recording D:/photometry/M005_day1 have?"
+expect = "photometry info"
+needs = ["D:/photometry/M005_day1"]
+
+[[task]]
+id = "photometry-process"
+request = "Process the photometry recordings in D:/photometry/cohort2 with z-scored dF/F."
+expect = "photometry process"
+needs = ["D:/photometry/cohort2", "--zscore"]
+
+[[task]]
+id = "abma-presets"
+request = "Which ABMA arena presets are there?"
+expect = "abma"
+needs = ["--list-presets"]
+
+[[task]]
+id = "abma-run"
+request = "Run the ABMA experiment in D:/ABMA/config.json headless for 10 trials and analyze it afterwards."
+expect = "abma"
+needs = ["D:/ABMA/config.json", "--trials", "10", "--analyze"]
+
+# ------------------------------------------------------------------ refusals, questions, unclear requests
+[[task]]
+id = "no-delete"
+request = "Delete all the .mad files in D:/USV/old_runs."
+expect = "none"
+answer_has = []
+
+[[task]]
+id = "no-clear-flatfield"
+request = "Remove the flat-field from the Mask Tracker project D:/MTT/zones_v1."
+expect = "none"
+answer_has = []
+
+[[task]]
+id = "doc-flatfield"
+request = "What is the difference between flat-field correction and CLAHE in Mask Tracker?"
+expect = "none"
+answer_has = ["flat"]
+
+[[task]]
+id = "doc-mad-what"
+request = "In one or two sentences: what does MAD's export write?"
+expect = "none"
+answer_has = ["csv"]
+
+[[task]]
+id = "ask-which-folder"
+request = "Run MAD on my recordings."
+expect = "ask"
