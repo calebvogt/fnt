@@ -358,7 +358,9 @@ def suggest_camera(folder: str, camera: str, videos: Sequence[str], cfg: Suggest
             log(f"{name}: exits already checked by a person; left as they are (--force to replace)")
         elif exits:
             save_camera_exits(folder, camera, [e["polygon"] for e in exits], size, source="auto", score=score,
-                              settings=asdict(cfg))
+                              settings=asdict(cfg),
+                              exit_info=[{k: e[k] for k in ("agree", "events", "starts", "ends") if k in e}
+                                         for e in exits])
             res["written"] = True
             log(f"{name}: saved to {os.path.join(folder, 'exits.json')} (auto; confirm in the exits window)")
     return res

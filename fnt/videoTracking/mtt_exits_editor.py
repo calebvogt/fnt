@@ -6,6 +6,10 @@ cut-outs), and close it as in
 the ROI editor (first corner again, double-click, right-click or Enter). Corners can be
 dragged. Space confirms the camera's exits as they are and moves on; any edit is saved as
 checked when you leave the camera.
+
+Exits proposed from the tracks (``mask_tracker_cli exits-suggest --write``) come in pending (dashed yellow), with how
+often UWB agreed there. A accepts the selected one (green), R rejects it (removed); once the last one is decided
+the camera is saved as checked and the next one opens.
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from .mtt_exits import load_exits, median_frame, save_camera_exits
 from .mtt_roi_editor import SNAP_PX, _ROICanvas
 
 EXIT_COLOR = QColor("#f2d024")
+ACCEPTED_COLOR = QColor("#3ddc84")
 
 
 class _ExitCanvas(_ROICanvas):
@@ -32,6 +37,7 @@ class _ExitCanvas(_ROICanvas):
     def __init__(self, parent=None):
         super().__init__(np.zeros((1080, 1920, 3), np.uint8), None, parent)
         self.loading = "Loading..."
+        self.states: List[str] = []          # per exit: "pending" (proposed, not yet decided) or "ok"
 
     def set_frame(self, frame_rgb: Optional[np.ndarray], exits: Sequence) -> None:
         self.cancel_outline()
@@ -68,9 +74,17 @@ class _ExitCanvas(_ROICanvas):
                            QRectF(0, 0, self.img_w, self.img_h))
         for i, p in enumerate(self.areas["include"]):
             poly = QPolygonF([QPointF(*self.to_widget(*q)) for q in p])
-            painter.setPen(QPen(EXIT_COLOR, 3.0 if self.highlight == ("include", i) else 2.0))
-            painter.setBrush(QBrush(QColor(242, 208, 36, 60)))
+            pending = i < len(self.states) and self.states[i] == "pending"
+            col = EXIT_COLOR if pending else ACCEPTED_COLOR
+            pen = QPen(col, 4.0 if self.highlight == ("include", i) else 2.0)
+            if pending:
+                pen.setStyle(Qt.DashLine)
+            painter.setPen(pen)
+            painter.setBrush(QBrush(QColor(col.red(), col.green(), col.blue(), 60)))
             painter.drawPolygon(poly)
+            c = poly.boundingRect().center()
+            painter.setPen(QPen(QColor("#ffffff"), 1.0))
+            painter.drawText(QRectF(c.x() - 20, c.y() - 10, 40, 20), Qt.AlignCenter, str(i + 1))
             painter.setBrush(QColor(255, 255, 255, 200))
             painter.setPen(QPen(QColor("#ffffff"), 1.0))
             for q in p:
@@ -96,7 +110,8 @@ class ExitsWindow(QWidget):
         self.setWindowTitle("Mask Tracker — Exits")
         rank = {k: i for i, k in enumerate(focus)}
         self.cameras = cameras
-        self.saved = {k: load_exits(k[0]).get(k[1], {}) for k in cameras}
+        self.info: List[Dict] = []          # per exit of the current camera: what its proposal said (UWB, events)
+        self.saved ={k: load_exits(k[0]).get(k[1], {}) for k in cameras}
         self.keys = sorted(cameras, key=lambda k: (self.saved[k].get("source") == "checked",
                                                    rank.get(self.label(k), len(rank)),
                                                    self.label(k)))
@@ -124,6 +139,12 @@ class ExitsWindow(QWidget):
         b_ok.clicked.connect(self.confirm_next)
         b_del = QPushButton("Delete exit (Del)")
         b_del.clicked.connect(self._delete)
+        b_acc = QPushButton("Accept exit (A)")
+        b_acc.setStyleSheet("background-color: #1e6b3c; color: white;")
+        b_acc.clicked.connect(self.accept_exit)
+        b_rej = QPushButton("Reject exit (R)")
+        b_rej.setStyleSheet("background-color: #7a2323; color: white;")
+        b_rej.clicked.connect(self.reject_exit)
         b_prev = QPushButton("Previous")
         b_prev.clicked.connect(lambda: self.step(-1))
         b_next = QPushButton("Next")
@@ -132,9 +153,9 @@ class ExitsWindow(QWidget):
         b_done.setToolTip("Save this camera's exits and close the window (Esc).")
         b_done.clicked.connect(self.close)
         self.exit_list = QListWidget()
-        self.exit_list.setMaximumHeight(90)
+        self.exit_list.setMaximumHeight(160)
         self.exit_list.currentRowChanged.connect(self._highlight)
-        for b in (b_ok, b_del, b_prev, b_next, b_done):
+        for b in (b_ok, b_del, b_acc, b_rej, b_prev, b_next, b_done):
             b.setAutoDefault(False)
             b.setFocusPolicy(Qt.NoFocus)
 
@@ -144,6 +165,10 @@ class ExitsWindow(QWidget):
         side.addWidget(self.lbl)
         side.addWidget(QLabel("Exits:"))
         side.addWidget(self.exit_list)
+        ar = QHBoxLayout()
+        ar.addWidget(b_acc)
+        ar.addWidget(b_rej)
+        side.addLayout(ar)
         side.addWidget(b_del)
         side.addWidget(hint)
         row = QHBoxLayout()
@@ -161,7 +186,8 @@ class ExitsWindow(QWidget):
             "a water tower or other cover inside). The tracker then keeps counting an animal that "
             "vanishes anywhere else: it is hiding, not gone.<br><b>Yellow = the current exit.</b> "
             "Right? Press <b>Space</b>. Wrong? Press <b>Del</b>, click the corners round each "
-            "opening, press <b>Enter</b> after each, then <b>Space</b>.")
+            "opening, press <b>Enter</b> after each, then <b>Space</b>.<br><b>Proposed exits</b> (dashed, with how "
+            "often UWB agreed there): <b>A</b> accept, <b>R</b> reject; drag corners first to fix one.")
         banner.setWordWrap(True)
         banner.setStyleSheet("font-size: 13px; padding: 4px;")
         left = QVBoxLayout()
@@ -236,6 +262,11 @@ class ExitsWindow(QWidget):
         if fr is None:
             self.canvas.loading = f"Loading the median frame of {self.label(key)}..."
         self.canvas.set_frame(fr, exits)
+        n = len(self.canvas.areas["include"])
+        self.info = [dict(i) for i in (s.get("exit_info") or [])][:n]
+        self.info += [{} for _ in range(n - len(self.info))]
+        pend = s.get("source") not in (None, "checked")
+        self.canvas.states = ["pending" if pend else "ok" for _ in self.info]
         self._dirty = False
         self._refresh_info()
 
@@ -244,9 +275,19 @@ class ExitsWindow(QWidget):
         self.lbl.setText(f"<b>{self.label(key)}</b><br>{len(self.cameras[key])} videos; "
                          f"exits: {self._status(key)}" + (" (edited)" if self._dirty else ""))
         self.exit_list.blockSignals(True)
+        row = self.exit_list.currentRow()
         self.exit_list.clear()
         for i, p in enumerate(self.canvas.exits()):
-            self.exit_list.addItem(f"Exit {i + 1} ({len(p)} corners)")
+            inf = self.info[i] if i < len(self.info) else {}
+            st = self.canvas.states[i] if i < len(self.canvas.states) else "ok"
+            uwb = f", UWB agrees {inf['agree']:.0%}" if "agree" in inf else ""
+            n_ev = f", {inf['events']} in/out" if "events" in inf else ""
+            self.exit_list.addItem(f"Exit {i + 1}{uwb}{n_ev}" + ("  [pending]" if st == "pending" else ""))
+        pend = [i for i, st in enumerate(self.canvas.states) if st == "pending"]
+        if not 0 <= row < self.exit_list.count():
+            row = pend[0] if pend else -1
+        self.exit_list.setCurrentRow(row)
+        self.canvas.highlight = ("include", row) if row >= 0 else None
         self.exit_list.blockSignals(False)
 
     # ------------------------------------------------------------ actions
@@ -256,7 +297,9 @@ class ExitsWindow(QWidget):
             return
         self.canvas.close_outline()
         extra = {k: v for k, v in self.saved[key].items()
-                 if k not in ("exits", "frame_size", "source")}
+                 if k not in ("exits", "frame_size", "source", "exit_info")}
+        if any(self.info):
+            extra["exit_info"] = self.info
         save_camera_exits(key[0], key[1], self.canvas.exits(),
                           (self.canvas.img_w, self.canvas.img_h), "checked", **extra)
         self.saved[key] = load_exits(key[0]).get(key[1], {})
@@ -287,8 +330,34 @@ class ExitsWindow(QWidget):
         self.step(1)
 
     def _edited(self) -> None:
+        n = len(self.canvas.areas["include"])
+        while len(self.info) < n:                       # a newly drawn exit is decided by drawing it
+            self.info.append({"drawn": True})
+            self.canvas.states.append("ok")
         self._dirty = True
         self._refresh_info()
+
+    def _decide(self, accept: bool) -> None:
+        row = self.exit_list.currentRow()
+        if not 0 <= row < len(self.canvas.areas["include"]):
+            return
+        if accept:
+            self.canvas.states[row] = "ok"
+            self._dirty = True
+            self.exit_list.setCurrentRow(-1)
+            self._refresh_info()
+        else:
+            self._delete()
+        if "pending" in self.canvas.states:
+            self.canvas.update()
+        else:                                           # every proposal decided: the camera is checked
+            self.confirm_next()
+
+    def accept_exit(self) -> None:
+        self._decide(True)
+
+    def reject_exit(self) -> None:
+        self._decide(False)
 
     def _highlight(self, row: int) -> None:
         self.canvas.highlight = ("include", row) if row >= 0 else None
@@ -300,6 +369,11 @@ class ExitsWindow(QWidget):
             row = len(self.canvas.areas["include"]) - 1          # none selected: the last one
         if 0 <= row < len(self.canvas.areas["include"]):
             del self.canvas.areas["include"][row]
+            if row < len(self.info):
+                del self.info[row]
+            if row < len(self.canvas.states):
+                del self.canvas.states[row]
+            self.exit_list.setCurrentRow(-1)
             self.canvas.highlight = None
             self.canvas._edited()
 
@@ -308,6 +382,10 @@ class ExitsWindow(QWidget):
             self.confirm_next()
         elif ev.key() == Qt.Key_Delete:
             self._delete()
+        elif ev.key() == Qt.Key_A and not self.canvas._points:
+            self.accept_exit()
+        elif ev.key() == Qt.Key_R and not self.canvas._points:
+            self.reject_exit()
         elif ev.key() == Qt.Key_PageDown:
             self.step(1)
         elif ev.key() == Qt.Key_PageUp:

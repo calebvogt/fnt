@@ -459,8 +459,17 @@ On VoleCosm VC-T015 the openings in the walls scored 46–75% and the hides
 
 `--write` saves the proposals to `exits.json` with `source: "auto"` and a score:
 the share of the remaining starts and ends they hold. Exits a person has checked
-are never replaced unless you add `--force`. Open the exits window to confirm or
-adjust them; saving there marks them checked.
+are never replaced unless you add `--force`.
+
+Review them in the exits window (`mask_tracker_cli exits`):
+
+- Proposed exits are dashed yellow and listed with UWB's agreement and how many
+  arrivals and departures they hold.
+- Drag corners to fix one, then press **A** to accept it (it turns green) or
+  **R** to reject it (it is removed).
+- Once the last proposal on a camera is decided, the camera is saved as checked
+  and the next one opens.
+- **Space** accepts every remaining proposal at once.
 
 ### Counting through huddles
 

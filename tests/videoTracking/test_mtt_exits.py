@@ -78,6 +78,34 @@ def test_editor_saves_drawn_and_confirmed(folder):
     w.close()
 
 
+def test_editor_accept_reject_proposals(folder):
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtGui import QKeyEvent
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    from fnt.videoTracking.mtt_exits_editor import ExitsWindow
+    a, b, c = [(1, 1), (5, 1), (5, 5)], [(20, 20), (30, 20), (30, 30)], [(40, 5), (50, 5), (50, 15)]
+    save_camera_exits(folder, "CAM14", [a, b, c], (64, 48), "auto", score=0.8,
+                      exit_info=[{"agree": 0.7, "events": 50}, {"agree": 0.2, "events": 9}, {"agree": 0.5}])
+    cams = cameras_in([folder])
+    w = ExitsWindow(cams, focus=["T001/CAM14"])
+    for k in w.keys:
+        w._on_loaded((k, median_frame(cams[k])))
+    assert w.canvas.states == ["pending"] * 3
+    assert "UWB agrees 70%" in w.exit_list.item(0).text() and w.exit_list.currentRow() == 0
+    key = lambda k: w.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, k, Qt.NoModifier))
+    key(Qt.Key_A)                                                 # exit 1 accepted
+    assert w.canvas.states == ["ok", "pending", "pending"] and w.exit_list.currentRow() == 1
+    key(Qt.Key_R)                                                 # exit 2 rejected: gone
+    assert len(w.canvas.exits()) == 2 and w.cur[1] == "CAM14"
+    key(Qt.Key_A)                                                 # the last one: camera checked, next camera
+    assert w.cur[1] == "CAM13"
+    saved = load_exits(folder)["CAM14"]
+    assert saved["source"] == "checked" and saved["exits"] == [[list(p) for p in a], [list(p) for p in c]]
+    assert [i.get("agree") for i in saved["exit_info"]] == [0.7, 0.5]
+    w.close()
+
+
 def test_editor_done_and_esc_save_and_close(folder):
     from PyQt5.QtCore import Qt
     from PyQt5.QtGui import QKeyEvent
