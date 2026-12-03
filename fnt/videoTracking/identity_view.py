@@ -44,6 +44,7 @@ class Overlays:
     uwb: bool = False              # UWB positions on the overhead camera, who UWB puts in each box
     uwb_tails: bool = False        # each animal's recent UWB path
     floor: bool = False            # a floor map (metres) with the video and UWB positions, in a free cell
+    exits: bool = True             # each camera's exits (exits.json), in green
     ghosts: bool = True            # hidden animals (mtt_counts) as hatched ghosts at their last outline
     counts: bool = True            # each counted camera's line: seen + hidden = in the zone, and UWB's count
     mask_fill: bool = False        # fill masks (else outlines only: the head caps stay readable)
@@ -168,6 +169,21 @@ class Scene:
         self._ghost_shapes: Dict[tuple, list] = {}
         for c, v in self.cams.items():
             self._load_counts(c, v["dir"])
+        # each camera's exits: identity.json's "exits" for it, else exits.json beside its clip
+        from .frame_activity import camera_key
+        from .mtt_exits import load_exits
+        self.exits: Dict[str, List[np.ndarray]] = {}
+        for c, v in self.cams.items():
+            p = cfg["cameras"][c].get("exits") or os.path.join(os.path.dirname(v["clip"]), "exits.json")
+            try:
+                entries = load_exits(os.path.dirname(p)) if os.path.exists(p) else {}
+            except (OSError, ValueError):
+                entries = {}
+            e = entries.get(camera_key(v["clip"])[1]) or (next(iter(entries.values())) if len(entries) == 1 else None)
+            if e and e.get("exits"):
+                w, h = self.size_of.get(c, (1920, 1080))
+                fw, fh = e.get("frame_size") or (w, h)
+                self.exits[c] = [np.asarray(q, float) * [w / fw, h / fh] for q in e["exits"]]
         if identities is None:
             p = os.path.join(self.out_dir, "identities.csv")
             identities = pd.read_csv(p, keep_default_na=False) if os.path.exists(p) else pd.DataFrame(
@@ -492,6 +508,10 @@ class Scene:
                             continue
                         a = self.names_at.get(cam, obj, int(fr[i0 + k]))[0]
                         cv2.line(sub, tuple(pts[k - 1]), tuple(pts[k]), self.colour(a), th, cv2.LINE_AA)
+            if ov.exits and cam in self.exits:
+                for q in self.exits[cam]:
+                    cv2.polylines(sub, [np.round(q * [sx, sy]).astype(np.int32)], True, (90, 220, 60), th,
+                                  cv2.LINE_AA)
             seen = set()
             hidden_names = set()
             if ov.ghosts and cam in self.ghosts:
