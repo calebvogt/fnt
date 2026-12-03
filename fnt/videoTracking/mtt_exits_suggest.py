@@ -45,6 +45,8 @@ class SuggestSettings:
     level: float = 0.35          # an exit's outline: where the map falls to this share of its peak
     min_events: int = 10         # an exit needs at least this many free starts/ends inside it ...
     min_share: float = 0.04      # ... and at least this share of them
+    grow: float = 1.0            # each exit's outline is grown outward by this share of its radius: the starts/ends
+                                 # pile up mid-opening, the outline must reach its edges (VoleCosm cut-outs: 1.0)
     max_exits: int = 8
     min_agree: float = 0.4       # checked against a position system: an exit needs it to agree this often there
 
@@ -238,7 +240,13 @@ def propose(ev: pd.DataFrame, size: Tuple[int, int], cfg: SuggestSettings = Sugg
     blobs.sort(key=lambda b: -b[0])
     out = []
     for _, py, px, blob, inside in blobs:
-        cs, _ = cv2.findContours(blob.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        shape = blob.astype(np.uint8)
+        if cfg.grow > 0:
+            # the starts/ends cluster at the middle of an opening; an animal crossing near its edge must still be in it
+            r = int(round(cfg.grow * np.sqrt(shape.sum() / np.pi)))
+            if r > 0:
+                shape = cv2.dilate(shape, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        cs, _ = cv2.findContours(shape, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         c = max(cs, key=cv2.contourArea)
         c = cv2.approxPolyDP(c, 1.0, True).reshape(-1, 2).astype(float)
         if len(c) < 3:

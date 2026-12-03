@@ -432,6 +432,10 @@ first:
 - starts and ends with another animal close by (a pile merging or splitting).
 
 The rest are mapped, and the places where they pile up are the proposed exits.
+Starts and ends pile up in the middle of an opening, so each outline is then
+grown outward to reach the opening's edges (`--grow`, a share of its radius).
+The default, 1.0, makes it twice as wide; on VoleCosm 0.25 and 0.5 left the
+corners of the wall cut-outs outside.
 
 A resource zone also has places where animals hide without leaving: under a
 feeder, behind a water tower, inside a tube. Tracks start and end there too. With
