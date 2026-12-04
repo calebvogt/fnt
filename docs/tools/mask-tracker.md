@@ -695,6 +695,23 @@ On a VoleCosm minute it named 83% of tracked detections, 4% of them unsure; a
 box holding several animals at once is never anchored, so its tracks take their
 names from the doorway handoffs.
 
+**Grouping events (names through contact):** when animals touch on one camera,
+the tracker often breaks their tracks or swaps their ids as they part. So
+naming works on the touching itself:
+
+- Where an animal's box comes within `contact_px` of another's, its tracklet is
+  cut where the contact starts and where it ends.
+- Contacts that overlap in time make one grouping event.
+- Every tracklet going into the event is linked to every tracklet coming out
+  (`w_group`). These links replace the short-gap bridges between them, which
+  would otherwise settle which-is-which on proximity alone.
+- Each way of matching the in-pieces to the out-pieces breaks the same number of
+  links, so the choice is made by the evidence before and after the group:
+  anchors, and each animal's UWB track along the whole chain, forward and back.
+
+On VoleCosm VC-T015 (RZ2, one 2-hour file), this cut the name changes on one
+vole at the same spot from 72 to 46. Names given during contact stay `unsure`.
+
 **Box maps (where in a box):** a zone camera's picture can be mapped onto the
 floor (`mtt_box_map`: a homography, pixels to UWB metres, in `box_map.json`
 beside the videos, keyed by camera like `exits.json`). Each track's UWB distance

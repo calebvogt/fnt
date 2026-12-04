@@ -78,6 +78,39 @@ def test_a_name_anchored_in_the_box_is_carried_out_through_the_doorway(tmp_path)
     assert idn.links_.kind.str.startswith("handoff").any()
 
 
+def test_a_swap_in_a_group_is_cut_and_each_side_named_by_its_own_evidence(tmp_path):
+    """Two voles meet on the floor, touch for 3 s and part; the tracker swaps their ids as they part. The tracks are
+    cut where the contact starts and ends, the pieces in and out of the group are linked, and each piece after it
+    takes the name the UWB tracks give it, not the one its id carried in."""
+    cfg = _setup(tmp_path)
+    n = 600
+    f = np.arange(n)
+    ax = np.interp(f, [0, 250, 350, 599], [1.0, 1.45, 1.45, 1.0])
+    bx = np.interp(f, [0, 250, 350, 599], [2.0, 1.55, 1.55, 2.0])
+    y = 1.5
+    rows = []
+    for k in range(0, n, 10):
+        rows += [("A", 1000 + k / FPS, ax[k], y), ("B", 1000 + k / FPS, bx[k], y)]
+    pd.DataFrame(rows, columns=["SexID", "sec", "x", "y"]).to_csv(tmp_path / "uwb_g.csv", index=False)
+
+    def det(frames, xs, oid):
+        px, py = xs * 100, np.full(len(frames), (3 - y) * 100)
+        return pd.DataFrame(dict(frame=frames, object_id=oid, x=px, y=py, confidence=0.9, bbox_x1=px - 8,
+                                 bbox_x2=px + 8, bbox_y1=py - 4, bbox_y2=py + 4))
+    before, after = f[f < 350], f[f >= 350]
+    tj = pd.concat([det(before, ax[before], 1), det(after, bx[after], 1),        # id 1: A, then B (the swap)
+                    det(before, bx[before], 2), det(after, ax[after], 2)])
+    tj.to_csv(tmp_path / "over_g.csv", index=False)
+    cfg.update(frames=n, uwb=str(tmp_path / "uwb_g.csv"),
+               cameras={"cam5": {"tracks": str(tmp_path / "over_g.csv"), "floor_map": str(tmp_path / "floor.json")}})
+    idn = Identity(cfg)
+    res = idn.run(log=lambda *_: None)
+    get = lookup(res)
+    assert get("cam5", 1, 100)[0] == "A" and get("cam5", 2, 100)[0] == "B"
+    assert get("cam5", 1, 550)[0] == "B" and get("cam5", 2, 550)[0] == "A"      # after the swap: the right names
+    assert idn.links_.kind.str.startswith("group").any()
+
+
 def test_before_release_or_with_nothing_tracked_everything_is_left_unnamed(tmp_path):
     cfg = _setup(tmp_path)
     cfg["uwb_offset_s"] = -10 ** 7                                # no UWB fix anywhere near: before release

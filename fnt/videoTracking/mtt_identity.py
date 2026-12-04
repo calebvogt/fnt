@@ -98,6 +98,14 @@ class Params:
     door_m: float = 0.15             # an overhead detection this close to a door (m) is the vole in that doorway
     door_min_frames: int = 2         # frames a zone/overhead pair must share a doorway to be linked
     w_door: float = 2000.0           # weight of a doorway link (much stronger than a handoff)
+    # grouping events (animals touching on one camera): tracklets are cut where contact starts and ends, and every
+    # tracklet going into a group is linked to every one coming out (``w_group``), so the names carry through the
+    # group and which-is-which is settled by the evidence before and after it (anchors, UWB along the whole chains)
+    contact_px: Dict[str, float] = field(default_factory=lambda: {"zone": 20, "overhead": 8})   # boxes this close touch
+    contact_min_frames: int = 3      # contact shorter than this (frames with both detected) is ignored
+    group_pad_frames: int = 60       # a tracklet ending/starting this close to a group (in time) belongs to it ...
+    group_px: Dict[str, float] = field(default_factory=lambda: {"zone": 150, "overhead": 60})   # ... and in place
+    w_group: float = 150.0           # each in -> out link of a group (below a bridge, which a group replaces)
     doorway_q: float = 0.9           # a zone and an overhead tracklet seen at once are one vole in a doorway when this
                                      # share of the overhead one's shared frames is within link_m of the box (was
                                      # the median: a tracklet half by the box and half out on the floor passed)
@@ -397,21 +405,102 @@ class Identity:
         if cam in getattr(self, "box_h", {}):
             from .mtt_box_map import to_floor
             t["box_xy"] = to_floor(self.box_h[cam], t["xy"])
+        runs = getattr(self, "contacts_", {}).get(cam, {}).get(int(obj), ())
+        inside = np.zeros(len(t["frames"]), bool)
+        for c0, c1 in runs:                              # mostly in contact with another animal: in a group
+            inside |= (t["frames"] >= c0) & (t["frames"] <= c1)
+        t["contact"] = bool(len(inside) and inside.mean() > 0.5)
         return t
 
     def tracklets(self) -> List[Dict]:
         p, out = self.p, []
+        self.contacts_ = {}
         for cam in self.cams:
             tj = self.detections(cam)
             jump = p.jump_px[self.kind(cam)]
+            runs = self.contact_runs(cam)                  # object -> [(c0, c1)] frames in contact
+            self.contacts_[cam] = runs
             for obj, g in tj.sort_values("frame").groupby("object_id"):
                 fr, xy = g.frame.to_numpy(), g[["x", "y"]].to_numpy()
                 step = np.hypot(*np.diff(xy, axis=0).T) / np.maximum(np.diff(fr), 1)
-                cut = np.flatnonzero((step > jump) | (np.diff(fr) > p.lost_frames)) + 1
-                for piece in np.split(np.arange(len(fr)), cut):
+                cut = set((np.flatnonzero((step > jump) | (np.diff(fr) > p.lost_frames)) + 1).tolist())
+                inside = np.zeros(len(fr), bool)
+                for c0, c1 in runs.get(int(obj), ()):      # cut where contact starts and ends
+                    k0, k1 = np.searchsorted(fr, c0), np.searchsorted(fr, c1, "right")
+                    inside[k0:k1] = True
+                    cut.update(k for k in (k0, k1) if 0 < k < len(fr))
+                for piece in np.split(np.arange(len(fr)), sorted(cut)):
                     if len(piece) >= p.min_frames:
                         out.append(self._make(cam, obj, fr[piece], xy[piece]))
         return out
+
+    def contact_runs(self, cam) -> Dict[int, List[Tuple[int, int]]]:
+        """Each object's stretches in contact with another (their boxes within ``contact_px``), as (first, last)
+        frame; gaps up to ``lost_frames`` are bridged and stretches shorter than ``contact_min_frames`` dropped."""
+        p = self.p
+        tj = self.detections(cam)
+        need = {"bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2"}
+        if not len(tj) or not need <= set(tj.columns):
+            return {}
+        m = p.contact_px[self.kind(cam)]
+        multi = tj[tj.groupby("frame").frame.transform("size") >= 2]
+        hits: Dict[int, List[int]] = {}
+        for f, g in multi.groupby("frame"):
+            b = g[["bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2"]].to_numpy(float)
+            ids = g.object_id.to_numpy(int)
+            for i in range(len(g)):
+                for j in range(i + 1, len(g)):
+                    if ids[i] == ids[j]:
+                        continue
+                    gap = max(b[i, 0] - b[j, 2], b[j, 0] - b[i, 2], b[i, 1] - b[j, 3], b[j, 1] - b[i, 3])
+                    if gap <= m:
+                        hits.setdefault(ids[i], []).append(int(f))
+                        hits.setdefault(ids[j], []).append(int(f))
+        out = {}
+        for obj, fs in hits.items():
+            fs = np.unique(fs)
+            br = np.flatnonzero(np.diff(fs) > p.lost_frames) + 1
+            rr = [(int(r[0]), int(r[-1])) for r in np.split(fs, br) if len(r) >= p.contact_min_frames]
+            if rr:
+                out[int(obj)] = rr
+        return out
+
+    def group_links(self, tl) -> Tuple[List[tuple], set]:
+        """Grouping events and their links: on each camera, contact stretches that overlap in time make one event;
+        the tracklets that end into it (a contact piece's predecessor, or any tracklet ending within ``group_pad``
+        frames and ``group_px`` of a member) are linked to every tracklet that comes out of it. Returns
+        ([(in, out)], {tracklets in or out of a group}) by tracklet id."""
+        p = self.p
+        pairs, members = [], set()
+        for cam in self.cams:
+            runs = getattr(self, "contacts_", {}).get(cam, {})
+            spans = sorted((c0, c1) for rr in runs.values() for c0, c1 in rr)
+            events = []
+            for c0, c1 in spans:                          # overlapping contact stretches: one event
+                if events and c0 <= events[-1][1] + p.lost_frames:
+                    events[-1][1] = max(events[-1][1], c1)
+                else:
+                    events.append([c0, c1])
+            mine = [t for t in tl if t["cam"] == cam]
+            pad, R = p.group_pad_frames, p.group_px[self.kind(cam)]
+            for e0, e1 in events:
+                core = [t for t in mine if t.get("contact") and t["f0"] <= e1 and t["f1"] >= e0]
+                if not core:
+                    continue
+                pts = np.vstack([t["xy"] for t in core])
+                near = lambda q: np.min(np.hypot(*(pts - q).T)) <= R
+                ins = [t for t in mine if not t.get("contact") and e0 - pad <= t["f1"] <= e1 + pad // 2
+                       and t["f1"] < e1 and near(t["xy"][-1])]
+                outs = [t for t in mine if not t.get("contact") and e0 - pad // 2 <= t["f0"] <= e1 + pad
+                        and t["f0"] > e0 and near(t["xy"][0])]
+                ins += core
+                outs += core
+                for a in ins:
+                    for b in outs:
+                        if a is not b and a["f1"] < b["f0"]:          # a before b (two at once: two animals)
+                            pairs.append((a["id"], b["id"]))
+                members.update(t["id"] for t in ins + outs)
+        return sorted(set(pairs)), members
 
     def uwb_cost(self, t) -> np.ndarray:
         """Mean UWB distance (m, capped at 1) of a tracklet to each animal."""
@@ -550,6 +639,14 @@ class Identity:
                     reach = base + speed * gap
                     if d <= reach:
                         add(a["id"], b["id"], f"bridge {cam}", p.w_bridge * np.exp(-gap / 30) * (1 - 0.5 * d / reach))
+        # grouping events: a bridge between two tracklets of one group would decide which-is-which on proximity
+        # alone; the group's in -> out links replace it, so the evidence before and after the group decides
+        gp, members = self.group_links(tl)
+        if gp:
+            out = [lk for lk in out if not (lk["kind"].startswith("bridge") and lk["a"] in members
+                                            and lk["b"] in members)]
+            for i, j in gp:
+                add(i, j, f"group {tl[i]['cam']}", p.w_group)
         out += self.door_links(tl, out)
         return out
 
