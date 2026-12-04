@@ -307,5 +307,22 @@ def test_settings_go_into_the_inference_tab(monkeypatch):
     win.close()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows' 260-character path limit")
+def test_redo_moves_files_aside_past_the_windows_path_limit(tmp_path):
+    """The NVR's long video names put files in _TO_DELETE_tracking over 260 characters (VC-T015 day 2, --redo)."""
+    n = (250 - len(str(tmp_path)) - len("/_MaskTracker/_tracks.h5")) // 2      # source just under 260
+    stem = ("VoleCosm_Camera1_{68E56750-0315-0001-AA58-CF38820D26F4}_20261117000000(001)" * 2)[:n]
+    video = tmp_path / f"{stem}.mp4"
+    out = tmp_path / f"{stem}_MaskTracker"
+    out.mkdir()
+    src = os.path.join(str(out), f"{stem}_tracks.h5")
+    open(src, "w").write("h5")
+    (out / "trajectories.csv").write_text("frame\n")
+    assert len(src) < 260 < len(src) + len("_TO_DELETE_tracking") + 1
+    dest = R.move_tracking_aside(str(video))
+    assert os.path.isdir(out) and not os.listdir(out)
+    assert sorted(os.listdir(R._long(dest))) == sorted([f"{stem}_tracks.h5", "trajectories.csv"])
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

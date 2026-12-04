@@ -57,12 +57,21 @@ def move_tracking_aside_dir(out: str) -> Optional[str]:
     if not files:
         return None
     dest = os.path.join(os.path.dirname(out), "_TO_DELETE_tracking", os.path.basename(out))
-    if os.path.exists(dest):
+    if os.path.exists(_long(dest)):
         dest += datetime.now().strftime("_%Y%m%d_%H%M%S")
-    os.makedirs(dest)
+    os.makedirs(_long(dest))
     for n in files:
-        shutil.move(os.path.join(out, n), os.path.join(dest, n))
+        shutil.move(_long(os.path.join(out, n)), _long(os.path.join(dest, n)))
     return dest
+
+
+def _long(path: str) -> str:
+    """On Windows, ``path`` in extended-length form (``\\\\?\\``), so a file can be moved past 260 characters: the
+    NVR's long video names put files in ``_TO_DELETE_tracking`` over the limit. Elsewhere unchanged."""
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return path
+    p = os.path.abspath(path)
+    return "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
 
 
 def fnt_version() -> str:
