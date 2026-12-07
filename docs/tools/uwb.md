@@ -37,6 +37,15 @@ Everything goes to `<database>_FNT_analysis/` beside the database, with the sett
 
 Contact bouts are specific to the distance threshold and the bridging gap chosen at export; export again to try other values. Plots go to `plots/` and tracking or social-network animations to `animation_*/`.
 
+**A queued export is one record.** The batch queue runs each trial in three passes: data (the tables), then plots, then the animation. Each pass makes only its own products, but `fnt_config.json` and `<db>_messageLog.txt` describe the whole run:
+
+- The data pass writes `fnt_config.json`, including `filter_stats`, the run time and the product settings.
+- The plots and animation passes add to that file instead of replacing it. Their own settings are added, but the data pass's product flags, `filter_stats` and `run_timestamp` stay.
+- `passes` lists every pass with its time, FNT version and products, for example `data` (raw CSV, contacts, chases, regions), then `plots` (`save_plots`), then `animation` (`save_animation`).
+- The message log gets each pass appended under its own header.
+
+An export made in one go writes `passes` with a single `full` entry. Configs written before 2026-12-07 recorded only the last pass of a queued run: they say contacts, chases and plots were off and have no `filter_stats`, even where those files exist.
+
 ## Downsampling
 
 Tags flashed with different rate pairs (10/1, 4/1, 1/1) record the same movement with very different numbers of reads. The thresholds compare consecutive reads, and a smoothing window in reads (Savitzky-Golay over 31) covers about 3–4 s of a 10/1 tag's track but 30–40 s of a 1/1 tag's. So distance, speed and chases come out lower for an animal on a slow tag because of the tag, not the animal. Resampling the exported positions to 1 Hz afterwards does not undo this, because the smoothing has already happened.

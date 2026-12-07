@@ -17,8 +17,13 @@ The job file is written by the parent and carries everything needed to reproduce
 the queued job without a GUI:
 
     {"path": <db path>, "table": <table>, "config": <get_config_dict() snapshot>,
+     "phase": <"data" | "plots" | "animation">,
      "conflict_choice": <ExportConflictDialog result>, "temp_frames_dir": <str|null>,
      "show_window": <bool, optional>}
+
+``phase`` names the pass, which fnt_config.json records; the plots and
+animation passes add to the record the data pass wrote rather than replacing
+it. Job files written before it was added get the pass from their settings.
 
 With ``"show_window": true`` the worker's UWB window is put on screen, titled
 with the trial and pass, so a run launched from a script still shows its export
@@ -34,15 +39,21 @@ import os
 import sys
 
 
+def job_phase(job):
+    """The pass this job runs: its "phase", or, for a job file written before
+    that was recorded, what its settings say."""
+    if job.get("phase") in ("data", "plots", "animation"):
+        return job["phase"]
+    cfg = job.get("config") or {}
+    if job.get("reuse_smoothed"):
+        return "animation" if cfg.get("save_animation") else "plots"
+    return "data"
+
+
 def window_title(job):
     """'UWB export: T007_VoleCosmData (data pass)' for a visible worker."""
     name = os.path.splitext(os.path.basename(job.get("path") or ""))[0] or "trial"
-    cfg = job.get("config") or {}
-    if job.get("reuse_smoothed"):
-        phase = "animation" if cfg.get("save_animation") else "plots"
-    else:
-        phase = "data"
-    return f"UWB export: {name} ({phase} pass)"
+    return f"UWB export: {name} ({job_phase(job)} pass)"
 
 
 def _run(job_path):
@@ -127,6 +138,8 @@ def _run(job_path):
     # Animation pass of a two-phase batch: render from the smoothed CSV the data
     # pass already wrote instead of re-smoothing every tag from the database.
     win._batch_reuse_smoothed = bool(job.get("reuse_smoothed", False))
+    # Which pass, so fnt_config.json and the message log record the whole run.
+    win._batch_pass = job_phase(job)
 
     win.export_data()
 

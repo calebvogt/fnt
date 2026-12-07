@@ -205,6 +205,102 @@ _KNOWN_EXPORT_PATTERNS = (
 _KNOWN_EXPORT_DIRS = ('plots', 'animation_Tracking', 'animation_SocialNetworks',
                       'csvs')
 
+# ── one record for a queued export ─────────────────────────────────────────
+# The export queue runs each trial as separate worker passes - data, then plots,
+# then animation - and each pass turns OFF the products the other two own (see
+# _batch_step). Every pass used to rewrite fnt_config.json whole, so after a full
+# run the file recorded only the LAST pass: contacts, chases and plots "off", no
+# filter statistics, the animation pass's run time (seen on the 2024_LID_MesoUWB
+# trials, 2026-11-05). The message log was overwritten the same way.
+PASS_PRODUCTS = {
+    'data': ('export_raw_csv', 'proximity_detection', 'export_roi_bouts',
+             'export_roi_daily', 'export_behavior_events'),
+    'plots': ('save_plots',),
+    'animation': ('save_animation', 'social_animation'),
+}
+ALL_PASS_PRODUCTS = tuple(k for keys in PASS_PRODUCTS.values() for k in keys)
+
+
+def pass_entry(config, export_pass, started=None):
+    """One line of fnt_config.json's ``passes``: which pass ran, when, with
+    which FNT, and which products it made."""
+    keys = PASS_PRODUCTS.get(export_pass, ALL_PASS_PRODUCTS)
+    return {'pass': export_pass,
+            'run_timestamp': config.get('run_timestamp'),
+            'started': started or config.get('run_timestamp'),
+            'fnt_version': config.get('fnt_version'),
+            'products': [k for k in keys if config.get(k)]}
+
+
+def merge_pass_config(old, new, export_pass, started=None, reused=False):
+    """The fnt_config.json an export pass should leave behind.
+
+    ``export_pass`` is 'full' (an ordinary one-go export), or 'data', 'plots' or
+    'animation' (a pass of a queued export).
+
+    * 'full' and 'data' start the record: the new settings, with
+      ``passes = [this pass]``. A data retry that reused the smoothed CSV
+      (``reused``) filtered nothing, so it keeps the earlier filter_stats.
+    * 'plots' and 'animation' add to the record the data pass left: every old
+      value is kept; the pass's own values are taken, except the other passes'
+      product flags (this pass turned those off, so its False says nothing about
+      the trial). filter_stats stays when this pass has none (it read the
+      smoothed CSV and filtered nothing), run_timestamp stays the data pass's,
+      and the pass is appended to ``passes``. A config written before passes
+      were recorded gets an entry for the export it describes.
+
+    A second save within the same pass (same ``started``) replaces that pass's
+    entry instead of adding another.
+    """
+    new = dict(new)
+    old = old if isinstance(old, dict) else None
+    entry = pass_entry(new, export_pass, started)
+    if export_pass not in ('plots', 'animation') or old is None:
+        merged = new
+        if (export_pass == 'data' and reused and old is not None
+                and merged.get('filter_stats') is None and old.get('filter_stats')):
+            merged['filter_stats'] = old['filter_stats']
+        merged['passes'] = [entry]
+        return merged
+    others = {k for p, keys in PASS_PRODUCTS.items() if p != export_pass for k in keys}
+    merged = dict(old)
+    for key, value in new.items():
+        if key in others or key in ('run_timestamp', 'passes'):
+            continue
+        if key == 'filter_stats' and value is None:
+            continue
+        merged[key] = value
+    if not merged.get('run_timestamp'):
+        merged['run_timestamp'] = new.get('run_timestamp')
+    passes = old.get('passes')
+    if not isinstance(passes, list):
+        passes = [{'pass': 'earlier export', 'run_timestamp': old.get('run_timestamp'),
+                   'started': old.get('run_timestamp'), 'fnt_version': old.get('fnt_version'),
+                   'products': [k for k in ALL_PASS_PRODUCTS if old.get(k)]}]
+    passes = list(passes)
+    if (passes and passes[-1].get('pass') == export_pass
+            and passes[-1].get('started') == entry['started']):
+        passes[-1] = entry
+    else:
+        passes.append(entry)
+    merged['passes'] = passes
+    return merged
+
+
+def write_message_log(path, text, export_pass='full', when=None):
+    """Write an export's message log. A data or full export starts the file; the
+    plots and animation passes of a queued export append to it under a header,
+    so the log covers the whole run rather than its last pass."""
+    when = when or time.strftime('%Y-%m-%d %H:%M:%S')
+    header = (f"===== {export_pass} pass, {when} =====\n"
+              if export_pass in PASS_PRODUCTS else '')
+    if export_pass in ('plots', 'animation') and os.path.isfile(path):
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write("\n\n" + header + text)
+    else:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(header + text)
+
 # Recently opened databases, newest first. Per-user app settings (never in the
 # analysis folder), under this tool's own key.
 RECENT_DATABASES_KEY = "uwb/recent_databases"
@@ -5035,8 +5131,8 @@ class UWBQuickVisualizationWindow(QWidget):
             db_name = os.path.splitext(os.path.basename(self.db_path))[0]
             log_path = os.path.join(output_dir, f"{db_name}_messageLog.txt")
             
-            with open(log_path, 'w', encoding='utf-8') as f:
-                f.write(self.txt_messages.toPlainText())
+            write_message_log(log_path, self.txt_messages.toPlainText(),
+                              self._export_pass())
             
             self.log_message(f"✓ Message log saved: {os.path.basename(log_path)}")
         except Exception as e:
@@ -7603,7 +7699,7 @@ class UWBQuickVisualizationWindow(QWidget):
             if not self.write_verified_csv(sky, sky_path, self._SKY_NUMERIC_COLS):
                 return False
             self.log_message(f"✓ Exported {sky_name} ({len(sky):,} minutes)")
-        self.save_config(output_dir)
+        self.save_config(output_dir, export_pass=self._export_pass())
         return True
 
     def _build_preview_options_group(self):
@@ -13319,6 +13415,8 @@ class UWBQuickVisualizationWindow(QWidget):
         # there.
         'rois', 'show_rois',
         'fnt_version', 'run_timestamp',
+        # Which passes of a queued export made THIS trial's folder.
+        'passes',
     })
     # Preview keys in the same category (nested under config['preview']).
     _TRIAL_SPECIFIC_PREVIEW_KEYS = frozenset({'arena_source'})
@@ -15739,10 +15837,36 @@ class UWBQuickVisualizationWindow(QWidget):
             # are still restored above, so nothing is lost by re-enabling.
             self.chk_beh_displace.setChecked(False)
 
-    def save_config(self, output_dir):
-        """Save current configuration to JSON file"""
+    def _export_pass(self):
+        """The pass of a queued export this window is running ('data', 'plots',
+        'animation'), or 'full' for an ordinary export."""
+        p = getattr(self, '_batch_pass', None)
+        return p if (p in PASS_PRODUCTS and getattr(self, '_batch_active', False)) else 'full'
+
+    def save_config(self, output_dir, export_pass=None):
+        """Save the configuration to fnt_config.json.
+
+        ``export_pass`` is given only by the export: 'full' for an ordinary
+        export, or the pass of a queued one. The file then becomes the record of
+        that export, and the plots and animation passes add to what the data
+        pass wrote instead of replacing it (merge_pass_config). Live writes
+        (identity assignment, write_live_config) leave it None and write the
+        current settings, as before.
+        """
         config = self.get_config_dict()
         config_path = os.path.join(output_dir, 'fnt_config.json')
+        if export_pass:
+            old = None
+            if os.path.isfile(config_path):
+                try:
+                    with open(config_path, encoding='utf-8') as f:
+                        old = json.load(f)
+                except Exception:
+                    old = None      # unreadable: this pass starts a fresh record
+            config = merge_pass_config(
+                old, config, export_pass,
+                started=getattr(self, '_export_started_at', None),
+                reused=bool(getattr(self, '_batch_reuse_smoothed', False)))
 
         try:
             with open(config_path, 'w') as f:
@@ -17856,9 +17980,7 @@ class UWBQuickVisualizationWindow(QWidget):
         # OFF what the other two own, so no product is computed twice and a
         # re-run of one pass cannot quietly overwrite another's output.
         cfg = dict(it.get('config') or {})
-        DATA_PRODUCTS = ('export_raw_csv', 'proximity_detection',
-                         'export_roi_bouts', 'export_roi_daily',
-                         'export_behavior_events')
+        DATA_PRODUCTS = PASS_PRODUCTS['data']
         if phase == 'data':
             # The numbers only: no figures, no video.
             cfg['save_plots'] = False
@@ -17890,6 +18012,9 @@ class UWBQuickVisualizationWindow(QWidget):
         job = {
             'path': it['path'],
             'table': it.get('table'),
+            # Which pass: the worker records it in fnt_config.json's passes and
+            # merges into the data pass's record instead of replacing it.
+            'phase': phase,
             'config': cfg,
             'conflict_choice': self._phase_conflict_choice(it, phase),
             'temp_frames_dir': getattr(self, '_batch_temp_frames_dir', None),
@@ -17965,6 +18090,7 @@ class UWBQuickVisualizationWindow(QWidget):
     def _batch_run_in_process(self, it, cfg=None, phase='data'):
         """Fallback for frozen builds: export in this process (no isolation)."""
         self._pending_config_override = cfg if cfg is not None else it.get('config')
+        self._batch_pass = phase
         self._batch_reuse_smoothed = (phase in ('plots', 'animation')
                                       or bool(it.get('reuse_smoothed')))
         if not self._load_database_path(it['path']):
@@ -18287,6 +18413,7 @@ class UWBQuickVisualizationWindow(QWidget):
 
     def _finish_batch(self):
         self._batch_active = False
+        self._batch_pass = None
         self._batch_step_running = False
         if hasattr(self, 'batch_progress_widget'):
             self.batch_progress_bar.setValue(100)
@@ -18753,6 +18880,9 @@ class UWBQuickVisualizationWindow(QWidget):
             self.stop_preview_playback()
             self.log_message("Preview playback paused for the export.")
         self._last_export_failed = False  # set by error handlers; read by the batch queue
+        # When this export (or pass) began: names its entry in fnt_config.json's
+        # passes, so two saves within one pass make one entry.
+        self._export_started_at = time.strftime('%Y-%m-%d %H:%M:%S')
         self._plot_working_files = []  # defensive: normally stays empty now
         self.exporting = True
         self.btn_export.setEnabled(False)
@@ -19358,7 +19488,7 @@ class UWBQuickVisualizationWindow(QWidget):
             # Write the site-map image (if any) so the analysis folder is a
             # self-contained data product, then save the config that references it.
             self._export_sitemap(output_dir, db_name)
-            self.save_config(output_dir)
+            self.save_config(output_dir, export_pass=self._export_pass())
 
             # Save the message log. There is no separate runSummary.csv: every
             # setting it listed already lives in fnt_config.json, and the one
