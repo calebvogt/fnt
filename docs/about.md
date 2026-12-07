@@ -12,6 +12,8 @@ If you use FNT in published research, please cite it. The **Cite this repository
 }
 ```
 
+Please also cite the packages behind the tools you used: they are listed, with DOIs, on the [Dependencies](dependencies.md) page.
+
 ## License
 
 FNT is released under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**. See [`LICENSE`](https://github.com/calebvogt/fnt/blob/main/LICENSE) for the full text. In short:

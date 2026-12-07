@@ -77,6 +77,7 @@ nav:
   - Mask Tracker: tools/mask-tracker.md
   - About:
       - Citing and license: about.md
+      - Dependencies: dependencies.md
 
 markdown_extensions:
   - admonition
