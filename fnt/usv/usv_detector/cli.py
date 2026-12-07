@@ -1089,7 +1089,12 @@ def _cmd_wheel(args) -> int:
     jobs = [(w, args.overwrite, args.low_priority, args.model) for w in wavs]
     if args.workers > 1:
         from multiprocessing import Pool
-        pool = Pool(args.workers)
+        # A fresh worker every 20 recordings. Workers grew without bound across
+        # files: on the 2026-12-06 pass over the ft_r8 re-run, four workers held
+        # 10-25 GB private memory each (~69 GB committed on a 32 GB machine)
+        # after ~1,700 recordings, starving everything else. Replacing a worker
+        # hands all of it back, whatever is holding on to it.
+        pool = Pool(args.workers, maxtasksperchild=20)
         results = pool.imap_unordered(_wheel_one, jobs)
     else:
         pool, results = None, map(_wheel_one, jobs)
