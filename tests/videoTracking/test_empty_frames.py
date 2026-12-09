@@ -460,6 +460,37 @@ def test_a_mask_in_two_pieces_shows_and_keeps_both():
     w.close()
 
 
+def test_ctrl_paint_adds_a_separate_piece_to_the_mouse_being_edited():
+    """A tail on the far side of a plank: Ctrl+Paint adds it to the mouse being edited as a
+    second piece (one mask); a plain stroke there starts a new mouse, as before."""
+    from PyQt5.QtCore import QEvent, QPointF, Qt
+    from PyQt5.QtGui import QMouseEvent
+    w = window()
+    w._select_frame_row(0)
+    pv = w.preview
+    pv.resize(400, 300)
+    w._set_object_tool("paint")
+    pv.brush_radius = 2
+
+    def stroke(ix, iy, mod):
+        wx, wy = pv._img_to_widget(ix, iy)
+        for kind in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
+            ev = QMouseEvent(kind, QPointF(wx, wy), Qt.LeftButton,
+                             Qt.LeftButton if kind == QEvent.MouseButtonPress else Qt.NoButton, mod)
+            (pv.mousePressEvent if kind == QEvent.MouseButtonPress else pv.mouseReleaseEvent)(ev)
+
+    pv.add_pending_mask(square_mask())            # body: rows 10-30, cols 10-40
+    stroke(56, 42, Qt.NoModifier)                 # away from it: a new mouse
+    assert len(pv._ai_objects) == 2
+    key(pv, Qt.Key_U)                             # undo that stroke
+    assert len(pv._ai_objects) == 1
+    stroke(56, 42, Qt.ControlModifier)            # Ctrl: a piece of the same mouse
+    assert len(pv._ai_objects) == 1 and len(pv._ai_objects[0]["extra"]) == 1
+    key(pv, Qt.Key_Return)
+    assert len(pv.annotations) == 1 and len(pv.annotations[0].extra) == 1
+    w.close()
+
+
 def test_review_accepts_rejects_and_advances_as_in_mad():
     """A accepts the prediction under review, R rejects it, Shift+A accepts the
     frame's rest; a frame with none left opens the next with predictions."""

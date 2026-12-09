@@ -421,6 +421,8 @@ class AnnotationPreviewWidget(QWidget):
     prediction_selected = pyqtSignal()         # a click picked the prediction to review
     replace_prediction_requested = pyqtSignal(int)  # SAM click on a prediction: drop it
     masks_view_changed = pyqtSignal(bool)      # V: masks shown / hidden
+    flat_toggle_requested = pyqtSignal()       # F: flat-field correction shown / raw frame
+    auto_levels_requested = pyqtSignal()       # L: auto brightness / contrast on / off
     edit_cancelled_restore = pyqtSignal(object)  # Esc on an Edit Mask: the saved masks to put back
     reassign_annotation_requested = pyqtSignal(int, str)  # obj_idx, new class
 
@@ -640,6 +642,7 @@ class AnnotationPreviewWidget(QWidget):
         object it lands on or near, else (or with ``new_object``) start a new
         one. Negative: exclude the spot from the object it lands in (ignored
         elsewhere). Returns the object id, or None."""
+        self._show_masks_for_labeling()
         pt = (int(ix), int(iy))
         if new_object:
             target = None
@@ -895,7 +898,15 @@ class AnnotationPreviewWidget(QWidget):
         yy, xx = np.ogrid[y0:y1, x0:x1]
         return bool((m[y0:y1, x0:x1] & ((yy - y) ** 2 + (xx - x) ** 2 <= r * r)).any())
 
-    def _begin_stroke(self, ix: float, iy: float, erase: bool, new_object: bool = False):
+    def _show_masks_for_labeling(self):
+        """Frame Only (V) hides pending masks too: a SAM click or a Paint / Eraser stroke
+        brings the masks back, so the mask being made is never invisible."""
+        if not self.show_masks:
+            self.set_show_masks(True)
+
+    def _begin_stroke(self, ix: float, iy: float, erase: bool, new_object: bool = False,
+                      add_piece: bool = False):
+        self._show_masks_for_labeling()
         self._painting = True
         self._paint_erasing = erase
         self._stroke_snapshot = {"created": [], "snap": {}}
@@ -905,8 +916,11 @@ class AnnotationPreviewWidget(QWidget):
             # it rather than starting a new object that then takes the Eraser's
             # focus): that one. Anywhere else, or with Shift: a new object, so
             # an animal next to the one being edited gets its own mask instead
-            # of being merged into it.
-            target = None if new_object else self.object_at(ix, iy)
+            # of being merged into it. With Ctrl: the object being edited, however
+            # far away -- a separate piece of the same animal (a tail on the far
+            # side of a plank or of another mouse).
+            target = None if new_object else (
+                self.focus_object() if add_piece else None) or self.object_at(ix, iy)
             if target is None and not new_object:
                 f = self.focus_object()
                 if f is not None and self._touches(f, ix, iy, self.brush_radius + 2):
@@ -1228,10 +1242,12 @@ class AnnotationPreviewWidget(QWidget):
 
             elif self.drawing_mode in ("paint", "erase"):
                 shift = bool(event.modifiers() & Qt.ShiftModifier)
+                ctrl = bool(event.modifiers() & Qt.ControlModifier)
                 if not shift:
                     self._edit_saved_mask_at(event.x(), event.y(), ix, iy)
                 self._begin_stroke(ix, iy, erase=self.drawing_mode == "erase",
-                                   new_object=shift and self.drawing_mode == "paint")
+                                   new_object=shift and self.drawing_mode == "paint",
+                                   add_piece=ctrl and not shift)
             elif self.drawing_mode == "ai":
                 # In SAM mode a click places a point (on release, so a drag
                 # still pans), as in MAD; see mouseReleaseEvent.
@@ -1461,6 +1477,10 @@ class AnnotationPreviewWidget(QWidget):
             self.sam_toggle_requested.emit()
         elif event.key() == Qt.Key_V:
             self.set_show_masks(not self.show_masks)
+        elif event.key() == Qt.Key_F:
+            self.flat_toggle_requested.emit()
+        elif event.key() == Qt.Key_L:
+            self.auto_levels_requested.emit()
         elif event.key() in (Qt.Key_P, Qt.Key_X) and self._editing_obj_idx is None \
                 and not self._painting:
             self.tool_requested.emit("paint" if event.key() == Qt.Key_P else "erase")
@@ -3952,7 +3972,7 @@ class MaskTrackerWindow(QMainWindow):
     _LABELING_KEYS = (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter, Qt.Key_N,
                       Qt.Key_B, Qt.Key_E, Qt.Key_M, Qt.Key_U, Qt.Key_S, Qt.Key_A,
                       Qt.Key_P, Qt.Key_X, Qt.Key_R, Qt.Key_D, Qt.Key_Delete,
-                      Qt.Key_V, Qt.Key_Escape)
+                      Qt.Key_V, Qt.Key_F, Qt.Key_L, Qt.Key_Escape)
 
     def eventFilter(self, obj, event):
         """Send the labeling keys to the preview from anywhere in this window.
@@ -4279,6 +4299,10 @@ class MaskTrackerWindow(QMainWindow):
             lambda _=False: self.preview.set_show_masks(not self.preview.show_masks))
         self.preview.masks_view_changed.connect(
             lambda on: self.btn_view_masks.setText("Frame + Masks (V)" if on else "Frame Only (V)"))
+        self.preview.flat_toggle_requested.connect(
+            lambda: self._set_flat_view(not self._flat_view))
+        self.preview.auto_levels_requested.connect(
+            lambda: self._set_auto_levels(not self.btn_auto_levels.isChecked()))
         self.preview.sam_pending_changed.connect(lambda: self._show_sam_pending_status())
         self.preview.annotation_edited.connect(self._on_annotation_edited)
         self.preview.delete_annotation_requested.connect(self._on_delete_annotation_by_index)
@@ -4426,7 +4450,8 @@ class MaskTrackerWindow(QMainWindow):
         self.btn_paint.setCheckable(True)
         self.btn_paint.setToolTip(
             "Paint pixels into a pending object (left-drag; starts a new object\n"
-            "off any object). Right-drag erases. Wheel = brush size, Ctrl+wheel\n"
+            "off any object; Ctrl+drag adds a separate piece to the object being\n"
+            "edited, e.g. a tail on the far side of a plank). Right-drag erases. Wheel = brush size, Ctrl+wheel\n"
             "zooms. Enter saves each object as its own mask. Shortcut: P")
         self.btn_paint.setStyleSheet(self._sam_toggle_off_style)
         self.btn_paint.clicked.connect(
@@ -4827,7 +4852,8 @@ class MaskTrackerWindow(QMainWindow):
             "SAM (M): click each mouse; a click on or near a pending one adds to\n"
             "  it (Shift+click = new one), right-click excludes; Enter saves each as\n"
             "  its own mask. Paint (P) / Eraser (X): drag, wheel = brush size; a\n"
-            "  stroke away from the mask being edited starts a new one (Shift: always).\n"
+            "  stroke away from the mask being edited starts a new one (Shift: always;\n"
+            "  Ctrl: a separate piece of the mask being edited, e.g. a tail past a plank).\n"
             "  U undoes a click or stroke; Shift+right-click drops an object.\n"
             "Edit Mask (right-click a saved mask), or Paint / Eraser on it, brings\n"
             "  it back (dashed) to reshape; Enter saves and turns the tool off.\n"
@@ -4843,7 +4869,8 @@ class MaskTrackerWindow(QMainWindow):
             "  timeline under the preview to seek.\n"
             "1-9, 0 = class: with a mask pending, save it as that class; else switch the active class.\n"
             "Ctrl+Z / Ctrl+Shift+Z = undo / redo.\n"
-            "V = show / hide the masks.\n"
+            "V = show / hide the masks. F = flat-field on / off; L = auto brightness / contrast\n"
+            "  (display only: SAM, training and tracking see the flat-fielded frame).\n"
             "In a source video (arrow keys), E extracts the frame to the queue."
         )
         info.setStyleSheet("color: #888888; font-size: 9px;")
@@ -6879,6 +6906,19 @@ class MaskTrackerWindow(QMainWindow):
             "(as MAD's Spec + Mask / Spec only). Shortcut: V")
         self.btn_view_masks.setFocusPolicy(Qt.NoFocus)
         self._tools_view_row.addWidget(self.btn_view_masks)
+        # The project's per-camera flat-field (mtt_flatfield), on or off on
+        # screen. SAM, training and tracking always use the corrected frame.
+        self.btn_flat = QPushButton("Flat-field (F)")
+        self.btn_flat.setCheckable(True)
+        self.btn_flat.setChecked(True)
+        self.btn_flat.setFocusPolicy(Qt.NoFocus)
+        self.btn_flat.setToolTip(
+            "Show the frame with the camera's lighting evened out (on) or as recorded (off).\n"
+            "Only what is shown changes: SAM, training and tracking always use the\n"
+            "corrected frame. Shortcut: F")
+        self.btn_flat.clicked.connect(lambda on: self._set_flat_view(on))
+        self.btn_flat.setVisible(False)            # shown when the project has a flat-field
+        self._tools_view_row.addWidget(self.btn_flat)
         self._tools_view_row.addStretch()
         # The project's labelling rules (LABELING_GUIDE.md): hover to read,
         # click to open or edit.
@@ -6901,6 +6941,36 @@ class MaskTrackerWindow(QMainWindow):
             vbox.addLayout(row)
         vbox.addWidget(self.lbl_class_keys)
         vbox.addLayout(self._tools_view_row)
+        # Brightness / contrast of what is shown (display only), for dark frames.
+        self._tools_levels_row = QHBoxLayout()
+        self._tools_levels_row.setSpacing(4)
+        self.sld_brightness = QSlider(Qt.Horizontal)
+        self.sld_brightness.setRange(-100, 100)
+        self.sld_contrast = QSlider(Qt.Horizontal)
+        self.sld_contrast.setRange(50, 400)            # percent
+        for sld, name in ((self.sld_brightness, "Bright"), (self.sld_contrast, "Contrast")):
+            sld.setFocusPolicy(Qt.NoFocus)
+            sld.setMinimumWidth(50)
+            sld.setToolTip(f"{name} of the frame on screen only (SAM, training and tracking are "
+                           "unaffected). Reset goes back.")
+            sld.valueChanged.connect(lambda _=0: self._redraw_levels())
+            self._tools_levels_row.addWidget(QLabel(name))
+            self._tools_levels_row.addWidget(sld, 1)
+        self.sld_contrast.setValue(100)
+        self.btn_auto_levels = QPushButton("Auto (L)")
+        self.btn_auto_levels.setCheckable(True)
+        self.btn_auto_levels.setFocusPolicy(Qt.NoFocus)
+        self.btn_auto_levels.setToolTip(
+            "Stretch each frame between its own darkest 1% and brightest 0.5% (display only).\n"
+            "Shortcut: L")
+        self.btn_auto_levels.clicked.connect(lambda on: self._set_auto_levels(on))
+        self._tools_levels_row.addWidget(self.btn_auto_levels)
+        self.btn_levels_reset = QPushButton("Reset")
+        self.btn_levels_reset.setFocusPolicy(Qt.NoFocus)
+        self.btn_levels_reset.setToolTip("Brightness 0, contrast 100%, Auto off.")
+        self.btn_levels_reset.clicked.connect(self._reset_levels)
+        self._tools_levels_row.addWidget(self.btn_levels_reset)
+        vbox.addLayout(self._tools_levels_row)
         group.setLayout(vbox)
         layout.addWidget(group)
 
@@ -7064,6 +7134,7 @@ class MaskTrackerWindow(QMainWindow):
         self._project_config = {}
         self._project_config_saved = None
         self._refresh_roi()
+        self._sync_flat_button()
         self._cls_data_loaded = False
         os.makedirs(os.path.join(d, "training_frames"), exist_ok=True)
         os.makedirs(os.path.join(d, "annotations"), exist_ok=True)
@@ -7337,6 +7408,7 @@ class MaskTrackerWindow(QMainWindow):
         self._project_config = cfg
         self._project_config_saved = copy.deepcopy(cfg)     # what is on disk (see _save_project_config)
         self._refresh_roi()
+        self._sync_flat_button()
 
         # Keep missing videos in the list (shown in red) instead of silently
         # dropping them — the user can relink after moving data or drives.
@@ -7939,8 +8011,9 @@ class MaskTrackerWindow(QMainWindow):
         if frame is not None:
             if self.preview.annotations:
                 self.preview.annotations.clear()
-            frame = self._flat_correct(frame, self._video_cap_path)
-            self.preview.set_frame(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            self._shown_raw = (frame, self._video_cap_path)
+            self.preview.set_frame(cv2.cvtColor(self._shown_frame(frame, self._video_cap_path),
+                                                cv2.COLOR_BGR2RGB))
             self.lbl_frame_info.setText(
                 f"Frame: {frame_idx + 1} / {self._video_frame_count}"
             )
@@ -8996,16 +9069,88 @@ class MaskTrackerWindow(QMainWindow):
         cam = ff.for_source(src)
         return img if cam is None else cam.apply(img)
 
+    #: Flat-field shown on screen (F / the View row's Flat-field button).
+    _flat_view = True
+    _shown_raw = None           # (BGR frame as read, its path): what F redraws
+    _shown_base = None          # that frame flat-fielded (or not), before brightness / contrast
+
+    def _shown_frame(self, img: np.ndarray, path: Optional[str]) -> np.ndarray:
+        """``img`` as the preview shows it: corrected unless the flat-field is toggled off,
+        then the brightness / contrast of the View row."""
+        self._shown_base = self._flat_correct(img, path) if self._flat_view else img
+        return self._levels(self._shown_base)
+
+    def _levels(self, img: np.ndarray) -> np.ndarray:
+        """Brightness / contrast for display. Auto: each frame stretched between its own 1st and
+        99.5th percentiles; else out = (in - 128) * contrast + 128 + brightness."""
+        if img is None or not hasattr(self, "sld_contrast"):
+            return img
+        b, c = self.sld_brightness.value() * 1.28, self.sld_contrast.value() / 100
+        if self.btn_auto_levels.isChecked():
+            lo, hi = np.percentile(img[::4, ::4], [1, 99.5])
+            if hi - lo < 1:
+                return img
+            lut = (np.arange(256, dtype=np.float32) - lo) * (255 / (hi - lo)) + b
+        elif b == 0 and c == 1:
+            return img
+        else:
+            lut = (np.arange(256, dtype=np.float32) - 128) * c + 128 + b
+        return cv2.LUT(img, np.clip(lut, 0, 255).astype(np.uint8))
+
+    def _redraw_levels(self):
+        """Redraw the frame on screen after a View-row change, keeping masks, zoom and anything pending."""
+        if self._shown_base is not None and self.preview._pixmap is not None:
+            self.preview.set_frame(cv2.cvtColor(self._levels(self._shown_base), cv2.COLOR_BGR2RGB))
+
+    def _set_auto_levels(self, on: bool):
+        self.btn_auto_levels.setChecked(bool(on))
+        self.sld_contrast.setEnabled(not on)
+        self._redraw_levels()
+        self.status_bar.showMessage("Auto brightness / contrast on: each frame stretched to its own "
+                                    "levels (display only)." if on else "Auto brightness / contrast off.")
+
+    def _reset_levels(self):
+        for w, v in ((self.sld_brightness, 0), (self.sld_contrast, 100)):
+            w.blockSignals(True)
+            w.setValue(v)
+            w.blockSignals(False)
+        self._set_auto_levels(False)
+
+    def _sync_flat_button(self):
+        """The Flat-field button: shown only when the project has a flat-field."""
+        if hasattr(self, "btn_flat"):
+            self.btn_flat.setVisible(bool((self._project_config or {}).get("flatfield")))
+            self.btn_flat.setChecked(self._flat_view)
+            self.btn_flat.setText("Flat-field (F)" if self._flat_view else "Raw frame (F)")
+
+    def _set_flat_view(self, on: bool):
+        """Show the frame corrected (on) or as recorded (off), keeping masks, zoom and
+        anything pending. Display only."""
+        if not (self._project_config or {}).get("flatfield"):
+            self.status_bar.showMessage("This project has no flat-field.")
+            return
+        self._flat_view = bool(on)
+        self._sync_flat_button()
+        if self._shown_raw is not None and self.preview._pixmap is not None:
+            img, path = self._shown_raw
+            self.preview.set_frame(cv2.cvtColor(self._shown_frame(img, path), cv2.COLOR_BGR2RGB))
+        self.status_bar.showMessage(
+            "Flat-field on: the camera's lighting is evened out." if self._flat_view else
+            "Flat-field off: the frame as recorded (SAM, training and tracking still use the "
+            "corrected frame).")
+
     def _load_annotation_frame(self, path: str):
         img = cv2.imread(path)
         if img is None:
             QMessageBox.warning(self, "Error", f"Could not read image:\n{path}")
             return
-        img = self._flat_correct(img, path)
-        img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        self._shown_raw = (img, path)
+        corrected = self._flat_correct(img, path)
+        img_rgb = cv2.cvtColor(corrected, cv2.COLOR_BGR2RGB)        # SAM's input
+        self._shown_base = corrected if self._flat_view else img
         self._wait_for_prediction()
         self.preview.clear()
-        self.preview.set_frame(img_rgb)
+        self.preview.set_frame(cv2.cvtColor(self._levels(self._shown_base), cv2.COLOR_BGR2RGB))
         self._image_set = False
         if self._segmenter is not None and self._segmenter.predictor is not None:
             self._segmenter.set_image(img_rgb)

@@ -419,6 +419,14 @@ def _parser():
                     help="Frames per camera, each from a different video (default 40).")
     f_.add_argument("--seed", type=int, default=0, help="Which videos and frames are sampled.")
     f_.add_argument("--clear", action="store_true", help="Remove the project's flat-field instead.")
+    f_.add_argument("--grey", action="store_true",
+                    help="Also make every frame grey first (IR cameras that turn colour by day).")
+    g_ = sub.add_parser("flatfield-grey",
+                        help="Turn greyscale on (or with --off, off) for the project's existing flat-field: "
+                             "every frame is made grey before it is corrected, in the labelling window, "
+                             "training and every prediction. The maps are kept.")
+    g_.add_argument("--project", required=True, help="Project folder or its project_config.json.")
+    g_.add_argument("--off", action="store_true", help="Keep frames in colour again.")
     w = sub.add_parser("behavior-window",
                        help="Masks on every frame of a stretch of video, tracks, mask-first pose and "
                             "candidate behaviour bouts (tracks.h5, tracks/pairs/bouts CSVs).")
@@ -642,6 +650,18 @@ def main(argv=None) -> int:
         if not ff.cameras:
             print("no camera had enough readable frames; nothing saved")
             return 1
+        ff.set_grey(args.grey)
+        save_project_flatfield(project, ff)
+        print(f"saved: {ff.describe()} -> {os.path.join(project, 'project_config.json')}")
+        return 0
+    if args.cmd == "flatfield-grey":
+        from .mtt_flatfield import project_flatfield, save_project_flatfield
+        project = os.path.dirname(args.project) if args.project.endswith(".json") else args.project
+        ff = project_flatfield(project)
+        if ff is None:
+            print("the project has no flat-field: run flatfield-build --grey")
+            return 1
+        ff.set_grey(not args.off)
         save_project_flatfield(project, ff)
         print(f"saved: {ff.describe()} -> {os.path.join(project, 'project_config.json')}")
         return 0

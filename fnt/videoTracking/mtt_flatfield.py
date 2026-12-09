@@ -19,7 +19,11 @@ the labelling window shows corrected frames, training exports corrected frames, 
 running the model corrects frames the same way. Training frames stay as they were cut from the
 videos; the correction is applied when they are shown or used.
 
-    python -m fnt.videoTracking.mask_tracker_cli flatfield-build --project <project> [--frames 40]
+Greyscale (``"grey": true``): every frame is made grey before it is corrected. For infrared cameras
+that switch to colour in daylight (a lid off, a bright afternoon), so the model never sees colour
+that the night-time frames it learns from never have. Set with ``flatfield-build --grey``.
+
+    python -m fnt.videoTracking.mask_tracker_cli flatfield-build --project <project> [--frames 40] [--grey]
 """
 from __future__ import annotations
 
@@ -50,6 +54,7 @@ class CameraFlat:
     lo: float
     hi: float
     _cache: Dict = field(default_factory=dict, repr=False, compare=False)
+    grey: bool = field(default=False, compare=False)   # set from the FlatField's "grey"
 
     def gain_at(self, h: int, w: int) -> np.ndarray:
         g = self._cache.get((h, w))
@@ -60,7 +65,10 @@ class CameraFlat:
         return g
 
     def apply(self, img: np.ndarray) -> np.ndarray:
-        """The corrected frame (uint8, same shape: grey, RGB or BGR)."""
+        """The corrected frame (uint8, same shape: grey, RGB or BGR); made grey first when the
+        project's flat-field is greyscale."""
+        if self.grey:
+            img = to_grey(img)
         h, w = img.shape[:2]
         g = self.gain_at(h, w)
         if img.ndim == 3:
@@ -83,17 +91,31 @@ class FlatField:
     cameras: Dict[str, CameraFlat] = field(default_factory=dict)
     frames_per_camera: int = 0
     built: str = ""
+    grey: bool = False                # every frame made grey first (IR cameras that turn colour by day)
+
+    def __post_init__(self):
+        self.set_grey(self.grey)
+
+    def set_grey(self, on: bool) -> None:
+        """Greyscale on or off, for every camera's correction (callers apply a camera's directly)."""
+        self.grey = bool(on)
+        for c in self.cameras.values():
+            c.grey = self.grey
 
     @classmethod
     def from_dict(cls, d: Optional[Dict]) -> Optional["FlatField"]:
         if not d or not d.get("cameras"):
             return None
         return cls(cameras={str(k): CameraFlat.from_dict(v) for k, v in d["cameras"].items()},
-                   frames_per_camera=int(d.get("frames_per_camera", 0)), built=str(d.get("built", "")))
+                   frames_per_camera=int(d.get("frames_per_camera", 0)), built=str(d.get("built", "")),
+                   grey=bool(d.get("grey", False)))
 
     def to_dict(self) -> Dict:
-        return {"cameras": {k: c.to_dict() for k, c in sorted(self.cameras.items())},
-                "frames_per_camera": int(self.frames_per_camera), "built": self.built}
+        d = {"cameras": {k: c.to_dict() for k, c in sorted(self.cameras.items())},
+             "frames_per_camera": int(self.frames_per_camera), "built": self.built}
+        if self.grey:
+            d["grey"] = True
+        return d
 
     def for_source(self, path: Optional[str]) -> Optional[CameraFlat]:
         """The correction for frames of the video at ``path``: its camera's map. When the source
@@ -106,10 +128,26 @@ class FlatField:
 
     def apply(self, img: np.ndarray, path: Optional[str]) -> np.ndarray:
         cam = self.for_source(path)
-        return img if cam is None else cam.apply(img)
+        if cam is None:
+            return to_grey(img) if self.grey else img
+        return cam.apply(img)
 
     def describe(self) -> str:
-        return f"flat-field for {len(self.cameras)} camera(s)"
+        return f"flat-field for {len(self.cameras)} camera(s)" + (", greyscale" if self.grey else "")
+
+
+def to_grey(img: np.ndarray) -> np.ndarray:
+    """A colour frame as grey, same shape (3 equal channels). The plain mean of the channels, so
+    RGB and BGR frames give the same grey; a grey frame (equal channels) is unchanged."""
+    if img.ndim != 3 or img.shape[2] < 3:
+        return img
+    c = img[:, :, :3]
+    if (c[:, :, 0] == c[:, :, 1]).all() and (c[:, :, 1] == c[:, :, 2]).all():
+        return img
+    g = np.round(c.astype(np.float32).mean(axis=2)).astype(np.uint8)
+    out = img.copy()
+    out[:, :, 0] = out[:, :, 1] = out[:, :, 2] = g
+    return out
 
 
 # ----------------------------------------------------------------------- building

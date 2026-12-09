@@ -149,6 +149,28 @@ same way. Training frames themselves stay as cut from the videos.
 trained without one keeps predicting on uncorrected frames. Rebuild it after a
 camera is moved or its lamp changed.
 
+**Greyscale.** Infrared cameras switch to colour when there is enough
+daylight (a lid off, a bright afternoon). With greyscale on, every frame is
+made grey before it is corrected, everywhere the flat-field applies, so a
+model learning from night-time IR frames never sees colour:
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli flatfield-grey --project <project>        # on
+python -m fnt.videoTracking.mask_tracker_cli flatfield-grey --project <project> --off  # off
+```
+
+(`flatfield-build --grey` builds the maps with greyscale on.) Like the maps,
+the setting travels with each model, so retrain after changing it.
+
+**In the labelling window**, the View row has display-only controls:
+**Flat-field (F)** shows the frame corrected or as recorded, and **Bright**,
+**Contrast** and **Auto (L)** (each frame stretched to its own darkest 1% and
+brightest 0.5%) help with dark frames. They change only what you see: SAM,
+training and tracking always use the corrected frame. **Frame Only (V)** hides
+all masks, pending ones included; a SAM click or Paint stroke shows them
+again. **Ctrl+Paint** adds a separate piece to the mask being edited, such as
+a tail on the far side of a plank.
+
 Flat-field and CLAHE compared:
 
 - **Flat-field** removes the lamp's fall-off only, so a mouse looks the same

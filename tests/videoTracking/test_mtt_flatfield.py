@@ -194,5 +194,111 @@ def test_gui_shows_training_frames_corrected(tmp_path):
     assert 0.75 < c / k < 1.33
 
 
+def test_gui_view_row_flat_field_and_levels_change_only_the_display(tmp_path):
+    """F / the Flat-field button show the frame raw or corrected; Brightness, Contrast and Auto (L)
+    change what is shown; SAM's input stays the corrected frame; masks and zoom are kept."""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtGui import QKeyEvent
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    from fnt.videoTracking.mask_tracker_gui import MaskTrackerWindow
+    proj, a, b = _project(tmp_path)
+    ff = F.FlatField(cameras={"A7_Ch1": F.build_camera(_frames())})
+    cfg = json.loads((proj / "project_config.json").read_text())
+    cfg["flatfield"] = ff.to_dict()
+    (proj / "project_config.json").write_text(json.dumps(cfg))
+    stem = os.path.splitext(os.path.basename(a[0]))[0]
+    frame = proj / "training_frames" / f"{stem}_frame_000010.png"
+    raw = cv2.cvtColor(_frames(1, seed=8)[0], cv2.COLOR_GRAY2BGR)
+    cv2.imwrite(str(frame), raw)
+    w = MaskTrackerWindow()
+    w._launched = True
+    w._load_project(str(proj / "project_config.json"))
+    assert w.btn_flat.isVisibleTo(w) and w.btn_flat.isChecked()
+    sam = []
+    w._segmenter = type("S", (), {"predictor": object(), "set_image": lambda self, im: sam.append(im)})()
+    w._load_annotation_frame(str(frame))
+    shown = lambda: cv2.cvtColor(w.preview._image_rgb, cv2.COLOR_RGB2BGR)
+    corrected = shown()
+    c, k = _centre_corner(corrected)
+    assert 0.75 < c / k < 1.33                                          # corrected on screen
+    w.preview._zoom = 2.0
+    key = lambda k: w.preview.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, k, Qt.NoModifier))
+    key(Qt.Key_F)
+    assert np.array_equal(shown(), raw) and w.btn_flat.text() == "Raw frame (F)"
+    assert w.preview._zoom == 2.0                                       # the view is kept
+    key(Qt.Key_F)
+    assert np.array_equal(shown(), corrected)
+    w.sld_brightness.setValue(50)
+    assert shown().mean() > corrected.mean() + 30
+    w.btn_levels_reset.click()
+    assert np.array_equal(shown(), corrected)
+    key(Qt.Key_L)
+    assert w.btn_auto_levels.isChecked() and np.percentile(shown(), 99.5) >= 250
+    key(Qt.Key_L)
+    assert np.array_equal(shown(), corrected)
+    assert len(sam) == 1 and np.array_equal(cv2.cvtColor(sam[0], cv2.COLOR_RGB2BGR), corrected)
+    w.close()
+
+
+def test_sam_click_with_masks_hidden_shows_them_again():
+    """Frame Only (V) hides pending masks too; a SAM click turns the masks back on, so the
+    mask being made is never invisible (seen 2026-12-08: SAM 'drew nothing')."""
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    from fnt.videoTracking.mask_tracker_gui import MaskTrackerWindow
+    w = MaskTrackerWindow()
+    w.preview.set_frame(np.zeros((H, W, 3), np.uint8))
+    w.preview.drawing_mode = "ai"
+    w.preview.set_show_masks(False)
+    assert w.btn_view_masks.text() == "Frame Only (V)"
+    w.preview.add_sam_click(40, 40)
+    assert w.preview.show_masks and w.btn_view_masks.text() == "Frame + Masks (V)"
+    w.close()
+
+
+def _colour(seed=3):
+    """A frame with colour in it (as an IR camera gives in daylight), BGR."""
+    g = _frames(1, seed=seed)[0]
+    out = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+    out[10:40, 20:80, 2] = 220            # a red tube
+    out[50:80, 90:150, 0] = 200           # something blue
+    return out
+
+
+def test_greyscale_flat_field_makes_every_frame_grey_and_round_trips(tmp_path):
+    cam = F.build_camera(_frames())
+    colour = _colour()
+    kept = F.FlatField(cameras={"A7_Ch1": cam}).apply(colour, "x/A7_Ch1/v.mp4")
+    assert not np.array_equal(kept[:, :, 0], kept[:, :, 2])                  # off: colour kept
+    ff = F.FlatField.from_dict(F.FlatField(cameras={"A7_Ch1": F.build_camera(_frames())},
+                                           grey=True).to_dict())
+    assert ff.grey and ff.cameras["A7_Ch1"].grey and "greyscale" in ff.describe()
+    for out in (ff.apply(colour, "x/A7_Ch1/v.mp4"),                          # its camera
+                ff.for_source("x/A7_Ch1/v.mp4").apply(colour),               # as training and tracking call it
+                ff.apply(colour, "x/B1_Ch6/v.mp4")):                         # a camera with no map
+        assert out.shape == colour.shape
+        assert np.array_equal(out[:, :, 0], out[:, :, 1]) and np.array_equal(out[:, :, 1], out[:, :, 2])
+    grey = cv2.cvtColor(_frames(1, seed=4)[0], cv2.COLOR_GRAY2BGR)
+    assert np.array_equal(F.to_grey(grey), grey)                             # grey frames unchanged
+    assert np.array_equal(F.to_grey(colour), F.to_grey(colour[:, :, ::-1]))  # RGB or BGR: same grey
+    assert "grey" not in F.FlatField(cameras={"A7_Ch1": cam}).to_dict()      # old configs unchanged
+
+
+def test_cli_turns_greyscale_on_and_off_keeping_the_maps(tmp_path):
+    from fnt.videoTracking.mask_tracker_cli import main
+    proj, a, b = _project(tmp_path)
+    assert main(["flatfield-grey", "--project", str(proj)]) == 1             # no flat-field yet
+    assert main(["flatfield-build", "--project", str(proj), "--frames", "5", "--grey"]) == 0
+    ff = F.project_flatfield(str(proj))
+    assert ff.grey and sorted(ff.cameras) == ["A7_Ch1", "B1_Ch6"]
+    gain = ff.cameras["A7_Ch1"].gain.copy()
+    assert main(["flatfield-grey", "--project", str(proj), "--off"]) == 0
+    ff = F.project_flatfield(str(proj))
+    assert not ff.grey and np.allclose(ff.cameras["A7_Ch1"].gain, gain)
+    assert main(["flatfield-grey", "--project", str(proj)]) == 0
+    assert F.project_flatfield(str(proj)).grey
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
