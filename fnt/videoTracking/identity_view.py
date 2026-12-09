@@ -5,8 +5,10 @@ animal on the overhead camera, who UWB puts in each box, the tails of both, and 
 positions side by side - so the alignment the names rest on can be judged by eye.
 
 Masks are drawn as outlines in the animal's colour (the head caps' written IDs stay readable to check the names
-against; a fill is an option); a name the naming is unsure of (mostly two animals together) is drawn faint and thin,
-with a "?". A named animal the model missed for a moment (up to ``hold_s``) keeps its last
+against; a fill is an option). Where the naming is unsure (mostly two animals together) an animal is a "?", thin and
+grey, until the evidence is plain again (it is alone, or UWB tells them apart): the name is carried along its track
+from those moments, forward and back, so a "?" is where the names could swap. With ``Overlays.guesses`` the naming's
+best guess is drawn there instead, faint and thin, with a "?" after it. A named animal the model missed for a moment (up to ``hold_s``) keeps its last
 outline, dashed, instead of blinking. Where ``mtt_counts`` has run on a camera's tracks (``counts.csv``,
 ``count_events.csv``, ``segments.csv`` beside them), an animal that went out of sight away from an exit stays as a
 hatched ghost at its last outline, with its name, until it comes back or the count lets it go (left unseen, with
@@ -49,6 +51,8 @@ class Overlays:
     ghosts: bool = True            # hidden animals (mtt_counts) as hatched ghosts at their last outline
     counts: bool = True            # each counted camera's line: seen + hidden = in the zone, and UWB's count
     mask_fill: bool = False        # fill masks (else outlines only: the head caps stay readable)
+    guesses: bool = False          # where the naming is unsure (mostly animals together), draw its best guess, faint
+                                   # and thin; else '?' (the name comes back where the evidence is plain again)
     tail_s: float = 3.0
     hold_s: float = 1.0            # a named animal missed this long keeps its last outline (dashed); 0: off
 
@@ -106,13 +110,15 @@ class _Names:
                                         [a if isinstance(a, str) else "" for a in g.animal],
                                         g.unsure.astype(bool).to_numpy(), g.fixed.to_numpy(bool))
 
-    def get(self, cam, obj, frame):
+    def get(self, cam, obj, frame, guess: bool = True):
+        """(animal, unsure, fixed). ``guess`` False: an unsure name is not given ("": shown as '?')."""
         r = self.by.get((cam, int(obj)))
         if r is None:
             return "", False, False
         i = np.searchsorted(r[0], frame, "right") - 1
         if i >= 0 and frame <= r[1][i]:
-            return r[2][i], bool(r[3][i]), bool(r[4][i])
+            unsure = bool(r[3][i])
+            return ("" if unsure and not guess else r[2][i]), unsure, bool(r[4][i])
         return "", False, False
 
     def row(self, cam, obj, frame):
@@ -275,7 +281,7 @@ class Scene:
         self.ghosts[cam] = dict(f0=a[:, 0].astype(int), f1=a[:, 1].astype(int), seg=a[:, 2].astype(int),
                                 xy=a[:, 3:5], segs=seg)
 
-    def ghosts_at(self, cam, n) -> List[Dict]:
+    def ghosts_at(self, cam, n, guess: bool = True) -> List[Dict]:
         """The hidden animals on a camera at frame n: [{"seg", "xy", "shape": [(mask, origin)], "names"}]."""
         g = self.ghosts.get(cam)
         if not g:
@@ -283,13 +289,13 @@ class Scene:
         out = []
         for i in np.flatnonzero((g["f0"] <= n) & (g["f1"] >= n)):
             sid = int(g["seg"][i])
-            shape, names = self._ghost_shape(cam, sid) if sid >= 0 else ([], [])
+            shape, names = self._ghost_shape(cam, sid, guess) if sid >= 0 else ([], [])
             out.append(dict(seg=sid, xy=g["xy"][i], shape=shape, names=names))
         return out
 
-    def _ghost_shape(self, cam, sid):
+    def _ghost_shape(self, cam, sid, guess: bool = True):
         """A segment's last masks (the group near its end point) and the names on them."""
-        key = (cam, sid)
+        key = (cam, sid, guess)
         if key not in self._ghost_shapes:
             segs = self.ghosts[cam]["segs"]
             shape, names = [], []
@@ -300,7 +306,7 @@ class Scene:
                     if np.hypot(det["centroid"][0] - r.x_end, det["centroid"][1] - r.y_end) < 250 \
                             and det["mask"] is not None:
                         shape.append((det["mask"], det["origin"]))
-                        a, unsure, _ = self.names_at.get(cam, det["object_id"], f)
+                        a, unsure, _ = self.names_at.get(cam, det["object_id"], f, guess)
                         if a and a not in [x.rstrip("?") for x in names]:
                             names.append(a + ("?" if unsure else ""))
             self._ghost_shapes[key] = (shape, names)
@@ -522,7 +528,7 @@ class Scene:
                     for k in range(1, len(pts)):
                         if fr[i0 + k] - fr[i0 + k - 1] > 3 * self.hold:
                             continue
-                        a = self.names_at.get(cam, obj, int(fr[i0 + k]))[0]
+                        a = self.names_at.get(cam, obj, int(fr[i0 + k]), ov.guesses)[0]
                         cv2.line(sub, tuple(pts[k - 1]), tuple(pts[k]), self.colour(a), th, cv2.LINE_AA)
             if ov.exits and cam in self.exits:
                 for q in self.exits[cam]:
@@ -531,7 +537,7 @@ class Scene:
             seen = set()
             hidden_names = set()
             if ov.ghosts and cam in self.ghosts:
-                for g in self.ghosts_at(cam, nd):
+                for g in self.ghosts_at(cam, nd, ov.guesses):
                     hidden_names |= {a.rstrip("?") for a in g["names"]}
                     for a in g["names"]:
                         hidden_in.setdefault(a.rstrip("?"), []).append(cam)
@@ -545,7 +551,7 @@ class Scene:
                                                 for a in g["names"]) + " hidden") if g["names"] else "hidden",
                                       cx + gx * sx, cy + gy * sy - 40 * s, col, 0.75, False))
             for det in self.detections(cam, nd):
-                name, unsure, fixed = self.names_at.get(cam, det["object_id"], nd)
+                name, unsure, fixed = self.names_at.get(cam, det["object_id"], nd, ov.guesses)
                 if not name and det["score"] < 0.35:
                     continue
                 col = self.colour(name)
@@ -572,7 +578,7 @@ class Scene:
                     if f < 0:
                         break
                     for det in self.detections(cam, f):
-                        name, unsure, _ = self.names_at.get(cam, det["object_id"], f)
+                        name, unsure, _ = self.names_at.get(cam, det["object_id"], f, ov.guesses)
                         if not name or name in seen or name in hidden_names or det["mask"] is None:
                             continue
                         seen.add(name)
@@ -597,7 +603,7 @@ class Scene:
                 fr, ob, pts_all = self.kp[cam]
                 i0, i1 = np.searchsorted(fr, nd), np.searchsorted(fr, nd, "right")
                 for k in range(i0, i1):
-                    name = self.names_at.get(cam, int(ob[k]), nd)[0]
+                    name = self.names_at.get(cam, int(ob[k]), nd, ov.guesses)[0]
                     p = pts_all[k]
                     p = p[~np.isnan(p).any(1)]
                     p = np.round(p * [sx, sy]).astype(np.int32)
@@ -749,7 +755,7 @@ class Scene:
                 i0, i1 = np.searchsorted(fr, nd - (tail if ov.track_tails else 0)), np.searchsorted(fr, nd, "right")
                 if i1 <= i0 or fr[i1 - 1] != nd:
                     continue
-                a = self.names_at.get(cam, obj, nd)[0]
+                a = self.names_at.get(cam, obj, nd, ov.guesses)[0]
                 q = np.round(P(fl[i0:i1])).astype(np.int32)
                 if len(q) > 1:
                     cv2.polylines(img, [q], False, self.colour(a), th, cv2.LINE_AA)

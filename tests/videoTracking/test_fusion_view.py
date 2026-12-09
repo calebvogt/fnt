@@ -245,3 +245,16 @@ def test_the_player_reads_the_right_frames_from_its_cache_and_after_a_step_back(
     pl.prefetch(30, small)                                                        # decoded ahead
     assert np.array_equal(pl.read(30, small)["cam1"], truth(30, (80, 45)))
     pl.close()
+
+
+def test_an_unsure_name_is_a_question_mark_unless_guesses_are_asked_for():
+    from fnt.videoTracking.identity_view import Overlays, _Names
+    ids = pd.DataFrame([dict(camera="cam1", object_id=1, frame_first=0, frame_last=49, animal="A", unsure=False),
+                        dict(camera="cam1", object_id=1, frame_first=50, frame_last=99, animal="A", unsure=True),
+                        dict(camera="cam1", object_id=2, frame_first=0, frame_last=99, animal="", unsure=False)])
+    n = _Names(ids)
+    assert n.get("cam1", 1, 10, guess=False) == ("A", False, False)       # plain: named
+    assert n.get("cam1", 1, 60, guess=False) == ("", True, False)         # unsure: '?' on screen
+    assert n.get("cam1", 1, 60) == ("A", True, False)                     # the guess (clicked-animal info, option)
+    assert n.get("cam1", 2, 60, guess=False) == ("", False, False)        # unnamed stays unnamed
+    assert Overlays().guesses is False

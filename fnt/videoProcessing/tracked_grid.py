@@ -135,13 +135,15 @@ def main(argv=None) -> int:
     ap.add_argument("--uwb", action="store_true", help="draw the UWB positions and who UWB puts in each box")
     ap.add_argument("--tails", type=float, default=0, metavar="S", help="draw video and UWB tails S seconds long")
     ap.add_argument("--floor", action="store_true", help="draw a floor map with video and UWB positions")
+    ap.add_argument("--guesses", action="store_true",
+                    help="where the naming is unsure, draw its best guess (faint) instead of '?'")
     ap.add_argument("--out")
     ap.add_argument("--no-window", action="store_true")
     a = ap.parse_args(argv)
     t0 = time.time()
     fr = tuple(int(v) for v in a.frames.split(":")) if a.frames else None
     ov = dict(uwb=a.uwb, floor=a.floor, track_tails=a.tails > 0, uwb_tails=a.tails > 0 and (a.uwb or a.floor),
-              tail_s=a.tails or 3.0)
+              tail_s=a.tails or 3.0, guesses=a.guesses)
     out = render(a.config, a.size, a.workers, fr, a.hold, a.out, not a.no_window, ov)
     print(f"wrote {out} in {(time.time() - t0) / 60:.1f} min")
     return 0

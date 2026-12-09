@@ -757,7 +757,16 @@ on camera and one UWB animal in the box:
 - Two voles 0.2 m or more apart were named right 86–100% of the time; two
   touching, at chance.
 - Names given while two animals were together stay `unsure`, and Fusion View
-  draws them faint.
+  draws those animals as `?` (grey, thin). A name is carried along each track
+  from the moments the evidence is plain (a vole alone, or UWB telling two
+  apart), forward and back, so a `?` marks where names could swap. The
+  *Guess names where unsure* toggle (`tracked_grid --guesses` when
+  rendering) draws the naming's best guess there instead, faint.
+- With UWB hidden in alternating 5-min windows (VC-T015, six 2-h resource-zone
+  videos, ~120,000 lone-vole moments), names carried in from outside the
+  windows were right 65% of the time, wrong 0.3%, `?` 35%. Confident names
+  were right 99.5%; a `?` is a stretch no evidence reaches, where a guess is
+  right only about a third of the time (chance for three voles).
 
 An animal counts as in the arena only from its first UWB fix to its last, so
 nothing seen before its release (hands at the release point) takes its name.
@@ -809,7 +818,8 @@ opens it at a clock time on the run's day, or at a frame.
   back to the whole grid. Zoomed in, the grid is drawn at 4K so the cameras and
   labels stay sharp; whole, at 1080 for speed. A click that doesn't drag still
   picks an animal.
-- **Show** (toggles): masks (outlines; fill), keypoints, names, exits (green),
+- **Show** (toggles): masks (outlines; fill), keypoints, names (`?` where
+  unsure; or the naming's guess, faint), exits (green),
   hidden animals (ghosts), counts, video tails, UWB positions
   (a filled dot and the animal's name on the overhead camera; who UWB puts in
   or near each box on the zone cameras), UWB tails, a floor map in metres with
