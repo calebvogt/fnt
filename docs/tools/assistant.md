@@ -92,9 +92,9 @@ FNT-AI is not trained on FNT. It looks things up as it goes:
 
 ## Measuring it: the eval set
 
-`fnt/assistant/evals/tasks.toml` holds 44 real FNT requests, each with the
+`fnt/assistant/evals/tasks.toml` holds 42 real FNT requests, each with the
 command that answers it. They span MAD, Mask Tracker, video processing, FED3,
-photometry and ABMA, plus requests FNT-AI must refuse or ask about.
+and photometry, plus requests FNT-AI must refuse or ask about.
 
 ```bash
 fnt assistant eval                       # the model in use

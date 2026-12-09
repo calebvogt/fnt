@@ -19,8 +19,6 @@ hiddenimports += collect_submodules('fnt')
 datas = []
 datas += [('icons', 'icons')]
 datas += [('fnt/fed3/ui/fed3.svg', 'fnt/fed3/ui')]
-# ABMA's learned brains are data files read from beside the package
-datas += [('fnt/abma/brains/*.npz', 'fnt/abma/brains')]
 # FNT-AI: its model list, eval set and the knowledge pack built just before (build.yml)
 datas += [('fnt/assistant/models.toml', 'fnt/assistant'), ('fnt/assistant/evals/*.toml', 'fnt/assistant/evals')]
 if os.path.exists('fnt/assistant/pack/knowledge.json'):

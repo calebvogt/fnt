@@ -51,8 +51,6 @@ CLIS: List[CLI] = [
     CLI("sleap-roi", "fnt.sleapProcessing.roi_cli", "SLEAP tracks: time in regions of interest"),
     CLI("fed", "fnt.fed3.cli", "FED3 protocols: check, compile, preview"),
     CLI("photometry", "fnt.fiberPhotometry.cli", "fiber photometry: inspect and process recordings"),
-    CLI("abma", "fnt.abma", "ABMA: run in silico experiments headless"),
-    CLI("abma-learn", "fnt.abma.learn", "ABMA: train brains"),
 ]
 BY_NAME: Dict[str, CLI] = {c.name: c for c in CLIS}
 
@@ -79,9 +77,7 @@ def _catch_parse():
 
 def parser_of(cli: CLI) -> argparse.ArgumentParser:
     """The CLI's parser, without running it. ImportError if its module can't be loaded here."""
-    mod = importlib.import_module(cli.module if cli.parser != "main" or not cli.module.endswith(("fnt.abma",
-                                                                                                  "fnt.abma.learn"))
-                                  else cli.module + (".run_headless" if cli.module == "fnt.abma" else ".__main__"))
+    mod = importlib.import_module(cli.module)
     if cli.parser != "main":
         p = getattr(mod, cli.parser)()
     else:

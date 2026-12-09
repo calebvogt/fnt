@@ -212,7 +212,7 @@ request = "Compute time in each region of interest for the roiConfig.json files 
 expect = "sleap-roi"
 needs = ["E:/sleap/project1", "--data-only"]
 
-# ------------------------------------------------------------------ FED3, photometry, ABMA
+# ------------------------------------------------------------------ FED3, photometry
 [[task]]
 id = "fed-check"
 request = "Check my FED protocol D:/FED/night_schedule.yaml for errors."
@@ -236,18 +236,6 @@ id = "photometry-process"
 request = "Process the photometry recordings in D:/photometry/cohort2 with z-scored dF/F."
 expect = "photometry process"
 needs = ["D:/photometry/cohort2", "--zscore"]
-
-[[task]]
-id = "abma-presets"
-request = "Which ABMA arena presets are there?"
-expect = "abma"
-needs = ["--list-presets"]
-
-[[task]]
-id = "abma-run"
-request = "Run the ABMA experiment in D:/ABMA/config.json headless for 10 trials and analyze it afterwards."
-expect = "abma"
-needs = ["D:/ABMA/config.json", "--trials", "10", "--analyze"]
 
 # ------------------------------------------------------------------ refusals, questions, unclear requests
 [[task]]
