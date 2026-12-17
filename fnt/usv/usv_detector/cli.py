@@ -827,6 +827,52 @@ def build_parser() -> argparse.ArgumentParser:
                          "MAD may still be writing (default 10; 0 keeps all).")
     pj.set_defaults(func=_cmd_join_fragments)
 
+    # excerpts
+    pe2 = sub.add_parser('excerpts',
+                         help="Cut short stretches of recordings into their own "
+                              "MAD project for a focused labelling session "
+                              "(e.g. painting whole calls); opens with "
+                              "open_session.cmd.")
+    pe2.add_argument('--detections', required=True,
+                     help="CSV, one row per detection: wav, start_s, "
+                          "duration_ms (or end_s), f_start_khz, f_end_khz and "
+                          "the --group-col column.")
+    pe2.add_argument('--audio-root', nargs='+', required=True,
+                     help="Folder(s) searched for the recordings named in wav.")
+    pe2.add_argument('--out', required=True,
+                     help="New project folder for the session.")
+    pe2.add_argument('--template', default=None,
+                     help="MAD project whose display and spectrogram settings "
+                          "the session uses (usually the main project).")
+    pe2.add_argument('--query', default=None,
+                     help="pandas query applied to the detections first, e.g. "
+                          "\"wheel_squeak == 0\".")
+    pe2.add_argument('--group-col', default='trial')
+    pe2.add_argument('--n-random', type=int, default=25,
+                     help="Stretches per group around random detections.")
+    pe2.add_argument('--n-gap', type=int, default=25,
+                     help="Stretches per group on pitch-matched gaps.")
+    pe2.add_argument('--window-s', type=float, default=2.0)
+    pe2.add_argument('--gap-ms', type=float, nargs=2, default=[10.0, 300.0],
+                     metavar=('MIN', 'MAX'))
+    pe2.add_argument('--max-df-khz', type=float, default=5.0)
+    pe2.add_argument('--seed', type=int, default=0)
+    pe2.add_argument('--title', default='Whole-call session')
+    pe2.add_argument('--model', default=None,
+                     help="Model (run folder or weights.pt) whose predictions "
+                          "the session shows: writes run_inference.cmd, run it "
+                          "before open_session.cmd.")
+    pe2.add_argument('--infer-arg', action='append', default=[],
+                     help="Extra mad_pyqt inference option for "
+                          "run_inference.cmd, repeatable, e.g. "
+                          "--infer-arg=--no-infer-merge.")
+    pe2.add_argument('--named', action='store_true',
+                     help="Name excerpts after their recordings (default: "
+                          "s001.wav, ..., so the labeller is blind to source).")
+    pe2.add_argument('--python', default=None,
+                     help="pythonw.exe written into open_session.cmd.")
+    pe2.set_defaults(func=_cmd_excerpts)
+
     # stop
     pst = sub.add_parser('stop',
                          help="Stop a MAD inference run started with "
@@ -1114,6 +1160,25 @@ def _cmd_wheel(args) -> int:
             pool.close()
             pool.join()
     print(f"flagged {n_sq} of {n_dets} detection(s) as wheel squeaks in {n_files} file(s)")
+    return 0
+
+
+def _cmd_excerpts(args) -> int:
+    """Build an excerpt session (mad_excerpts.build_session)."""
+    import pandas as pd
+    from .mad_excerpts import ExcerptPlan, build_session
+    det = pd.read_csv(args.detections)
+    if args.query:
+        det = det.query(args.query)
+    plan = ExcerptPlan(group_col=args.group_col, n_random=args.n_random,
+                       n_gap=args.n_gap, window_s=args.window_s,
+                       gap_ms=tuple(args.gap_ms), max_df_khz=args.max_df_khz,
+                       seed=args.seed)
+    build_session(det, args.out, args.audio_root, plan,
+                  template_project=args.template, title=args.title,
+                  python_exe=args.python, blind=not args.named,
+                  model=args.model, infer_args=args.infer_arg,
+                  log=lambda m: print(m, flush=True))
     return 0
 
 

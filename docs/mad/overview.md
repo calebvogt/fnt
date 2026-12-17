@@ -39,6 +39,32 @@ keeps calls that are adjacent in time but separated in frequency — such as a
 harmonic and its fundamental — distinct. Enable it via the CLI
 (`--merge-consecutive`) or the `MADInferenceConfig.merge_consecutive` flag.
 
+## Excerpt sessions
+
+`mad excerpts` cuts short stretches of a project's recordings into their own
+MAD project for a focused labelling session, for example painting every call
+whole to check how the detector splits long or fading calls. Stretches are
+picked from a detections table, per group (e.g. trial), half around random
+detections and half on gaps between consecutive detections whose pitch
+carries on across the gap. The two kinds are interleaved, so a session
+stopped part way through is still balanced.
+
+```bash
+mad excerpts --detections detections.csv --query "wheel_squeak == 0" \
+    --audio-root Data/ --template MAD_main_project \
+    --out MAD_main_project_wholecall_s1 --n-random 25 --n-gap 25 --window-s 2
+```
+
+The new folder holds the excerpts (`excerpts/s001.wav`, ...; named by
+position only, so the labeller cannot tell where they came from), the focus
+list `session.txt`, `LABELING_GUIDE.md` and `open_session.cmd`, which opens
+the session in MAD. `session_key.csv` maps each excerpt back to its recording
+and start time and records how it was picked; leave it closed while
+labelling. Labels are painted as usual and stay in the excerpts' `.mad`
+files, so the main project's labels and test set are untouched. Strokes that
+touch are one call, so a call painted through its faint stretch in one stroke
+is one label.
+
 ## Joining fragments after inference
 
 A faint call can cross the model's threshold in pieces. If inference ran
