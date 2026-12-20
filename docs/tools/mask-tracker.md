@@ -946,8 +946,8 @@ moving, the chases seen so far and a progress bar for the whole run. The chases 
 window come from running the rule on the last half minute every few seconds, so they
 show a moment after they happen; the count itself is made from the whole stretch when
 it ends. The window only watches: closing it turns the preview off and the count
-carries on. `--live-preview off` runs without it (a count takes about a third less
-time). It is the same switch every FNT command is to have, on unless turned off; the
+carries on. `--live-preview off` runs without it (a count is then about a sixth
+faster). It is the same switch every FNT command is to have, on unless turned off; the
 environment variable `FNT_LIVE_PREVIEW=off` turns it off for a whole session.
 
 A run that is stopped picks up at the next stretch not yet in `windows.csv`.
