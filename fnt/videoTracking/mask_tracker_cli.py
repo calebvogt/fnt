@@ -482,6 +482,9 @@ def _parser():
     cc.add_argument("--pad", type=float, default=2.0, help="Seconds shown before and after a chase (default 2).")
     cc.add_argument("--tiles", default="4x3", metavar="COLSxROWS", help="Tiles per screen (default 4x3).")
     cc.add_argument("--max", dest="limit", type=int, default=None, help="Only the first so many chases.")
+    cc.add_argument("--add-pairs", dest="add_pairs", action="store_true",
+                    help="First fill the pairs column of a folder counted before there was one (from its tracks), "
+                         "so the review window marks the two animals of every part of a chase.")
     cc.add_argument("--speed", action="store_true",
                     help="Under each reel clip, the chaser's and the chased animal's speed against time.")
     cc.add_argument("--no-reel", dest="no_reel", action="store_true", help="Skip chase_reel.mp4.")
@@ -793,6 +796,10 @@ def main(argv=None) -> int:
         from . import chase_clips
         from .mtt_roi import model_roi, project_roi
         say = lambda m: print(m, flush=True)  # noqa: E731
+        if args.add_pairs:
+            from . import trail_chase
+            folder = os.path.dirname(args.chases) if args.chases.lower().endswith(".csv") else args.chases
+            say(f"pairs filled for {trail_chase.add_pairs(folder)} chases")
         cols, rows = (int(v) for v in args.tiles.lower().split("x"))
         paths = chase_clips.render(args.chases, args.out, args.pad, (cols, rows), args.limit, args.body_px,
                                    not args.no_reel, not args.no_tiles, args.speed, say)

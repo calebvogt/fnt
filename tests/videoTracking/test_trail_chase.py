@@ -118,5 +118,18 @@ def test_the_behaviour_rules_take_the_trail_chase_once():
     assert len(chases) == 1 and (chases[0]["focal"], chases[0]["other"]) == (2, 1)
 
 
+
+def test_a_chase_lists_every_pair_of_tracks_it_is_made_of():
+    lead = lap(60, 8)
+    a, b = lap(60, 8, lag_s=0.5).iloc[:25], lap(60, 8, lag_s=0.5).iloc[40:]      # the follower's track breaks for 1 s
+    T = pd.concat([lead.assign(track=0), a.assign(track=1), b.assign(track=2)], ignore_index=True).assign(merged=0, area=470.0)
+    found = tc.chases(T, BODY, FPS)
+    assert len(found) == 1
+    pairs = found[0]["pairs"]
+    assert {p[1] for p in pairs} == {1, 2} and all(p[0] == 0 for p in pairs)
+    assert tc.parse_pairs(tc.pairs_text(pairs)) == pairs
+    assert tc.parse_pairs("") == [] and tc.parse_pairs("junk") == []
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

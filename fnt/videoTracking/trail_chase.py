@@ -236,6 +236,7 @@ def group(E: List[Dict], join_s: float, fps: float) -> List[Dict]:
                         vmax_bls=float(max(e["vmax"] for e in cur)), n_episodes=len(cur),
                         n_pairs=len({(e["leader"], e["follower"]) for e in cur}),
                         leader=top["leader"], follower=top["follower"],
+                        pairs=[(int(e["leader"]), int(e["follower"]), int(e["f0"]), int(e["f1"])) for e in cur],
                         merged=bool(any(e["merged"] for e in cur)),
                         x=float(np.average([e["x"] for e in cur], weights=w)),
                         y=float(np.average([e["y"] for e in cur], weights=w))))
@@ -317,6 +318,7 @@ def box_chases(T, body_px: float, fps: float, rule: Rule = BOX, tracks: Optional
                         dur_s=(b - a + 1) / fps, path_bl=float(sum(R["v"][m].sum() for _, _, R, m in act) / body_px),
                         speed_bls=float(v2), vmax_bls=float(act[0][0] * fps / body_px), n_episodes=1,
                         n_pairs=1, leader=int(act[0][1]), follower=int(act[1][1]),
+                        pairs=[(int(act[0][1]), int(act[1][1]), int(a), int(b))],
                         merged=bool(any(R["merged"][m].any() for _, _, R, m in act)),
                         x=float(xs.mean()), y=float(ys.mean())))
     return out
@@ -350,7 +352,7 @@ PIECE_S = 600.0      # a long stretch is tracked in pieces this long
 OVERLAP_S = 8.0      # ... each starting this much early, so a chase on a boundary is seen whole by one of them
 PIECE_IDS = 100000   # track ids of piece k are offset by k times this
 CHASE_COLS = ["video", "window", "frame0", "frame1", "t0_s", "t1_s", "span_s", "dur_s", "path_bl", "speed_bls",
-              "vmax_bls", "n_episodes", "n_pairs", "leader", "follower", "merged", "x", "y", "tracks_csv"]
+              "vmax_bls", "n_episodes", "n_pairs", "leader", "follower", "merged", "x", "y", "tracks_csv", "pairs"]
 
 
 # ---------------------------------------------------------------- watching a count
@@ -487,6 +489,76 @@ def _mmss(s: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
+def pairs_text(pairs) -> str:
+    """A chase's episodes as text for a table: ``leader>follower@frame0-frame1`` joined
+    by ``;``. A chase is often several pairs of tracks one after another (tracks break
+    under cover), and this says which two to mark at each moment."""
+    return ";".join(f"{le}>{fo}@{a}-{b}" for le, fo, a, b in pairs)
+
+
+def parse_pairs(text: str) -> List[Tuple[int, int, int, int]]:
+    out = []
+    for part in (text or "").split(";"):
+        try:
+            who, when = part.split("@")
+            le, fo = who.split(">")
+            a, b = when.split("-")
+            out.append((int(le), int(fo), int(a), int(b)))
+        except ValueError:
+            continue
+    return out
+
+
+def add_pairs(folder: str) -> int:
+    """Fill the ``pairs`` column of a ``motion-chases`` folder counted before there was
+    one, from its saved tracks (no video is read). Returns the chases filled."""
+    import csv
+    import pandas as pd
+
+    def load(name):
+        p = os.path.join(folder, name)
+        with open(p, newline="", encoding="utf-8") as fh:
+            rd = csv.DictReader(fh)
+            return list(rd), list(rd.fieldnames or [])
+
+    chases_, ccols = load("chases.csv")
+    bouts, bcols = load("bouts.csv")
+    wins = {r["window"]: r for r in load("windows.csv")[0]}
+    cache: Dict[str, List[Dict]] = {}
+    n = 0
+    for i, c in enumerate(chases_):
+        if c.get("pairs"):
+            continue
+        w, path = wins.get(c.get("window", ""), {}), c.get("tracks_csv", "")
+        if not path or not os.path.exists(path) or not w.get("body_px"):
+            continue
+        body, box = float(w["body_px"]), w.get("scene") == "box"
+        if path not in cache:
+            T = pd.read_csv(path).rename(columns={"cx": "x", "cy": "y"})
+            from .motion_particles import video_fps
+            fps = video_fps(c["video"])
+            rule = Rule(**{**(BOX if box else OPEN).__dict__, "stitch_s": 0.0, "min_track_bl": 0.0})
+            tr = prepare(T, body, fps, rule) if len(T) >= 6 else {}
+            cache[path] = episodes(tr, body, fps, rule) if tr else []
+        f0, f1 = int(c["frame0"]), int(c["frame1"])
+        mine = [(e["leader"], e["follower"], e["f0"], e["f1"]) for e in cache[path] if e["f1"] >= f0 and e["f0"] <= f1]
+        if not mine:
+            mine = [(int(c["leader"]), int(c["follower"]), f0, f1)]
+        c["pairs"] = pairs_text(mine)
+        if i < len(bouts):
+            bouts[i]["pairs"] = c["pairs"]
+        n += 1
+    for name, rows, cols in (("chases.csv", chases_, ccols), ("bouts.csv", bouts, bcols)):
+        cols = cols + ["pairs"] if "pairs" not in cols else cols
+        tmp = os.path.join(folder, name + ".tmp")
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            wr = csv.DictWriter(fh, cols, extrasaction="ignore")
+            wr.writeheader()
+            wr.writerows(rows)
+        os.replace(tmp, os.path.join(folder, name))
+    return n
+
+
 def count_window(video: str, start_s: float, dur_s: Optional[float], P, scene: str = "open", roi=None,
                  exclude=(), progress=None, tracks_out: Optional[str] = None, preview=None,
                  preview_lines: Optional[List[str]] = None,
@@ -543,6 +615,7 @@ def count_window(video: str, start_s: float, dur_s: Optional[float], P, scene: s
         c = dict(c, video=video, t0_s=c["frame0"] / fps, t1_s=c["frame1"] / fps)
         k = c.pop("_piece")
         c["leader"], c["follower"] = c["leader"] + k * PIECE_IDS, c["follower"] + k * PIECE_IDS
+        c["pairs"] = pairs_text([(le + k * PIECE_IDS, fo + k * PIECE_IDS, a, b) for le, fo, a, b in c.get("pairs", [])])
         out.append(c)
     if tracks_out:
         tab = pd.concat(kept_tracks, ignore_index=True) if kept_tracks else tracks_table({}, fps, P.body_px)
@@ -637,9 +710,10 @@ def run(windows: List[Dict], out_dir: str, body_px: Optional[float] = None, scen
             preview.progress(i + 1, len(windows), f"{len(all_chases)} chases so far")
     bouts = [dict(bout_id=i, kind="chase", focal=c["follower"], other=c["leader"], frame0=c["frame0"],
                   frame1=c["frame1"], dur_s=c["span_s"], video=c["video"], tracks_csv=c.get("tracks_csv", ""),
-                  tracks_h5="", segments="", cx=c["x"], cy=c["y"]) for i, c in enumerate(all_chases)]
+                  tracks_h5="", segments="", cx=c["x"], cy=c["y"], pairs=c.get("pairs", ""))
+             for i, c in enumerate(all_chases)]
     save(paths["bouts"], ["bout_id", "kind", "focal", "other", "frame0", "frame1", "dur_s", "video", "tracks_csv",
-                          "tracks_h5", "segments", "cx", "cy"], bouts)
+                          "tracks_h5", "segments", "cx", "cy", "pairs"], bouts)
     return paths
 
 

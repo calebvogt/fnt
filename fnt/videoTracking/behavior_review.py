@@ -456,6 +456,33 @@ class BehaviorReviewWindow(QWidget):
             return "recipient"
         return "other"
 
+    def _pair_at(self, frame: int):
+        """The (leader, follower) of the bout's episode at ``frame`` -- the one under way,
+        else the nearest in time -- for bouts that list their ``pairs`` (a chase is often
+        several pairs of tracks in turn). None when the bout lists none."""
+        b = self.bouts[self.idx]
+        if getattr(self, "_pairs_key", None) != b["bout_id"]:
+            from .trail_chase import parse_pairs
+            self._pairs_key, self._pairs = b["bout_id"], parse_pairs(b.get("pairs") or "")
+        if not self._pairs:
+            return None
+        le, fo, _, _ = min(self._pairs, key=lambda p: 0 if p[2] <= frame <= p[3] else min(abs(frame - p[2]), abs(frame - p[3])))
+        return le, fo
+
+    def _marked(self, frame: int):
+        pair = self._pair_at(frame)
+        if pair is None:
+            return (self.actor, self.recipient)
+        swapped = not _same(self.actor, self.bouts[self.idx].get("focal"))
+        return (pair[0], pair[1]) if swapped else (pair[1], pair[0])
+
+    def _role_at(self, track, frame: int) -> str:
+        pair = self._pair_at(frame)
+        if pair is None:
+            return self._role(track)
+        actor, recipient = self._marked(frame)
+        return "actor" if _same(track, actor) else "recipient" if _same(track, recipient) else "other"
+
     def _draw_animals(self, img, frame: int, kp, store, scale: float) -> list:
         """Masks, spines, noses and tail bases in role colours. Returns where the role
         labels go (role, x, y in frame pixels); they are drawn at playback, so a relabelled
@@ -485,15 +512,16 @@ class BehaviorReviewWindow(QWidget):
                 if g is not None:
                     cv2.polylines(img, [g["spine"].astype(np.int32)], False, col, lw)
                 tags.append((role, (d["bbox"][0] + d["bbox"][2]) / 2, d["bbox"][1] - 8 * scale))
-        for track in (self.actor, self.recipient):
+        for track in self._marked(frame):
             r = kp.get(frame, track) if kp else None
             if _num(r, "nose_x") is None:
                 # Tracks with a position only (motion particles): a ring round the animal.
                 if _num(r, "cx") is not None and store is None:
                     c = (int(_num(r, "cx")), int(_num(r, "cy")))
                     cv2.circle(img, c, int(22 * scale), (20, 20, 20), lw + 2)
-                    cv2.circle(img, c, int(22 * scale), ROLE_COLOURS[self._role(track)], lw)
-                    tags.append((self._role(track), c[0], c[1] - 34 * scale))
+                    role = self._role_at(track, frame)
+                    cv2.circle(img, c, int(22 * scale), ROLE_COLOURS[role], lw)
+                    tags.append((role, c[0], c[1] - 34 * scale))
                 continue
             col = ROLE_COLOURS[self._role(track)]
             nose = (int(_num(r, "nose_x")), int(_num(r, "nose_y")))

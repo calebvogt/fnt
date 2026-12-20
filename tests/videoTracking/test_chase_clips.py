@@ -95,6 +95,23 @@ def test_the_speed_strip_draws_each_animal_in_its_colour():
     assert len(rows_orange) and len(rows_blue) and rows_orange.mean() < rows_blue.mean()   # faster is higher
 
 
+def test_pairs_can_be_filled_in_for_a_folder_counted_before(counted):
+    import csv
+    out, c = counted
+    assert c["pairs"], "a new count lists its pairs"
+    for name in ("chases.csv", "bouts.csv"):                     # as an older count left them
+        p = os.path.join(out, name)
+        rows = cc.read_rows(p)
+        cols = [k for k in rows[0] if k != "pairs" and not k.startswith("_")]
+        with open(p, "w", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, cols, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+    assert tc.add_pairs(out) == 1
+    got = tc.parse_pairs(cc.read_rows(os.path.join(out, "bouts.csv"))[0]["pairs"])
+    assert got and all(int(c["frame0"]) <= p[3] and p[2] <= int(c["frame1"]) for p in got)
+
+
 def test_crop_box_stays_inside_the_frame_and_keeps_its_shape():
     pts = np.array([[5.0, 5.0], [60.0, 40.0]])
     x0, y0, x1, y1 = cc.crop_box(pts, 40, 640, 480)

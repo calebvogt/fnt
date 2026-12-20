@@ -324,5 +324,22 @@ def test_a_speed_trace_sits_under_the_clip_when_tracks_have_speeds():
         win2.close()
 
 
+
+def test_a_bout_of_several_pairs_marks_the_pair_under_way():
+    with tempfile.TemporaryDirectory() as tmp:
+        bouts = make_session(tmp, n_bouts=1, other="2")
+        with open(bouts) as fh:
+            rows = list(csv.reader(fh))
+        rows[0].append("pairs")
+        rows[1].append("2>1@10-14;4>3@16-20")              # tracks 3 and 4 take over half way
+        with open(bouts, "w", newline="") as fh:
+            csv.writer(fh).writerows(rows)
+        win = br.BehaviorReviewWindow(bouts)
+        assert win._marked(11) == ("1", "2") or tuple(int(x) for x in win._marked(11)) == (1, 2)
+        assert tuple(int(x) for x in win._marked(19)) == (3, 4)
+        assert win._role_at(3, 19) == "actor" and win._role_at(4, 19) == "recipient" and win._role_at(1, 19) == "other"
+        win.close()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
