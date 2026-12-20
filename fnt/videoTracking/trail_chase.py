@@ -274,23 +274,28 @@ def _carries_on(t: int, ids, tracks: Dict[int, Dict], body_px: float, fps: float
 
 
 def group_pairs(E: List[Dict], tracks: Dict[int, Dict], body_px: float, fps: float, rule: Rule = OPEN) -> List[Dict]:
-    """Episodes (time order) -> chases, each with one chaser and one chased animal.
+    """Episodes (time order) -> chases, each with one chaser.
 
-    Episodes that overlap or follow within ``pause_s`` are one chase (a pursuit seen as
-    several track pairs at once). After a longer pause, up to ``join_s``, an episode
-    belongs to the chase only when its leader and its follower are both the animals of
-    the chase (the same tracks, or their continuations): an animal that chases one,
-    wanders, and then chases another has made two chases. Inside a chase an animal has
-    one role: where two episodes disagree (the chased shown chasing as both turn at the
-    end), the longer one stands and the other is dropped."""
+    A chase is one animal's pursuit: every episode in it has the same follower (the same
+    track, or its continuation after a break). Episodes that overlap or follow within
+    ``pause_s`` are one chase even when the animal chased changes (a chaser that turns
+    from one animal to the next without stopping). After a longer pause, up to
+    ``join_s``, an episode belongs to the chase only when the chased animal is the same
+    too: an animal that chases one, wanders, and then chases another has made two
+    chases. The chaser is never also the chased within its chase: an episode that says
+    so (the two turning at the end) is dropped."""
+    turn = fps * 1.0
+    E = [e for e in E if not any(
+        o["leader"] == e["follower"] and o["follower"] == e["leader"] and o["path"] > e["path"]
+        and o["f0"] <= e["f1"] + turn and e["f0"] <= o["f1"] + turn for o in E)]
     cl: List[Dict] = []
     for e in sorted(E, key=lambda e: (e["f0"], e["f1"])):
         hit = None
         for c in reversed(cl):
             gap = e["f0"] - c["end"]
-            if gap <= rule.pause_s * fps or (
-                    gap <= rule.join_s * fps and _carries_on(e["leader"], c["L"], tracks, body_px, fps, rule)
-                    and _carries_on(e["follower"], c["F"], tracks, body_px, fps, rule)):
+            if gap > rule.join_s * fps or not _carries_on(e["follower"], c["F"], tracks, body_px, fps, rule):
+                continue
+            if gap <= rule.pause_s * fps or _carries_on(e["leader"], c["L"], tracks, body_px, fps, rule):
                 hit = c
                 break
         if hit is None:
@@ -302,14 +307,7 @@ def group_pairs(E: List[Dict], tracks: Dict[int, Dict], body_px: float, fps: flo
         hit["end"] = max(hit["end"], e["f1"])
     out = []
     for c in cl:
-        role: Dict[int, str] = {}
-        kept = []
-        for e in sorted(c["eps"], key=lambda e: -e["path"]):
-            if role.get(e["follower"], "F") != "F" or role.get(e["leader"], "L") != "L":
-                continue
-            role[e["follower"]], role[e["leader"]] = "F", "L"
-            kept.append(e)
-        out.append(_chase_of(kept, fps))
+        out.append(_chase_of(c["eps"], fps))
     return sorted(out, key=lambda c: (c["frame0"], c["frame1"]))
 
 
@@ -645,9 +643,13 @@ def recount(folder: str, out_dir: str, rule: Optional[Rule] = None, log=print) -
         if os.path.exists(path):
             T = pd.read_csv(path).rename(columns={"cx": "x", "cy": "y"})
             fps = fps_of.setdefault(w["video"], video_fps(w["video"]))
-            if len(T) >= 6:
-                found = (box_chases if box else chases)(T, float(w["body_px"]), fps, r)
-            found = sorted(found, key=lambda c: (c["frame0"], c["frame1"]))
+            raw: List[Dict] = []
+            for _, Tp in T.groupby(T.track // PIECE_IDS):       # as tracked: piece by piece (pieces overlap by a few seconds)
+                if len(Tp) >= 6:
+                    raw += (box_chases if box else chases)(Tp, float(w["body_px"]), fps, r)
+            for c in sorted(raw, key=lambda c: (c["frame0"], c["frame1"])):
+                if not found or c["frame0"] > found[-1]["frame1"]:      # the overlap shows a chase twice: keep the first
+                    found.append(c)
             for c in found:
                 c.update({k: v for k, v in w.items() if k not in ("chases", "seconds_read", "body_px", "scene")},
                          t0_s=c["frame0"] / fps, t1_s=c["frame1"] / fps, tracks_csv=os.path.abspath(path),

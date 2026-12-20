@@ -189,5 +189,15 @@ def test_a_folder_can_be_counted_again_from_its_tracks(tmp_path):
     assert pd.read_csv(paths["windows"]).chases[0] == 1 and len(pd.read_csv(paths["bouts"])) == 1
 
 
+
+def test_a_chaser_turning_to_another_animal_without_stopping_is_one_chase():
+    E = [dict(f0=0, f1=30, dur=2.0, path=16.0, v_f=8.0, vmax=9.0, merged=False, x=0.0, y=0.0, leader=0, follower=1),
+         dict(f0=40, f1=60, dur=1.4, path=11.0, v_f=8.0, vmax=9.0, merged=False, x=0.0, y=0.0, leader=2, follower=1),
+         dict(f0=45, f1=62, dur=1.2, path=9.0, v_f=8.0, vmax=9.0, merged=False, x=0.0, y=0.0, leader=4, follower=3)]
+    got = tc.group_pairs(E, {}, BODY, FPS)
+    assert [[p[:2] for p in c["pairs"]] for c in got] == [[(0, 1), (2, 1)], [(4, 3)]], \
+        "one chaser, two animals chased in turn; another chaser at the same time is its own chase"
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

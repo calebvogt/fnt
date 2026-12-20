@@ -923,15 +923,19 @@ python -m fnt.videoTracking.mask_tracker_cli motion-chases --windows windows.csv
 `--exclude X0,Y0,X1,Y1` leaves out a box such as a burned-in clock, which
 changes every second.
 
-A chase has one chaser and one chased animal. Pieces of trail-following that
-overlap or follow within two seconds are one chase (tracks break when an animal
-passes under something). After a longer pause, up to eight seconds, they are
-one chase only when both animals are still the same two (the same tracks, or
-tracks that pick up within three seconds near where those ended): an animal
-that chases one, wanders, and then chases another has made two chases. Inside
-a chase an animal never holds both roles; where two pieces disagree the longer
-one stands. `chases.csv` lists each chase's pieces in `pairs`
-(`leader>follower@frame0-frame1;...`).
+A chase is one animal's pursuit. Pieces of trail-following by the same chaser
+(the same track, or a track that picks up within three seconds near where it
+ended: tracks break when an animal passes under something) that overlap or
+follow within two seconds are one chase, even when the animal chased changes:
+a chaser that turns from one animal to the next without stopping. After a
+longer pause, up to eight seconds, they are one chase only when the chased
+animal is the same too: an animal that chases one, wanders, and then chases
+another has made two chases. The chaser is never also the chased in its own
+chase; a piece that says so (the two turning round at the end) is dropped.
+`chases.csv` lists each chase's pieces in `pairs`
+(`leader>follower@frame0-frame1;...`). What tracks alone cannot settle: which
+animal is which when several run close together, and whether a track that
+picks up after a break is the same animal; those need masks or tags.
 
 `recount-chases --chases <folder> --out <new folder>` counts a folder again
 from its saved tracks, with the rules as they are now, without reading any
