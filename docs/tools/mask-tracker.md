@@ -945,6 +945,33 @@ reject or relabel each one):
 python -m fnt.videoTracking.behavior_review --bouts <folder>/bouts.csv
 ```
 
+In that window **Save clip (C)** writes the bout on screen, as shown (labels,
+border, timeline), to an MP4 in a `clips` folder beside `bouts.csv`. Labels sit
+on see-through plates, so an animal passing behind one stays visible. **⚑ Needs
+review (V)** flags a bout that is neither right nor wrong as it stands (the
+wrong animal marked, too many animals to tell); it is saved as `flag` in the
+review file, to be looked at again. **Speed trace (T)** shows the two animals'
+speed against time under the clip (off to start with).
+
+**Films for a quick look.** `chase-clips` films what was counted, so a person
+can judge the count in a few minutes without opening anything:
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli chase-clips --chases <folder> \
+    [--explain 4] [--roi <project>] [--tiles 4x3] [--pad 2] [--max 100] [--speed]
+```
+
+| File | Shows |
+|---|---|
+| `chase_reel.mp4` | Every chase in turn, cut close around the animals: each moving animal's trail, the chaser (orange) and the chased (blue) marked, another running animal yellow, a slow one grey; the chase's place, time, trail length and speed written on it; an orange border while the chase lasts; `--speed` adds the two animals' speed against time under each clip |
+| `chase_tiles.mp4` | The same clips twelve to the screen, each looping, page after page. Each tile carries the chase's number, the `bout_id` of `bouts.csv`, so one that looks wrong can be found in the review window and rejected |
+| `chase_explained.mp4` | With `--explain N` (or `--explain-ids`): a few chases in four panels showing how each was found. 1: the video. 2: what differs from the last minute's background (blue) and what of that has just changed (orange), with the patches kept as particles outlined. 3: the particles linked into tracks, with speeds. 4: the rule at work: the band the leader has just run, the follower on it, and the trail followed so far against the eight body lengths a chase needs |
+
+`motion-chases --clips` writes the reel and the tiles at the end of a count.
+The films need the tracks (so not `--no-tracks`); give `--explain` the same
+`--roi` and `--exclude` the count was made with. H.264 through ffmpeg when it
+is installed, else OpenCV's MPEG-4.
+
 Every frame of each stretch is decoded; expect 60 to 90 frames a second on a
 1080p video (4 to 6 times real time at 15 frames a second).
 

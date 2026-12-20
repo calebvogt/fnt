@@ -99,6 +99,7 @@ ROLE_COLOURS = {"actor": (0, 159, 230), "recipient": (233, 180, 86), "other": (1
 LABEL_COLOURS = [(0, 159, 230), (233, 180, 86), (115, 158, 0), (66, 228, 240), (178, 114, 0),
                  (0, 94, 213), (167, 121, 204), (60, 60, 200), (40, 40, 140), (200, 200, 90),
                  (90, 60, 160), (120, 200, 200), (60, 130, 60), (140, 140, 140)]
+SPEED_BAR = 110        # height of the speed trace under the clip (tracks with a speed column)
 PAD_S = 0.5            # context shown before and after each bout
 VIEW = 640             # side of the square view, px
 BAR = 34               # timeline height, px
@@ -217,14 +218,21 @@ def _same(a, b) -> bool:
         return False
 
 
+#: How dark the plate behind a label is (0: none, 1: solid).
+TAG_PLATE = 0.4
+
+
 def draw_tag(img, text: str, anchor, colour, scale: float = 1.0):
-    """A label on a dark plate, above ``anchor`` (x, y), kept inside the image."""
+    """A label on a see-through dark plate, above ``anchor`` (x, y), kept inside the image."""
     font = cv2.FONT_HERSHEY_SIMPLEX
     th = max(1, int(round(2 * scale)))
     (tw, tht), base = cv2.getTextSize(text, font, 0.6 * scale, th)
     x = int(np.clip(anchor[0] - tw / 2, 2, img.shape[1] - tw - 2))
     y = int(np.clip(anchor[1], tht + 6, img.shape[0] - 4))
-    cv2.rectangle(img, (x - 4, y - tht - 6), (x + tw + 4, y + base), (25, 25, 25), -1)
+    x0, y0, x1, y1 = max(0, x - 4), max(0, y - tht - 6), min(img.shape[1], x + tw + 4), min(img.shape[0], y + base)
+    if x1 > x0 and y1 > y0:               # a see-through plate: an animal passing behind the label stays visible
+        img[y0:y1, x0:x1] = (img[y0:y1, x0:x1] * (1 - TAG_PLATE)).astype(np.uint8) + int(25 * TAG_PLATE)
+    cv2.putText(img, text, (x, y - 2), font, 0.6 * scale, (0, 0, 0), th + 2, cv2.LINE_AA)
     cv2.putText(img, text, (x, y - 2), font, 0.6 * scale, colour, th, cv2.LINE_AA)
 
 
@@ -300,6 +308,7 @@ class BehaviorReviewWindow(QWidget):
         self._loader = None
         self._loading = False
         self._step_k = 1
+        self.show_speed = False        # the speed trace under the clip (T)
         self.setWindowTitle(f"Behavior Focus Session — {os.path.basename(bouts_csv)} ({len(self.bouts)} bouts)")
         self._build()
         self._timer = QTimer(self)
@@ -376,17 +385,23 @@ class BehaviorReviewWindow(QWidget):
         right.addWidget(legend)
         row = QHBoxLayout()
         for text, slot in (("< Back (B)", self.prev_bout), ("Accept (A)", self.accept),
-                           ("Reject (R)", self.reject), ("Split (X)", self.split),
+                           ("Reject (R)", self.reject), ("⚑ Needs review (V)", self.flag), ("Split (X)", self.split),
                            ("Merge (M)", self.merge), ("Swap roles (W)", self.swap_roles),
                            ("Head/tail swapped (F)", self.flip), ("Skip (S)", self.skip),
-                           ("Play/Pause (Space)", self.toggle_play), ("Next (N) >", self.next_bout)):
+                           ("Play/Pause (Space)", self.toggle_play), ("Save clip (C)", self.save_clip),
+                           ("Speed trace (T)", self.toggle_speed),
+                           ("Next (N) >", self.next_bout)):
             btn = QPushButton(text)
             btn.setFocusPolicy(Qt.NoFocus)
-            btn.clicked.connect(slot)
+            btn.clicked.connect(lambda _=False, s=slot: s())
             row.addWidget(btn)
         right.addLayout(row)
+        self.clip_note = QLabel("")
+        self.clip_note.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        self.clip_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        right.addWidget(self.clip_note)
         root.addLayout(right, 1)
-        self.resize(1400, 900)
+        self.resize(1400, 980)
 
     def _proposed(self, b: Optional[Dict] = None) -> str:
         b = b or self.bouts[self.idx]
@@ -401,6 +416,8 @@ class BehaviorReviewWindow(QWidget):
         d = rows[0]
         if d["decision"] == "reject":
             text = "✗"
+        elif d["decision"] == "flag":
+            text = "⚑ needs review"
         elif d["decision"] == "skip":
             text = "skipped"
         elif len(rows) == 1 and d.get("label") == self._proposed(self.bouts[i]):
@@ -604,7 +621,7 @@ class BehaviorReviewWindow(QWidget):
         if not keep_roles:
             self.actor, self.recipient = b.get("focal", ""), b.get("other", "")
             self.flipped = False
-            if saved and saved[0]["decision"] not in ("reject", "skip") and saved[0].get("frame0"):
+            if saved and saved[0]["decision"] not in ("reject", "skip", "flag") and saved[0].get("frame0"):
                 self.actor, self.recipient = saved[0].get("actor", ""), saved[0].get("recipient", "")
                 self.segments = [{"start": int(r["frame0"]), "end": int(r["frame1"]), "label": r.get("label") or None,
                                   "proposed": r.get("label") or None} for r in saved]
@@ -679,21 +696,7 @@ class BehaviorReviewWindow(QWidget):
                 self.view.setText("Could not read this bout's frames.")
             return
         self._pos = min(self._pos, len(self._frames) - 1)
-        img = self._frames[self._pos].copy()
-        b = self.bouts[self.idx]
-        f = self._frame_ids[self._pos]
-        inb = int(b["frame0"]) <= f <= int(b["frame1"])
-        cv2.rectangle(img, (0, 0), (img.shape[1] - 1, img.shape[0] - 1), (0, 200, 255) if inb else (90, 90, 90), 6)
-        actor_label = self._seg_label(self.segments[self._seg_at(f)])
-        rec_label = recipient_label(actor_label, self.recipient)
-        for role, x, y in self._tags[self._pos]:
-            text = actor_label if role == "actor" else rec_label
-            if not text:
-                continue
-            if actor_label not in MUTUAL:
-                text = (text + " →") if (role == "actor" and rec_label) else ("← " + text if role == "recipient" else text)
-            draw_tag(img, text, (x, y), ROLE_COLOURS[role])
-        img = np.vstack([img, self._timeline(img.shape[1])])
+        img = self._compose(self._pos)
         rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         qimg = QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1], QImage.Format_RGB888)
         self.view.setPixmap(QPixmap.fromImage(qimg.copy()))
@@ -702,6 +705,90 @@ class BehaviorReviewWindow(QWidget):
             if nxt >= len(self._frames):
                 nxt = self._pos if self._loading else 0      # wait for frames still loading
             self._pos = nxt
+
+    def _compose(self, pos: int, caption: str = "") -> np.ndarray:
+        """Frame ``pos`` of the bout as shown: border, labels, timeline (BGR)."""
+        img = self._frames[pos].copy()
+        b = self.bouts[self.idx]
+        f = self._frame_ids[pos]
+        inb = int(b["frame0"]) <= f <= int(b["frame1"])
+        cv2.rectangle(img, (0, 0), (img.shape[1] - 1, img.shape[0] - 1), (0, 200, 255) if inb else (90, 90, 90), 6)
+        actor_label = self._seg_label(self.segments[self._seg_at(f)])
+        rec_label = recipient_label(actor_label, self.recipient)
+        for role, x, y in self._tags[pos]:
+            text = actor_label if role == "actor" else rec_label
+            if not text:
+                continue
+            if actor_label not in MUTUAL:
+                text = (text + " →") if (role == "actor" and rec_label) else ("← " + text if role == "recipient" else text)
+            draw_tag(img, text, (x, y), ROLE_COLOURS[role])
+        if caption:
+            cv2.putText(img, caption, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
+            cv2.putText(img, caption, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+        keep, self._pos = self._pos, pos                     # the timeline marks the frame being drawn
+        bar = self._timeline(img.shape[1])
+        self._pos = keep
+        strip = self._speed_strip(img.shape[1], f)
+        return np.vstack([img] + ([strip] if strip is not None else []) + [bar])
+
+    def _speeds(self, b: Dict):
+        """The actor's and the recipient's speed over the bout and its padding, when the
+        tracks file has a ``speed`` column (body lengths a second): [(frames, speeds,
+        colour, name)]."""
+        key = (b["bout_id"], str(self.actor), str(self.recipient))
+        if getattr(self, "_speed_key", None) != key:
+            kp = self._keypoints(b)
+            pad = int(round(PAD_S * getattr(self, "_fps", 15.0)))
+            a, z = int(b["frame0"]) - pad, int(b["frame1"]) + pad
+            out = []
+            for who, role in ((self.actor, "actor"), (self.recipient, "recipient")):
+                if kp is None or who in (None, ""):
+                    continue
+                pts = [(f, _num(kp.get(f, who), "speed")) for f in range(a, z + 1)]
+                pts = [(f, v) for f, v in pts if v is not None]
+                if len(pts) > 1:
+                    out.append((np.array([p[0] for p in pts]), np.array([p[1] for p in pts]),
+                                ROLE_COLOURS[role], f"{role} (track {who})"))
+            self._speed_key, self._speed_series, self._speed_span = key, out, (a, z)
+        return self._speed_series, self._speed_span
+
+    def _speed_strip(self, width: int, frame: int) -> Optional[np.ndarray]:
+        if not self.show_speed:
+            return None
+        b = self.bouts[self.idx]
+        series, (a, z) = self._speeds(b)
+        if not series:
+            return None
+        from .chase_clips import speed_strip
+        return speed_strip(width, SPEED_BAR, a, z, series, frame, (int(b["frame0"]), int(b["frame1"])))
+
+    def clip_path(self, b: Optional[Dict] = None) -> str:
+        b = b or self.bouts[self.idx]
+        stem = os.path.splitext(os.path.basename(self.bouts_csv))[0]
+        return os.path.join(os.path.dirname(os.path.abspath(self.bouts_csv)), "clips",
+                            f"{stem}_bout{b['bout_id']}_{self._proposed(b) or 'bout'}.mp4")
+
+    def save_clip(self, path: Optional[str] = None) -> Optional[str]:
+        """Write the bout as it is shown (labels, border, timeline) to an MP4 in a
+        ``clips`` folder beside the bouts file. Returns the file, or None when the
+        bout's frames are not in yet."""
+        from .chase_clips import Writer
+        if not self._frames or self._loading:
+            self.clip_note.setText("Still loading this bout: try again in a moment.")
+            return None
+        b = self.bouts[self.idx]
+        path = path or self.clip_path(b)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        name = os.path.splitext(os.path.basename(str(b.get("video", ""))))[0]
+        caption = f"{name}  frame {b['frame0']}  bout {b['bout_id']}"
+        first = self._compose(0, caption)
+        W = Writer(path, first.shape[1], first.shape[0], getattr(self, "_fps", 15.0) / max(1, self._step_k))
+        W.write(first)
+        for i in range(1, len(self._frames)):
+            W.write(self._compose(i, caption))
+        W.close()
+        self.clip_note.setText(f"Saved {path}")
+        return path
 
     def toggle_play(self):
         self._playing = not self._playing
@@ -751,7 +838,7 @@ class BehaviorReviewWindow(QWidget):
     def _decide(self, decision: str):
         b = self.bouts[self.idx]
         now = time.strftime("%Y-%m-%d %H:%M:%S")
-        if decision in ("reject", "skip"):
+        if decision in ("reject", "skip", "flag"):
             rows = [{"bout_id": b["bout_id"], "seg": 0, "frame0": b["frame0"], "frame1": b["frame1"],
                      "kind": b["kind"], "decision": decision, "label": "", "actor": self.actor,
                      "recipient": self.recipient, "actor_label": "", "recipient_label": "",
@@ -780,6 +867,18 @@ class BehaviorReviewWindow(QWidget):
 
     def skip(self):
         self._decide("skip")
+
+    def toggle_speed(self):
+        """Show or hide the two animals' speed against time under the clip (tracks with a
+        ``speed`` column only)."""
+        self.show_speed = not self.show_speed
+        if not self._playing:
+            self._tick()
+
+    def flag(self):
+        """Needs a closer look: neither right nor wrong as it stands (the wrong animal
+        marked, too many animals to tell). Listed as ``flag`` in the review file."""
+        self._decide("flag")
 
     def flip(self):
         """The behaviour is right but head and tail were swapped on the actor."""
@@ -819,7 +918,7 @@ class BehaviorReviewWindow(QWidget):
         k = e.key()
         actions = {Qt.Key_A: self.accept, Qt.Key_R: self.reject, Qt.Key_F: self.flip,
                    Qt.Key_W: self.swap_roles, Qt.Key_S: self.skip, Qt.Key_Space: self.toggle_play,
-                   Qt.Key_X: self.split, Qt.Key_M: self.merge,
+                   Qt.Key_X: self.split, Qt.Key_M: self.merge, Qt.Key_C: self.save_clip, Qt.Key_V: self.flag, Qt.Key_T: self.toggle_speed,
                    Qt.Key_Comma: lambda: self.step(-1), Qt.Key_Period: lambda: self.step(1),
                    Qt.Key_N: self.next_bout, Qt.Key_Right: self.next_bout,
                    Qt.Key_B: self.prev_bout, Qt.Key_Left: self.prev_bout}

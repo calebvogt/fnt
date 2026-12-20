@@ -469,6 +469,31 @@ def _parser():
                     help="A box to ignore, in pixels (a burned-in clock); may be given more than once.")
     mc.add_argument("--no-tracks", dest="no_tracks", action="store_true",
                     help="Do not write each window's tracks (the review window then shows the whole frame).")
+    mc.add_argument("--clips", action="store_true",
+                    help="Afterwards, write the films for checking the count by eye (see chase-clips).")
+    cc = sub.add_parser("chase-clips",
+                        help="Films of the chases motion-chases counted, for checking them by eye: a reel of "
+                             "every chase with tracks drawn, the same as a wall of looping tiles, and "
+                             "(--explain) a few chases in four panels showing how each was found.")
+    cc.add_argument("--chases", required=True, help="A motion-chases output folder, or its chases.csv.")
+    cc.add_argument("--out", default=None, help="Folder for the films (default: the chases' folder).")
+    cc.add_argument("--pad", type=float, default=2.0, help="Seconds shown before and after a chase (default 2).")
+    cc.add_argument("--tiles", default="4x3", metavar="COLSxROWS", help="Tiles per screen (default 4x3).")
+    cc.add_argument("--max", dest="limit", type=int, default=None, help="Only the first so many chases.")
+    cc.add_argument("--speed", action="store_true",
+                    help="Under each reel clip, the chaser's and the chased animal's speed against time.")
+    cc.add_argument("--no-reel", dest="no_reel", action="store_true", help="Skip chase_reel.mp4.")
+    cc.add_argument("--no-tiles", dest="no_tiles", action="store_true", help="Skip chase_tiles.mp4.")
+    cc.add_argument("--explain", type=int, default=0, metavar="N",
+                    help="Also write chase_explained.mp4 with this many chases in four panels.")
+    cc.add_argument("--explain-ids", dest="explain_ids", type=int, nargs="*", default=[],
+                    help="The chases to explain, by number (bout_id), instead of a spread of N.")
+    cc.add_argument("--body-px", dest="body_px", type=float, default=None,
+                    help="Body length in pixels (default: as counted, from windows.csv).")
+    cc.add_argument("--roi", default=None, metavar="PROJECT_OR_MODEL",
+                    help="With --explain: the ROI the chases were counted with.")
+    cc.add_argument("--exclude", action="append", default=[], metavar="X0,Y0,X1,Y1",
+                    help="With --explain: the boxes that were ignored.")
     s_ = sub.add_parser("behavior-session",
                         help="Pool windows' candidate bouts into one behavior_review session CSV.")
     s_.add_argument("--bouts", nargs="+", required=True, help="*_bouts.csv files.")
@@ -750,6 +775,30 @@ def main(argv=None) -> int:
         exclude = [[float(x) for x in e.split(",")] for e in args.exclude]
         paths = trail_chase.run(windows, args.out, args.body_px, args.scene, roi, exclude, not args.no_tracks,
                                 log=lambda m: print(m, flush=True))
+        for k, v in paths.items():
+            print(f"{k}: {v}")
+        if args.clips:
+            from . import chase_clips
+            for k, v in chase_clips.render(args.out, log=lambda m: print(m, flush=True)).items():
+                print(f"{k}: {v}")
+        return 0
+    if args.cmd == "chase-clips":
+        from . import chase_clips
+        from .mtt_roi import model_roi, project_roi
+        say = lambda m: print(m, flush=True)  # noqa: E731
+        cols, rows = (int(v) for v in args.tiles.lower().split("x"))
+        paths = chase_clips.render(args.chases, args.out, args.pad, (cols, rows), args.limit, args.body_px,
+                                   not args.no_reel, not args.no_tiles, args.speed, say)
+        if args.explain or args.explain_ids:
+            roi = None
+            if args.roi:
+                roi = model_roi(args.roi) if os.path.exists(os.path.join(args.roi, "training_config.json")) \
+                    else project_roi(args.roi)
+            exclude = [[float(x) for x in e.split(",")] for e in args.exclude]
+            p = chase_clips.explain_chases(args.chases, args.out, args.explain or len(args.explain_ids),
+                                           args.explain_ids, roi, exclude, args.body_px, args.pad, say)
+            if p:
+                paths["explained"] = p
         for k, v in paths.items():
             print(f"{k}: {v}")
         return 0

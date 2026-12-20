@@ -271,5 +271,58 @@ def test_bouts_need_the_core_columns():
             br.load_bouts(p)
 
 
+def test_labels_sit_on_a_see_through_plate():
+    img = np.full((120, 300, 3), 200, np.uint8)
+    br.draw_tag(img, "chase", (150, 60), (0, 159, 230))
+    plate = img[44, 124]                                   # inside the plate, beside the letters
+    assert 60 < plate[0] < 200, "the plate darkens the frame but what is behind it still shows"
+
+
+def test_save_clip_writes_the_bout_as_shown():
+    with tempfile.TemporaryDirectory() as tmp:
+        bouts = make_session(tmp, other="2")
+        win = br.BehaviorReviewWindow(bouts)
+        press(win, Qt.Key_C)
+        path = win.clip_path()
+        assert os.path.exists(path) and os.path.dirname(path) == os.path.join(tmp, "clips")
+        cap = cv2.VideoCapture(path)
+        n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        cap.release()
+        assert n == len(win._frames)
+        assert "Saved" in win.clip_note.text()
+        win.close()
+
+
+
+def test_needs_review_flags_a_bout_and_moves_on():
+    with tempfile.TemporaryDirectory() as tmp:
+        bouts = make_session(tmp)
+        win = br.BehaviorReviewWindow(bouts)
+        press(win, Qt.Key_V)
+        r = read_review(bouts)
+        assert r["0"]["decision"] == "flag" and r["0"]["label"] == ""
+        assert win.table.item(0, 3).text().startswith("\u2691") and win.idx == 1
+        win.close()
+
+
+def test_a_speed_trace_sits_under_the_clip_when_tracks_have_speeds():
+    with tempfile.TemporaryDirectory() as tmp:
+        bouts = make_session(tmp, other="2")
+        win = br.BehaviorReviewWindow(bouts)
+        plain = win._compose(0).shape[0]
+        tracks = os.path.join(tmp, "tracks.csv")
+        with open(tracks) as fh:
+            rows = list(csv.reader(fh))
+        with open(tracks, "w", newline="") as fh:
+            csv.writer(fh).writerows([rows[0] + ["speed"]] + [r + [6.0 if r[1] == "1" else 2.0] for r in rows[1:]])
+        win2 = br.BehaviorReviewWindow(bouts)
+        assert win2._compose(0).shape[0] == plain, "off until asked for"
+        press(win2, Qt.Key_T)
+        assert win2._compose(0).shape[0] == plain + br.SPEED_BAR
+        assert len(win2._speeds(win2.bouts[0])[0]) == 2
+        win.close()
+        win2.close()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
