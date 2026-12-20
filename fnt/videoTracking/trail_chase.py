@@ -46,7 +46,10 @@ class Rule:
     heading_cos: float = 0.5     # heading within 60 degrees of the leader's there
     gap_s: float = 0.4           # gaps bridged within an episode
     min_s: float = 8 / 15        # shortest episode
-    join_s: float = 8.0          # episodes this close are one chase
+    join_s: float = 8.0          # episodes this close are one chase ...
+    pause_s: float = 2.0         # ... but after a pause longer than this only when both animals are the same two
+    carry_s: float = 3.0         # the same animal on a new track: it starts within this long of the old one's end,
+    carry_bl: float = 8.0        # ... no further than 2 + this x the gap (s) body lengths from where that one ended
     min_path_bl: float = 8.0     # a chase: at least this much trail followed
     min_speed_bls: float = 5.0   # ... at this mean speed
     min_track_bl: float = 2.0    # a track with a shorter path is not a moving animal (a pushed object, flicker)
@@ -217,38 +220,97 @@ def episodes(tracks: Dict[int, Dict], body_px: float, fps: float, rule: Rule = O
     return sorted(E, key=lambda e: (e["f0"], e["f1"]))
 
 
+def _chase_of(cur: List[Dict], fps: float) -> Dict:
+    w = np.array([e["dur"] for e in cur])
+    top = max(cur, key=lambda e: e["path"])
+    f0, f1 = min(e["f0"] for e in cur), max(e["f1"] for e in cur)
+    return dict(frame0=int(f0), frame1=int(f1), span_s=(f1 - f0 + 1) / fps, dur_s=float(w.sum()),
+                path_bl=float(sum(e["path"] for e in cur)),
+                speed_bls=float(np.average([e["v_f"] for e in cur], weights=w)),
+                vmax_bls=float(max(e["vmax"] for e in cur)), n_episodes=len(cur),
+                n_pairs=len({(e["leader"], e["follower"]) for e in cur}),
+                leader=top["leader"], follower=top["follower"],
+                pairs=[(int(e["leader"]), int(e["follower"]), int(e["f0"]), int(e["f1"]))
+                       for e in sorted(cur, key=lambda e: e["f0"])],
+                merged=bool(any(e["merged"] for e in cur)),
+                x=float(np.average([e["x"] for e in cur], weights=w)),
+                y=float(np.average([e["y"] for e in cur], weights=w)))
+
+
 def group(E: List[Dict], join_s: float, fps: float) -> List[Dict]:
-    """Episodes (time order) -> chases: episodes that overlap or follow within
-    ``join_s`` are one. The chase's leader and follower are those of its longest episode."""
+    """Episodes (time order) -> spans: episodes that overlap or follow within ``join_s``
+    are one, whoever is in them. The leader and follower are those of the longest episode."""
     out: List[Dict] = []
     cur: List[Dict] = []
     end = -1e18
-
-    def close():
-        if not cur:
-            return
-        w = np.array([e["dur"] for e in cur])
-        top = max(cur, key=lambda e: e["path"])
-        f0, f1 = min(e["f0"] for e in cur), max(e["f1"] for e in cur)
-        out.append(dict(frame0=int(f0), frame1=int(f1), span_s=(f1 - f0 + 1) / fps, dur_s=float(w.sum()),
-                        path_bl=float(sum(e["path"] for e in cur)),
-                        speed_bls=float(np.average([e["v_f"] for e in cur], weights=w)),
-                        vmax_bls=float(max(e["vmax"] for e in cur)), n_episodes=len(cur),
-                        n_pairs=len({(e["leader"], e["follower"]) for e in cur}),
-                        leader=top["leader"], follower=top["follower"],
-                        pairs=[(int(e["leader"]), int(e["follower"]), int(e["f0"]), int(e["f1"])) for e in cur],
-                        merged=bool(any(e["merged"] for e in cur)),
-                        x=float(np.average([e["x"] for e in cur], weights=w)),
-                        y=float(np.average([e["y"] for e in cur], weights=w))))
-
     for e in E:
         if cur and e["f0"] > end + join_s * fps:
-            close()
+            out.append(_chase_of(cur, fps))
             cur = []
         end = e["f1"] if not cur else max(end, e["f1"])
         cur.append(e)
-    close()
+    if cur:
+        out.append(_chase_of(cur, fps))
     return out
+
+
+def _carries_on(t: int, ids, tracks: Dict[int, Dict], body_px: float, fps: float, rule: Rule) -> bool:
+    """Is track ``t`` one of ``ids``, or the same animal on a new track (it starts soon
+    after one of them ended, near where that one ended)?"""
+    if t in ids:
+        return True
+    T = tracks.get(t)
+    if T is None:
+        return False
+    for s in ids:
+        S = tracks.get(s)
+        if S is None:
+            continue
+        gap = T["f"][0] - S["f"][-1]
+        if 0 < gap <= rule.carry_s * fps and np.hypot(T["x"][0] - S["x"][-1], T["y"][0] - S["y"][-1]) \
+                <= (2.0 + rule.carry_bl * gap / fps) * body_px:
+            return True
+    return False
+
+
+def group_pairs(E: List[Dict], tracks: Dict[int, Dict], body_px: float, fps: float, rule: Rule = OPEN) -> List[Dict]:
+    """Episodes (time order) -> chases, each with one chaser and one chased animal.
+
+    Episodes that overlap or follow within ``pause_s`` are one chase (a pursuit seen as
+    several track pairs at once). After a longer pause, up to ``join_s``, an episode
+    belongs to the chase only when its leader and its follower are both the animals of
+    the chase (the same tracks, or their continuations): an animal that chases one,
+    wanders, and then chases another has made two chases. Inside a chase an animal has
+    one role: where two episodes disagree (the chased shown chasing as both turn at the
+    end), the longer one stands and the other is dropped."""
+    cl: List[Dict] = []
+    for e in sorted(E, key=lambda e: (e["f0"], e["f1"])):
+        hit = None
+        for c in reversed(cl):
+            gap = e["f0"] - c["end"]
+            if gap <= rule.pause_s * fps or (
+                    gap <= rule.join_s * fps and _carries_on(e["leader"], c["L"], tracks, body_px, fps, rule)
+                    and _carries_on(e["follower"], c["F"], tracks, body_px, fps, rule)):
+                hit = c
+                break
+        if hit is None:
+            hit = dict(L=set(), F=set(), eps=[], end=e["f1"])
+            cl.append(hit)
+        hit["L"].add(e["leader"])
+        hit["F"].add(e["follower"])
+        hit["eps"].append(e)
+        hit["end"] = max(hit["end"], e["f1"])
+    out = []
+    for c in cl:
+        role: Dict[int, str] = {}
+        kept = []
+        for e in sorted(c["eps"], key=lambda e: -e["path"]):
+            if role.get(e["follower"], "F") != "F" or role.get(e["leader"], "L") != "L":
+                continue
+            role[e["follower"]], role[e["leader"]] = "F", "L"
+            kept.append(e)
+        out.append(_chase_of(kept, fps))
+    return sorted(out, key=lambda c: (c["frame0"], c["frame1"]))
 
 
 def chases(T, body_px: float, fps: float, rule: Rule = OPEN, tracks: Optional[Dict] = None) -> List[Dict]:
@@ -258,7 +320,7 @@ def chases(T, body_px: float, fps: float, rule: Rule = OPEN, tracks: Optional[Di
     ids, as in :func:`prepare`), merged (the two touched), x, y (where)."""
     if tracks is None:
         tracks = prepare(T, body_px, fps, rule)
-    found = group(episodes(tracks, body_px, fps, rule), rule.join_s, fps)
+    found = group_pairs(episodes(tracks, body_px, fps, rule), tracks, body_px, fps, rule)
     return [dict(c, kind="chase") for c in found
             if c["path_bl"] >= rule.min_path_bl and c["speed_bls"] >= rule.min_speed_bls]
 
@@ -557,6 +619,64 @@ def add_pairs(folder: str) -> int:
             wr.writerows(rows)
         os.replace(tmp, os.path.join(folder, name))
     return n
+
+
+def recount(folder: str, out_dir: str, rule: Optional[Rule] = None, log=print) -> Dict[str, str]:
+    """Count a ``motion-chases`` folder again from its saved tracks (no video is read),
+    with the rules as they are now or ``rule``: ``chases.csv``, ``windows.csv`` and
+    ``bouts.csv`` in ``out_dir``. For trying a change of rule on stretches already
+    tracked. The saved tracks are already stitched and cleaned, so those two steps are
+    not repeated."""
+    import csv
+    import pandas as pd
+    from .motion_particles import video_fps
+
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(folder, "windows.csv"), newline="", encoding="utf-8") as fh:
+        wins = list(csv.DictReader(fh))
+    all_chases: List[Dict] = []
+    fps_of: Dict[str, float] = {}
+    for w in wins:
+        path = os.path.join(folder, w["window"] + "_tracks.csv")
+        box = w.get("scene") == "box"
+        base = rule or (BOX if box else OPEN)
+        r = Rule(**{**base.__dict__, "stitch_s": 0.0, "min_track_bl": 0.0})
+        found: List[Dict] = []
+        if os.path.exists(path):
+            T = pd.read_csv(path).rename(columns={"cx": "x", "cy": "y"})
+            fps = fps_of.setdefault(w["video"], video_fps(w["video"]))
+            if len(T) >= 6:
+                found = (box_chases if box else chases)(T, float(w["body_px"]), fps, r)
+            found = sorted(found, key=lambda c: (c["frame0"], c["frame1"]))
+            for c in found:
+                c.update({k: v for k, v in w.items() if k not in ("chases", "seconds_read", "body_px", "scene")},
+                         t0_s=c["frame0"] / fps, t1_s=c["frame1"] / fps, tracks_csv=os.path.abspath(path),
+                         pairs=pairs_text(c.get("pairs", [])))
+        w["chases"] = len(found)
+        all_chases += found
+    extra = [k for k in (wins[0] if wins else {}) if k not in ("video", "start_s", "dur_s", "window", "seconds_read",
+                                                             "body_px", "scene", "chases")]
+    paths = {k: os.path.join(out_dir, k + ".csv") for k in ("chases", "windows", "bouts")}
+    for key, cols, rows in (
+            ("chases", extra + CHASE_COLS, all_chases), ("windows", list(wins[0]) if wins else [], wins),
+            ("bouts", BOUT_COLS_OUT, [_bout(i, c) for i, c in enumerate(all_chases)])):
+        with open(paths[key], "w", newline="", encoding="utf-8") as fh:
+            wr = csv.DictWriter(fh, cols, extrasaction="ignore")
+            wr.writeheader()
+            for row in rows:
+                wr.writerow({k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()})
+    log(f"{len(all_chases)} chases in {len(wins)} windows -> {out_dir}")
+    return paths
+
+
+BOUT_COLS_OUT = ["bout_id", "kind", "focal", "other", "frame0", "frame1", "dur_s", "video", "tracks_csv", "tracks_h5",
+                 "segments", "cx", "cy", "pairs"]
+
+
+def _bout(i: int, c: Dict) -> Dict:
+    return dict(bout_id=i, kind="chase", focal=c["follower"], other=c["leader"], frame0=c["frame0"],
+                frame1=c["frame1"], dur_s=c["span_s"], video=c["video"], tracks_csv=c.get("tracks_csv", ""),
+                tracks_h5="", segments="", cx=c["x"], cy=c["y"], pairs=c.get("pairs", ""))
 
 
 def count_window(video: str, start_s: float, dur_s: Optional[float], P, scene: str = "open", roi=None,

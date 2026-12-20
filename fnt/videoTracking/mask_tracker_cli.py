@@ -473,6 +473,11 @@ def _parser():
                     help="Afterwards, write the films for checking the count by eye (see chase-clips).")
     from .. import live_preview
     live_preview.add_argument(mc)
+    rc = sub.add_parser("recount-chases",
+                        help="Count a motion-chases folder again from its saved tracks, with the rules as they are "
+                             "now (no video is read): for trying a change of rule on stretches already tracked.")
+    rc.add_argument("--chases", required=True, help="The motion-chases output folder.")
+    rc.add_argument("--out", required=True, help="Folder for the new chases.csv, windows.csv, bouts.csv.")
     cc = sub.add_parser("chase-clips",
                         help="Films of the chases motion-chases counted, for checking them by eye: a reel of "
                              "every chase with tracks drawn, the same as a wall of looping tiles, and "
@@ -791,6 +796,11 @@ def main(argv=None) -> int:
             from . import chase_clips
             for k, v in chase_clips.render(args.out, log=lambda m: print(m, flush=True)).items():
                 print(f"{k}: {v}")
+        return 0
+    if args.cmd == "recount-chases":
+        from . import trail_chase
+        for k, v in trail_chase.recount(args.chases, args.out, log=lambda m: print(m, flush=True)).items():
+            print(f"{k}: {v}")
         return 0
     if args.cmd == "chase-clips":
         from . import chase_clips

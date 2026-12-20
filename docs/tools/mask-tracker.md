@@ -923,6 +923,20 @@ python -m fnt.videoTracking.mask_tracker_cli motion-chases --windows windows.csv
 `--exclude X0,Y0,X1,Y1` leaves out a box such as a burned-in clock, which
 changes every second.
 
+A chase has one chaser and one chased animal. Pieces of trail-following that
+overlap or follow within two seconds are one chase (tracks break when an animal
+passes under something). After a longer pause, up to eight seconds, they are
+one chase only when both animals are still the same two (the same tracks, or
+tracks that pick up within three seconds near where those ended): an animal
+that chases one, wanders, and then chases another has made two chases. Inside
+a chase an animal never holds both roles; where two pieces disagree the longer
+one stands. `chases.csv` lists each chase's pieces in `pairs`
+(`leader>follower@frame0-frame1;...`).
+
+`recount-chases --chases <folder> --out <new folder>` counts a folder again
+from its saved tracks, with the rules as they are now, without reading any
+video: the way to try a change of rule on stretches already tracked.
+
 `--scene box` is for a small box with one way out seen by its own camera (a
 nest box, a resource zone). A chase there is too short to leave a trail; it
 counts when two animals run at once and both leave within 1.5 s and two body

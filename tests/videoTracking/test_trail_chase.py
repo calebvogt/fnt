@@ -60,11 +60,11 @@ def test_a_broken_track_is_still_one_chase():
 
 
 def test_a_chase_under_cover_and_out_again_is_one_chase():
-    """Both vanish for 3 s mid-chase (new track ids after): still one chase, joined."""
+    """Both vanish for 2.5 s mid-chase (new track ids after): still one chase, joined."""
     a, b = lap(150, 8), lap(150, 8, lag_s=0.5)
-    gone = (a.frame >= 50) & (a.frame < 95)
+    gone = (a.frame >= 50) & (a.frame < 88)
     T = pd.concat([a[a.frame < 50].assign(track=0), b[b.frame < 50].assign(track=1),
-                   a[a.frame >= 95].assign(track=2), b[b.frame >= 95].assign(track=3)], ignore_index=True)
+                   a[a.frame >= 88].assign(track=2), b[b.frame >= 88].assign(track=3)], ignore_index=True)
     assert gone.any()
     found = tc.chases(T.assign(merged=0, area=470.0), BODY, FPS)
     assert len(found) == 1 and found[0]["n_pairs"] == 2
@@ -129,6 +129,64 @@ def test_a_chase_lists_every_pair_of_tracks_it_is_made_of():
     assert {p[1] for p in pairs} == {1, 2} and all(p[0] == 0 for p in pairs)
     assert tc.parse_pairs(tc.pairs_text(pairs)) == pairs
     assert tc.parse_pairs("") == [] and tc.parse_pairs("junk") == []
+
+
+
+def straight(n, x0, y, v_bls, start=0, back=False):
+    step = v_bls * BODY / FPS * (-1 if back else 1)
+    return pd.DataFrame({"frame": np.arange(n) + start, "x": x0 + step * np.arange(n), "y": float(y)})
+
+
+def test_chasing_one_then_after_a_pause_another_is_two_chases():
+    # 0 flees along y = 100 with 1 behind it; five seconds later 1 goes after 2 somewhere else.
+    first = [straight(40, 300, 100, 8), straight(40, 300 - 3 * BODY, 100, 8)]
+    second = [straight(40, 300, 500, 8, start=115), straight(40, 300 - 3 * BODY, 500, 8, start=115)]
+    idle = pd.DataFrame({"frame": np.arange(40, 115), "x": first[1].x.iloc[-1], "y": np.linspace(100, 500, 75)})
+    chaser = pd.concat([first[1], idle, second[1]], ignore_index=True)
+    T = pd.concat([first[0].assign(track=0), chaser.assign(track=1), second[0].assign(track=2)],
+                  ignore_index=True).assign(merged=0, area=470.0)
+    found = tc.chases(T, BODY, FPS)
+    assert len(found) == 2
+    assert [(c["leader"], c["follower"]) for c in found] == [(0, 1), (2, 1)]
+    joined = tc.group(tc.episodes(tc.prepare(T, BODY, FPS), BODY, FPS), 8.0, FPS)
+    assert len(joined) == 1, "by time alone the two would be one span"
+
+
+def test_the_same_two_after_a_pause_are_still_one_chase():
+    lead = pd.concat([straight(30, 300, 100, 8), straight(45, 300 + 30 * 8 * BODY / FPS, 100, 0.5, start=30),
+                      straight(30, 300 + 30 * 8 * BODY / FPS + 20, 100, 8, start=75)], ignore_index=True)
+    foll = lead.assign(x=lead.x.shift(8).bfill() - 0.0)
+    found = tc.chases(table(lead, foll), BODY, FPS)
+    assert len(found) == 1 and found[0]["n_episodes"] == 2
+
+
+def test_an_animal_holds_one_role_in_a_chase():
+    E = [dict(f0=0, f1=40, dur=2.7, path=20.0, v_f=8.0, vmax=9.0, merged=False, x=0.0, y=0.0, leader=0, follower=1),
+         dict(f0=38, f1=48, dur=0.7, path=4.0, v_f=6.0, vmax=7.0, merged=False, x=0.0, y=0.0, leader=1, follower=0)]
+    got = tc.group_pairs(E, {}, BODY, FPS)
+    assert len(got) == 1 and got[0]["pairs"] == [(0, 1, 0, 40)], "the chased is not shown chasing as both turn"
+
+
+def test_a_folder_can_be_counted_again_from_its_tracks(tmp_path):
+    import csv
+    d = tmp_path / "counted"
+    d.mkdir()
+    T = table(lap(60, 8), lap(60, 8, lag_s=0.5)).rename(columns={"x": "cx", "y": "cy"})
+    T["speed"] = 8.0
+    T[["frame", "track", "cx", "cy", "speed", "merged"]].to_csv(d / "w0_tracks.csv", index=False)
+    video = str(tmp_path / "v.avi")
+    import cv2
+    w = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), FPS, (64, 48))
+    w.write(np.zeros((48, 64, 3), np.uint8))
+    w.release()
+    with open(d / "windows.csv", "w", newline="") as fh:
+        wr = csv.writer(fh)
+        wr.writerow(["trial", "video", "start_s", "dur_s", "window", "seconds_read", "body_px", "scene", "chases"])
+        wr.writerow(["T1", video, 0, 4, "w0", 4, BODY, "open", 0])
+    paths = tc.recount(str(d), str(tmp_path / "again"), log=lambda m: None)
+    chases_ = pd.read_csv(paths["chases"])
+    assert len(chases_) == 1 and chases_.trial[0] == "T1" and tc.parse_pairs(chases_.pairs[0])
+    assert pd.read_csv(paths["windows"]).chases[0] == 1 and len(pd.read_csv(paths["bouts"])) == 1
 
 
 if __name__ == "__main__":
