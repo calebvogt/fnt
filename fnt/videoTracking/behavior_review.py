@@ -24,7 +24,9 @@ Input is a bouts CSV with at least ``video``, ``frame0``, ``frame1`` and ``kind`
 proposed behaviour). Optional columns: ``focal`` and ``other`` (track ids: actor and
 recipient), ``tracks_csv`` (per-frame ``frame``, ``track``, ``cx``, ``cy``, ``nose_x``,
 ``nose_y``, ``tb_x``, ``tb_y``) for keypoints and to centre the view, ``tracks_h5`` (a
-Mask Tracker track store) for the masks and spines, ``segments`` and ``bout_id``.
+Mask Tracker track store) for the masks and spines, ``segments`` and ``bout_id``. Tracks
+with positions only (``cx``, ``cy``: motion-particle tracks, see :mod:`trail_chase`) show
+each of the two animals as a ring in its role's colour.
 
 Decisions go to ``<bouts>_review.csv`` beside it after every decision, one row per
 segment (write-then-rename), so a session can stop at any point and pick up where it
@@ -469,6 +471,12 @@ class BehaviorReviewWindow(QWidget):
         for track in (self.actor, self.recipient):
             r = kp.get(frame, track) if kp else None
             if _num(r, "nose_x") is None:
+                # Tracks with a position only (motion particles): a ring round the animal.
+                if _num(r, "cx") is not None and store is None:
+                    c = (int(_num(r, "cx")), int(_num(r, "cy")))
+                    cv2.circle(img, c, int(22 * scale), (20, 20, 20), lw + 2)
+                    cv2.circle(img, c, int(22 * scale), ROLE_COLOURS[self._role(track)], lw)
+                    tags.append((self._role(track), c[0], c[1] - 34 * scale))
                 continue
             col = ROLE_COLOURS[self._role(track)]
             nose = (int(_num(r, "nose_x")), int(_num(r, "nose_y")))

@@ -430,7 +430,8 @@ def _parser():
     w = sub.add_parser("behavior-window",
                        help="Masks on every frame of a stretch of video, tracks, mask-first pose and "
                             "candidate behaviour bouts (tracks.h5, tracks/pairs/bouts CSVs).")
-    w.add_argument("--model", required=True, help="Model run folder (or a .pt file).")
+    w.add_argument("--model", default=None,
+                   help="Model run folder (or a .pt file); not needed with --detector motion.")
     w.add_argument("--video", required=True)
     w.add_argument("--start", type=int, default=0, help="First frame (default 0).")
     w.add_argument("--seconds", type=float, default=60.0, help="Length (default 60 s).")
@@ -441,6 +442,33 @@ def _parser():
     w.add_argument("--device", default="", help="e.g. 0 or cpu (default: auto).")
     w.add_argument("--crops", type=int, default=0,
                    help="Also save nose-up body crops of this size (px) for embeddings.")
+    w.add_argument("--detector", choices=["model", "motion", "both"], default="model",
+                   help="Where the animals come from: the mask model (default); motion particles (a fixed "
+                        "camera, moving animals only, no model needed); or both, the model's masks plus the "
+                        "moving animals it missed.")
+    w.add_argument("--body-px", dest="body_px", type=float, default=None,
+                   help="With --detector motion/both: body length in pixels (default: guessed from the video).")
+    mc = sub.add_parser("motion-chases",
+                        help="Count chases in fixed-camera video with no model: moving animals are found as "
+                             "motion particles and a chase is one running the trail another just ran.")
+    mc.add_argument("--videos", nargs="*", default=[], help="Video files (each from --start for --seconds).")
+    mc.add_argument("--windows", default=None, metavar="CSV",
+                    help="Stretches to count instead: columns video, start_s, dur_s; other columns "
+                         "(trial, night, ...) are carried to the outputs.")
+    mc.add_argument("--start", type=float, default=0.0, help="With --videos: start, seconds (default 0).")
+    mc.add_argument("--seconds", type=float, default=None, help="With --videos: length (default: to the end).")
+    mc.add_argument("--out", required=True, help="Output folder (chases.csv, windows.csv, bouts.csv, tracks).")
+    mc.add_argument("--body-px", dest="body_px", type=float, default=None,
+                    help="Body length, nose to tail base, in pixels (default: guessed from each camera).")
+    mc.add_argument("--scene", choices=["open", "box"], default="open",
+                    help="open: an arena, chases leave a trail (default). box: a small box with one way out, "
+                         "two animals run and leave together.")
+    mc.add_argument("--roi", default=None, metavar="PROJECT_OR_MODEL",
+                    help="Look only inside this Mask Tracker project's (or model's) ROI.")
+    mc.add_argument("--exclude", action="append", default=[], metavar="X0,Y0,X1,Y1",
+                    help="A box to ignore, in pixels (a burned-in clock); may be given more than once.")
+    mc.add_argument("--no-tracks", dest="no_tracks", action="store_true",
+                    help="Do not write each window's tracks (the review window then shows the whole frame).")
     s_ = sub.add_parser("behavior-session",
                         help="Pool windows' candidate bouts into one behavior_review session CSV.")
     s_.add_argument("--bouts", nargs="+", required=True, help="*_bouts.csv files.")
@@ -677,9 +705,51 @@ def main(argv=None) -> int:
             if i % 150 == 0 or i == total:
                 print(f"  {i}/{total} frames", flush=True)
 
-        paths = run_window(args.video, args.start, n, args.out,
-                           yolo_detector(args.model, args.conf, args.imgsz, args.device, source=args.video),
-                           os.path.basename(os.path.normpath(args.model)), args.crops, progress)
+        detector = None
+        if args.detector != "motion":
+            if not args.model:
+                print("--model is needed unless --detector motion", file=sys.stderr)
+                return 1
+            detector = yolo_detector(args.model, args.conf, args.imgsz, args.device, source=args.video)
+        if args.detector != "model":
+            from . import motion_particles as mop
+            from .mtt_roi import model_roi
+            roi = model_roi(args.model) if args.model else None
+            roi = roi.for_source(args.video) if roi is not None else None
+            body = args.body_px or mop.estimate_body_px(args.video, args.start, min(n, int(60 * fps)), roi)
+            if not body:
+                print("could not guess the body length: give --body-px", file=sys.stderr)
+                return 1
+            if not args.body_px:
+                print(f"body length guessed at {body:.0f} px", flush=True)
+            moving = mop.ParticleDetector(mop.Params(fps=fps, body_px=body), roi)
+            moving.prime(args.video, args.start)
+            detector = moving if detector is None else mop.add_moving(detector, moving)
+        paths = run_window(args.video, args.start, n, args.out, detector,
+                           os.path.basename(os.path.normpath(args.model)) if args.model else "motion particles",
+                           args.crops, progress)
+        for k, v in paths.items():
+            print(f"{k}: {v}")
+        return 0
+    if args.cmd == "motion-chases":
+        from . import trail_chase
+        from .mtt_roi import model_roi, project_roi
+        windows = trail_chase.read_windows(args.windows) if args.windows else []
+        windows += [{"video": v, "start_s": args.start, "dur_s": "" if args.seconds is None else args.seconds}
+                    for v in args.videos]
+        if not windows:
+            print("give --videos or --windows", file=sys.stderr)
+            return 1
+        roi = None
+        if args.roi:
+            roi = model_roi(args.roi) if os.path.exists(os.path.join(args.roi, "training_config.json")) \
+                else project_roi(args.roi)
+            if roi is None:
+                print(f"no ROI found in {args.roi}", file=sys.stderr)
+                return 1
+        exclude = [[float(x) for x in e.split(",")] for e in args.exclude]
+        paths = trail_chase.run(windows, args.out, args.body_px, args.scene, roi, exclude, not args.no_tracks,
+                                log=lambda m: print(m, flush=True))
         for k, v in paths.items():
             print(f"{k}: {v}")
         return 0

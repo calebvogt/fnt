@@ -362,6 +362,10 @@ def candidate_bouts(rows: List[Dict], pairs: List[Dict], fps: float, n_frames: i
     follow      focal faster than CHASE_FOCAL_BLS heading at the other (< CHASE_ANGLE deg),
                 the other faster than CHASE_OTHER_BLS moving away, within CHASE_DIST_BL;
                 chase when the follower is over CHASE_FAST_BLS on most of it
+    chase       also: the focal runs along the trail the other has just run
+                (:mod:`trail_chase`, the rule checked against hand scoring); a follow or
+                chase of the rule above that mostly falls inside one is dropped as the same
+                event
     look_around body still (< STILL_BLS) with head motion over HEAD_RATIO x rear motion
                 (looking around, vigilance; or grooming in place)
     immobile    slower than IMMOBILE_BLS for IMMOBILE_MIN_S; huddle when in contact with
@@ -461,7 +465,31 @@ def candidate_bouts(rows: List[Dict], pairs: List[Dict], fps: float, n_frames: i
         for a, b in mp.runs(imm, max(1, int(round(IMMOBILE_MIN_S * fps))), gap=5):
             together = np.mean([((t, k) in contact_t) or merged[t] for t in range(a, b + 1)]) > 0.5
             add("huddle" if together else "immobile", k, "", a, b)
-    return join_investigations(bouts, fps)
+    return join_investigations(_with_trail_chases(bouts, rows, fps), fps)
+
+
+def _with_trail_chases(bouts: List[Dict], rows: List[Dict], fps: float) -> List[Dict]:
+    """Add the chases :mod:`trail_chase` finds in the window's tracks; pursuit bouts of the
+    heading rule that mostly fall inside one are the same event and are dropped."""
+    from .trail_chase import chases_from_rows
+
+    try:
+        trail = chases_from_rows(rows, fps)
+    except (KeyError, TypeError, ValueError):
+        trail = []
+    if not trail:
+        return bouts
+    spans = [(c["frame0"], c["frame1"]) for c in trail]
+
+    def inside(b):
+        n = b["t1"] - b["t0"] + 1
+        return any(min(b["t1"], e) - max(b["t0"], a) + 1 > 0.5 * n for a, e in spans)
+
+    out = [b for b in bouts if not (b["kind"] in ("chase", "follow") and inside(b))]
+    for c in trail:
+        out.append({"kind": "chase", "focal": c["follower"], "other": c["leader"], "t0": c["frame0"],
+                    "t1": c["frame1"], "dur_s": round((c["frame1"] - c["frame0"] + 1) / fps, 2)})
+    return out
 
 
 def join_investigations(bouts: List[Dict], fps: float, max_gap_s: float = JOIN_GAP_S) -> List[Dict]:

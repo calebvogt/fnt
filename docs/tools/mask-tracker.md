@@ -270,7 +270,10 @@ of the video. `--gate-hi` and `--gate-lo` (2 and 1.3) are the size ratios over
 the camera's still level that mark moving and unsure seconds.
 
 `behavior-window` runs the model on every frame of a stretch of video and links
-the masks into tracks, with candidate behaviour bouts for review.
+the masks into tracks, with candidate behaviour bouts for review. On a fixed
+camera, `--detector both` adds the moving animals the model missed and
+`--detector motion` needs no model at all (see
+[Fixed cameras](#fixed-cameras-moving-animals-and-chases-without-a-model)).
 
 ### Tracking every frame
 
@@ -871,6 +874,101 @@ opens it at a clock time on the run's day, or at a frame.
 
 Jumping far takes up to a second (the clips have a keyframe every ~8 s);
 playing on and stepping are quick.
+
+## Fixed cameras: moving animals and chases without a model
+
+For a camera that does not move, filming a scene where nothing moves but the
+animals (an indoor arena or cage: no wind, no passing shadows), the moving
+animals can be found with no model and no labels. Every patch of the picture
+that differs from the scene's background **and has just changed** is an animal,
+or something an animal has just pushed. These patches are **motion particles**:
+
+- The background is the median of frames from the last minute, so an animal
+  that sits still joins it and one that moves through does not.
+- A patch that differs from the background but has not changed in the last
+  ~0.13 s is not a particle: a sitting animal, the place it sat in, an object
+  left somewhere new.
+- Particles are linked into tracks from frame to frame. A pushed object's track
+  is short and ends where the object came to rest, so it is dropped; an animal
+  keeps going.
+- Two animals in contact are one patch; both tracks follow it, marked merged.
+
+A still animal is, by design, not a particle. Use this for what moves: counting
+fast social events, and finding the running, blurred animals a mask model
+loses. It is not for outdoor video or a camera that moves.
+
+The only thing to give is the body length in pixels (nose to tail base). If it
+is left out it is guessed from the video and printed; check it against a frame.
+
+### Counting chases
+
+A **chase** is one animal running along the trail another has just run: it is
+running (3.75 body lengths a second or more), within about a body length of
+where the other ran 0.13 to 1.6 s earlier, and heading the same way. Stretches
+of this less than 8 s apart are one chase, and a chase counts when at least 8
+body lengths of trail were followed at a mean of 5 body lengths a second.
+Animals running side by side, or at the same time in different places, are not
+on each other's trail. No identities are needed, so this counts chases for the
+whole group.
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli motion-chases --windows windows.csv \
+    --out <folder> --body-px 40 --roi <project or model folder>
+```
+
+`windows.csv` lists the stretches to count: columns `video`, `start_s`,
+`dur_s`, and any others you want carried to the outputs (trial, night, ...).
+`--videos <files>` with `--start` and `--seconds` does the same for whole files.
+`--roi` looks only inside a Mask Tracker project's (or model's) outline, and
+`--exclude X0,Y0,X1,Y1` leaves out a box such as a burned-in clock, which
+changes every second.
+
+`--scene box` is for a small box with one way out seen by its own camera (a
+nest box, a resource zone). A chase there is too short to leave a trail; it
+counts when two animals run at once and both leave within 1.5 s and two body
+lengths of each other.
+
+The output folder gets:
+
+| File | Holds |
+|---|---|
+| `chases.csv` | One row per chase: video, frames, seconds, trail followed (body lengths), the follower's speed, the two tracks, where |
+| `windows.csv` | One row per stretch with its number of chases |
+| `bouts.csv` | The chases as a behaviour review session |
+| `<video>_<frame>_tracks.csv` | Each stretch's tracks (`--no-tracks` leaves them out) |
+
+A run that is stopped picks up at the next stretch not yet in `windows.csv`.
+To look at what was counted, open `bouts.csv` in the review window (accept,
+reject or relabel each one):
+
+```bash
+python -m fnt.videoTracking.behavior_review --bouts <folder>/bouts.csv
+```
+
+Every frame of each stretch is decoded; expect 60 to 90 frames a second on a
+1080p video (4 to 6 times real time at 15 frames a second).
+
+**How well it counts.** Checked on the 2021_8x8 MUP trials (2026-12-19) against
+a person's scoring of chases and fights in sampled 10-minute stretches (5
+trials, 5 cameras, about 1,300 events): chases per trial-night from tracks
+against hers r = 0.84, and trial totals 0.84 to 1.26 times hers. Event by event
+about 0.6 of her events are found and about 0.6 of the chases found are hers;
+those she did not score that were looked at were clear pursuits. Fights without
+a pursuit are not found: at these resolutions a fight is not told from other
+contact. Use the counts to compare groups and nights, not as a list of every
+event.
+
+### With the mask model
+
+Against 363 hand-drawn masks on the 2021_8x8 overhead camera, 82% of moving mice
+had a particle on them (95% of the fastest; median overlap 0.70 IoU) and 98% of
+particles were on a mouse, while the mask model saw 86% of running mice in the
+middle of a chase (61% in its worst trial). So the two cover each other: the
+model for animals at rest, motion for the running ones.
+`behavior-window --detector both` uses the model's masks plus every particle
+the model missed; `--detector motion` uses particles alone. Chases found by the
+trail rule are among the candidate bouts of every behaviour window, whichever
+detector made the tracks.
 
 ## Labelling on another machine
 

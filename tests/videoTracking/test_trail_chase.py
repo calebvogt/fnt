@@ -1,0 +1,122 @@
+"""Chases from tracks alone (no video): the trail rule and the box rule on drawn paths.
+
+Paths are in pixels with a 40-px body at 15 frames a second unless a test says otherwise.
+
+Runs under pytest, or directly.
+"""
+import numpy as np
+import pandas as pd
+import pytest
+
+from fnt.videoTracking import trail_chase as tc
+
+FPS, BODY = 15.0, 40.0
+
+
+def lap(n, speed_bls, lag_s=0.0, fps=FPS, body=BODY, radius_bl=3.0, centre=(400.0, 300.0), start=0):
+    """``n`` frames of running round a circle at ``speed_bls``; ``lag_s`` behind."""
+    t = (np.arange(n) - lag_s * fps) / fps
+    a = speed_bls * t / radius_bl
+    return pd.DataFrame({"frame": np.arange(n) + start, "x": centre[0] + radius_bl * body * np.cos(a),
+                         "y": centre[1] + radius_bl * body * np.sin(a)})
+
+
+def table(*tracks):
+    return pd.concat([t.assign(track=i, merged=0, area=470.0) for i, t in enumerate(tracks)], ignore_index=True)
+
+
+def test_running_the_others_trail_is_a_chase():
+    found = tc.chases(table(lap(60, 8), lap(60, 8, lag_s=0.5)), BODY, FPS)
+    assert len(found) == 1
+    c = found[0]
+    assert (c["leader"], c["follower"]) == (0, 1)
+    assert c["path_bl"] > 20 and 7 < c["speed_bls"] < 9 and c["kind"] == "chase"
+
+
+def test_running_side_by_side_is_not():
+    a = pd.DataFrame({"frame": np.arange(60), "x": 100 + 20.0 * np.arange(60), "y": 200.0})
+    b = a.assign(y=200.0 + 3 * BODY)
+    assert tc.chases(table(a, b), BODY, FPS) == []
+
+
+def test_running_at_once_in_different_places_is_not():
+    assert tc.chases(table(lap(60, 8), lap(60, 8, centre=(1200.0, 300.0))), BODY, FPS) == []
+
+
+def test_walking_after_another_is_not():
+    assert tc.chases(table(lap(90, 2), lap(90, 2, lag_s=0.5)), BODY, FPS) == []
+
+
+def test_a_short_dash_is_not():
+    assert tc.chases(table(lap(12, 8), lap(12, 8, lag_s=0.4)), BODY, FPS) == []
+
+
+def test_a_broken_track_is_still_one_chase():
+    follower = lap(60, 8, lag_s=0.5)
+    first, second = follower[follower.frame < 25], follower[follower.frame > 29]
+    T = pd.concat([lap(60, 8).assign(track=0), first.assign(track=1), second.assign(track=2)], ignore_index=True)
+    found = tc.chases(T.assign(merged=0, area=470.0), BODY, FPS)
+    assert len(found) == 1 and found[0]["leader"] == 0 and found[0]["follower"] in (1, 2)
+
+
+def test_a_chase_under_cover_and_out_again_is_one_chase():
+    """Both vanish for 3 s mid-chase (new track ids after): still one chase, joined."""
+    a, b = lap(150, 8), lap(150, 8, lag_s=0.5)
+    gone = (a.frame >= 50) & (a.frame < 95)
+    T = pd.concat([a[a.frame < 50].assign(track=0), b[b.frame < 50].assign(track=1),
+                   a[a.frame >= 95].assign(track=2), b[b.frame >= 95].assign(track=3)], ignore_index=True)
+    assert gone.any()
+    found = tc.chases(T.assign(merged=0, area=470.0), BODY, FPS)
+    assert len(found) == 1 and found[0]["n_pairs"] == 2
+
+
+@pytest.mark.parametrize("fps, body", [(30.0, 40.0), (15.0, 150.0), (25.0, 90.0)])
+def test_thresholds_carry_between_frame_rates_and_sizes(fps, body):
+    n = int(4 * fps)
+    chase = table(lap(n, 8, fps=fps, body=body), lap(n, 8, lag_s=0.5, fps=fps, body=body))
+    walk = table(lap(n, 2, fps=fps, body=body), lap(n, 2, lag_s=0.5, fps=fps, body=body))
+    assert len(tc.chases(chase, body, fps)) == 1
+    assert tc.chases(walk, body, fps) == []
+
+
+def dash(n, x0, y, v, start=0):
+    """A straight dash to the right from ``x0`` at ``v`` px a frame."""
+    return pd.DataFrame({"frame": np.arange(n) + start, "x": x0 + v * np.arange(n), "y": float(y)})
+
+
+def test_two_that_run_and_leave_a_box_together_are_a_chase():
+    body = 150.0
+    v = 7.0 * body / FPS
+    # Both sit, then bolt for the way out on the right; their tracks end there together.
+    a = pd.concat([dash(20, 300, 400, 0.0), dash(12, 300, 400, v, start=20)])
+    b = pd.concat([dash(23, 150, 430, 0.0), dash(12, 150, 430, v, start=23)])
+    found = tc.box_chases(table(a, b), body, FPS)
+    assert len(found) == 1 and found[0]["kind"] == "chase"
+    # One bolts and leaves; the other runs a little and stays: not a chase.
+    stays = pd.concat([dash(23, 150, 430, 0.0), dash(12, 150, 430, v, start=23), dash(40, 150 + 12 * v, 430, 0.0, start=35)])
+    assert tc.box_chases(table(a, stays), body, FPS) == []
+
+
+def test_a_behaviour_windows_rows_give_chases():
+    lead, foll = lap(60, 8), lap(60, 8, lag_s=0.5)
+    rows = [{"t": int(r.frame), "track": k, "cx": r.x, "cy": r.y, "body_ref": BODY}
+            for k, d in ((1, lead), (2, foll)) for r in d.itertuples()]
+    found = tc.chases_from_rows(rows, FPS)
+    assert len(found) == 1 and (found[0]["leader"], found[0]["follower"]) == (1, 2)
+    assert tc.chases_from_rows([], FPS) == []
+
+
+def test_the_behaviour_rules_take_the_trail_chase_once():
+    from fnt.videoTracking import behavior_features as bf
+
+    lead, foll = lap(60, 8), lap(60, 8, lag_s=0.5)
+    rows = [{"t": int(r.frame), "frame": int(r.frame), "track": k, "cx": r.x, "cy": r.y, "body_ref": BODY,
+             "speed": 8.0, "area": 470, "merged": 0, "me_head": 1.0, "me_mid": 1.0, "me_rear": 1.0}
+            for k, d in ((1, lead), (2, foll)) for r in d.itertuples()]
+    bouts = bf.candidate_bouts(rows, [], FPS, 60)
+    chases = [b for b in bouts if b["kind"] == "chase"]
+    assert len(chases) == 1 and (chases[0]["focal"], chases[0]["other"]) == (2, 1)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
