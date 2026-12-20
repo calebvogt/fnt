@@ -353,12 +353,152 @@ CHASE_COLS = ["video", "window", "frame0", "frame1", "t0_s", "t1_s", "span_s", "
               "vmax_bls", "n_episodes", "n_pairs", "leader", "follower", "merged", "x", "y", "tracks_csv"]
 
 
+# ---------------------------------------------------------------- watching a count
+class Watch:
+    """Draws a count on a :mod:`fnt.live_preview` window as it runs: every moving animal
+    (its patch, and the trail of its last two seconds; orange when it is running, grey
+    when slower) and the chases seen so far in this stretch (a blue ring where each
+    happened, with its number).
+
+    The chases shown are found by running the rule on the last half minute of tracks
+    every few seconds, so they appear a moment after they happen. They are for the eye
+    only: the count is made from the whole stretch's tracks when it ends."""
+
+    LOOK_S, EVERY_S, TRAIL_S = 30.0, 3.0, 2.0
+    RUN, SLOW, CHASE = (0, 159, 230), (150, 150, 150), (233, 180, 86)        # BGR: orange, grey, sky blue
+
+    def __init__(self, preview, P, scene: str, f0: int, f1: int, lines: Optional[List[str]] = None,
+                 run: Optional[Tuple[int, int, int]] = None):
+        self.run = run                            # (this stretch's place, stretches in all, chases before it)
+        self._outline = None
+        self.pv, self.P, self.scene, self.f0, self.f1 = preview, P, scene, int(f0), int(f1)
+        self.rule, self.find = (BOX, box_chases) if scene == "box" else (OPEN, chases)
+        self.lines = list(lines or [])
+        self.seen: List[Dict] = []                # chases shown so far: frame0, frame1, x, y
+        self.piece()
+
+    def piece(self):
+        """A new piece of the stretch: its tracker starts again."""
+        self.trails: Dict[int, List[Tuple[int, float, float]]] = {}
+        self._ptr, self._next_look = 0, None
+
+    def __call__(self, fi, img, det, eng, trk):
+        fps = self.P.fps
+        full = eng.to_frame(det) if len(det) else det
+        keep = int(self.TRAIL_S * fps)
+        for tid, j, _merged in trk.last:
+            tr = self.trails.setdefault(tid, [])
+            tr.append((fi, float(full[j, 0]), float(full[j, 1])))
+            del tr[:-keep]
+        if fi % 15 == 0:
+            for tid in [t for t, tr in self.trails.items() if tr[-1][0] < fi - 2 * self.P.max_miss]:
+                del self.trails[tid]
+        if self._next_look is None:
+            self._next_look = fi + int(self.EVERY_S * fps)
+        if fi >= self._next_look:
+            self._next_look = fi + int(self.EVERY_S * fps)
+            self._look(fi, eng, trk)
+        if self.pv.due():
+            self._draw(fi, img, full, eng, trk)
+
+    def _look(self, fi, eng, trk):
+        import pandas as pd
+        from . import motion_particles as mp
+
+        rows, lo = trk.rows, fi - int(self.LOOK_S * self.P.fps)
+        while self._ptr < len(rows) and rows[self._ptr][0] < lo:
+            self._ptr += 1
+        if len(rows) - self._ptr < 6:
+            return
+        T = pd.DataFrame(rows[self._ptr:], columns=mp.COLS)
+        cols = mp.COLS[2:10] + mp.COLS[11:]
+        T[cols] = eng.to_frame(T[cols].to_numpy(np.float64))
+        T[["frame", "track", "merged"]] = T[["frame", "track", "merged"]].astype(int)
+        try:
+            found = self.find(T, self.P.body_px, self.P.fps, self.rule)
+        except Exception:                                    # the preview must never stop a count
+            return
+        for c in found:
+            for s in self.seen:
+                if c["frame0"] <= s["frame1"] and c["frame1"] >= s["frame0"]:
+                    s["frame0"], s["frame1"] = min(s["frame0"], c["frame0"]), max(s["frame1"], c["frame1"])
+                    break
+            else:
+                self.seen.append(dict(frame0=c["frame0"], frame1=c["frame1"], x=c["x"], y=c["y"]))
+
+    def _draw(self, fi, img, full, eng, trk):
+        import cv2
+
+        P, fps = self.P, self.P.fps
+        pic = img.copy() if img.ndim == 3 else cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+        k = max(1, int(round(pic.shape[0] / 540)))
+        if self._outline is None and eng.box is not None:     # where it looks: the ROI's outline, once
+            x0, y0, x1, y1 = eng.box
+            if eng.keep is None:
+                self._outline = [np.array([[x0, y0], [x1 - 1, y0], [x1 - 1, y1 - 1], [x0, y1 - 1]], np.int32)]
+            else:
+                m = cv2.resize(eng.keep, (x1 - x0, y1 - y0), interpolation=cv2.INTER_NEAREST)
+                self._outline = [c.reshape(-1, 2) + (x0, y0) for c in
+                                 cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]]
+        if self._outline:
+            cv2.polylines(pic, self._outline, True, (110, 110, 110), k, cv2.LINE_AA)
+        running = 0
+        for tid, j, _merged in trk.last:
+            tr = self.trails.get(tid) or []
+            n = min(len(tr), max(2, int(round(0.2 * fps))))
+            v = 0.0
+            if n >= 2 and tr[-1][0] > tr[-n][0]:
+                v = np.hypot(tr[-1][1] - tr[-n][1], tr[-1][2] - tr[-n][2]) / (tr[-1][0] - tr[-n][0]) * fps / P.body_px
+            fast = v >= self.rule.run_bls
+            running += fast
+            col = self.RUN if fast else self.SLOW
+            if len(tr) >= 2:
+                cv2.polylines(pic, [np.array([(p[1], p[2]) for p in tr], np.int32)], False, col, k, cv2.LINE_AA)
+            x, y, _a, major, minor, ang = (float(q) for q in full[j, :6])
+            cv2.ellipse(pic, (int(x), int(y)), (max(2, int(major / 2)), max(2, int(minor / 2))),
+                        float(np.degrees(ang)), 0, 360, col, k, cv2.LINE_AA)
+            if fast:
+                cv2.putText(pic, f"{v:.1f}", (int(x + major / 2 + 3 * k), int(y - 3 * k)), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.45 * k, col, k, cv2.LINE_AA)
+        for n, s in enumerate(self.seen, 1):
+            new = fi - s["frame1"] < 4 * fps
+            r = int((1.6 if new else 1.0) * P.body_px)
+            cv2.circle(pic, (int(s["x"]), int(s["y"])), r, self.CHASE, (2 if new else 1) * k, cv2.LINE_AA)
+            cv2.putText(pic, f"chase {n}" if new else str(n), (int(s["x"]) + r + 2 * k, int(s["y"]) + 4 * k),
+                        cv2.FONT_HERSHEY_SIMPLEX, (0.6 if new else 0.45) * k, self.CHASE, k, cv2.LINE_AA)
+        if eng.box is not None:                               # fill the window with the part that is looked at
+            x0, y0, x1, y1 = eng.box
+            pad = int(P.body_px)
+            pic = pic[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad]
+        self.pv.show(pic)
+        done, span = fi - self.f0, max(1, self.f1 - self.f0)
+        if self.run:
+            i, n, before = self.run
+            self.pv.progress(i + min(1.0, done / span), n, f"{before + len(self.seen)} chases so far")
+        self.pv.status(None, self.lines + [
+            f"at {fi / fps:,.0f} s of the video  ({_mmss(done / fps)} of {_mmss(span / fps)} of this stretch)",
+            f"moving animals now: {len(trk.last)}   running ({self.rule.run_bls:g} body lengths/s or more): {running}",
+            f"chases seen in this stretch so far: {len(self.seen)}   (the count is made when the stretch ends)",
+            "orange: running, with its speed in body lengths/s   grey: moving slower   blue ring: a chase"])
+
+
+def _mmss(s: float) -> str:
+    s = int(max(0, s))
+    return f"{s // 60}:{s % 60:02d}"
+
+
 def count_window(video: str, start_s: float, dur_s: Optional[float], P, scene: str = "open", roi=None,
-                 exclude=(), progress=None, tracks_out: Optional[str] = None) -> Tuple[List[Dict], int]:
+                 exclude=(), progress=None, tracks_out: Optional[str] = None, preview=None,
+                 preview_lines: Optional[List[str]] = None,
+                 preview_run: Optional[Tuple[int, int, int]] = None) -> Tuple[List[Dict], int]:
     """Chases in ``dur_s`` seconds of ``video`` from ``start_s`` (None: to the end), by
     motion particles (``P``: :class:`motion_particles.Params`). ``scene``: "open" (an
     arena: :func:`chases`) or "box" (:func:`box_chases`). Returns (chases, frames read);
-    with ``tracks_out`` the prepared tracks are written there (frame, track, cx, cy, ...)."""
+    with ``tracks_out`` the prepared tracks are written there (frame, track, cx, cy, ...).
+    ``preview``: a :mod:`fnt.live_preview` window to draw the tracking on as it runs
+    (:class:`Watch`); ``preview_lines`` are written above its own lines, and
+    ``preview_run`` (this stretch's place, stretches in all, chases before it) lets its
+    progress bar cover a whole run."""
     import cv2
     import pandas as pd
     from . import motion_particles as mp
@@ -375,11 +515,16 @@ def count_window(video: str, start_s: float, dur_s: Optional[float], P, scene: s
     kept_tracks = []
     read = 0
     a = f0
+    watch = Watch(preview, P, scene, f0, f1, preview_lines, preview_run) \
+        if getattr(preview, "on", False) and f1 > f0 else None
     while a < f1:
         b = min(f1, a + piece)
         s = max(f0, a - lap) if a > f0 else a
+        if watch is not None:
+            watch.piece()
         T, n = mp.track_window(video, s, b - s, P, roi, exclude,
-                               progress=(lambda i, m, base=read: progress(base + i, f1 - f0)) if progress else None)
+                               progress=(lambda i, m, base=read: progress(base + i, f1 - f0)) if progress else None,
+                               watch=watch)
         read += max(0, n - (a - s))
         if len(T) >= 6:
             tracks = prepare(T, P.body_px, fps, rule)
@@ -417,12 +562,13 @@ def read_windows(path: str) -> List[Dict]:
 
 
 def run(windows: List[Dict], out_dir: str, body_px: Optional[float] = None, scene: str = "open", roi=None,
-        exclude=(), tracks: bool = True, log=print) -> Dict[str, str]:
+        exclude=(), tracks: bool = True, log=print, preview=None) -> Dict[str, str]:
     """Count chases in every window (dicts with ``video``, ``start_s``, ``dur_s``) and
     write, in ``out_dir``: ``chases.csv`` (one row per chase), ``windows.csv`` (one row per
     window with its count), ``bouts.csv`` (the chases as a :mod:`behavior_review`
     session) and, with ``tracks``, each window's tracks. Windows already counted (listed
-    in ``windows.csv``) are skipped, so a stopped run picks up where it left off."""
+    in ``windows.csv``) are skipped, so a stopped run picks up where it left off.
+    ``preview``: a :mod:`fnt.live_preview` window that shows the tracking as it runs."""
     import csv
     from . import motion_particles as mp
 
@@ -471,7 +617,13 @@ def run(windows: List[Dict], out_dir: str, body_px: Optional[float] = None, scen
         P = mp.Params(fps=fps, body_px=bl)
         name = f"{os.path.splitext(os.path.basename(video))[0]}_{int(round(start * fps))}"
         tr_path = os.path.join(out_dir, name + "_tracks.csv") if tracks else None
-        found, read = count_window(video, start, dur, P, scene, roi_for(roi, video), exclude, tracks_out=tr_path)
+        if preview is not None:
+            preview.status(f"Counting chases: stretch {i + 1} of {len(windows)}", [os.path.basename(video)])
+            preview.progress(i, len(windows), f"{len(all_chases)} chases so far")
+        found, read = count_window(video, start, dur, P, scene, roi_for(roi, video), exclude, tracks_out=tr_path,
+                                   preview=preview, preview_run=(i, len(windows), len(all_chases)),
+                                   preview_lines=[os.path.basename(video), f"body length {bl:.0f} px, "
+                                                  f"{'box' if scene == 'box' else 'open arena'} rule"])
         for c in found:
             c.update({k: w.get(k, "") for k in extra}, window=name, tracks_csv=tr_path or "")
         all_chases += found
@@ -481,6 +633,8 @@ def run(windows: List[Dict], out_dir: str, body_px: Optional[float] = None, scen
         save(paths["chases"], extra + CHASE_COLS, all_chases)
         save(paths["windows"], extra + ["video", "start_s", "dur_s", "window", "seconds_read", "body_px", "scene", "chases"], done)
         log(f"[{i + 1}/{len(windows)}] {name}: {len(found)} chases in {read / fps:.0f} s")
+        if preview is not None:
+            preview.progress(i + 1, len(windows), f"{len(all_chases)} chases so far")
     bouts = [dict(bout_id=i, kind="chase", focal=c["follower"], other=c["leader"], frame0=c["frame0"],
                   frame1=c["frame1"], dur_s=c["span_s"], video=c["video"], tracks_csv=c.get("tracks_csv", ""),
                   tracks_h5="", segments="", cx=c["x"], cy=c["y"]) for i, c in enumerate(all_chases)]

@@ -17,6 +17,9 @@ import os
 import shutil
 import tempfile
 
+# A command run by a test must not open its live preview window on the screen of whoever runs the tests.
+os.environ.setdefault("FNT_LIVE_PREVIEW", "off")
+
 try:
     from PyQt5 import QtCore
 except Exception:      # PyQt5-free test runs need nothing here

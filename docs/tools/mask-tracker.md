@@ -913,7 +913,7 @@ whole group.
 
 ```bash
 python -m fnt.videoTracking.mask_tracker_cli motion-chases --windows windows.csv \
-    --out <folder> --body-px 40 --roi <project or model folder>
+    --out <folder> --body-px 40 --roi <project or model folder> [--live-preview on|off]
 ```
 
 `windows.csv` lists the stretches to count: columns `video`, `start_s`,
@@ -936,6 +936,19 @@ The output folder gets:
 | `windows.csv` | One row per stretch with its number of chases |
 | `bouts.csv` | The chases as a behaviour review session |
 | `<video>_<frame>_tracks.csv` | Each stretch's tracks (`--no-tracks` leaves them out) |
+
+**Live preview.** While it counts, a window shows the video being worked on with what
+the tracking sees drawn on it: each moving animal's patch and the trail of its last two
+seconds (orange when it is running, with its speed in body lengths a second; grey when
+slower), the outline of the area looked at, and a blue ring with a number where each
+chase happened. Below are the video and place in the stretch, how many animals are
+moving, the chases seen so far and a progress bar for the whole run. The chases in the
+window come from running the rule on the last half minute every few seconds, so they
+show a moment after they happen; the count itself is made from the whole stretch when
+it ends. The window only watches: closing it turns the preview off and the count
+carries on. `--live-preview off` runs without it (a count takes about a third less
+time). It is the same switch every FNT command is to have, on unless turned off; the
+environment variable `FNT_LIVE_PREVIEW=off` turns it off for a whole session.
 
 A run that is stopped picks up at the next stretch not yet in `windows.csv`.
 To look at what was counted, open `bouts.csv` in the review window (accept,

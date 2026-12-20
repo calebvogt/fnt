@@ -471,6 +471,8 @@ def _parser():
                     help="Do not write each window's tracks (the review window then shows the whole frame).")
     mc.add_argument("--clips", action="store_true",
                     help="Afterwards, write the films for checking the count by eye (see chase-clips).")
+    from .. import live_preview
+    live_preview.add_argument(mc)
     cc = sub.add_parser("chase-clips",
                         help="Films of the chases motion-chases counted, for checking them by eye: a reel of "
                              "every chase with tracks drawn, the same as a wall of looping tiles, and "
@@ -773,8 +775,13 @@ def main(argv=None) -> int:
                 print(f"no ROI found in {args.roi}", file=sys.stderr)
                 return 1
         exclude = [[float(x) for x in e.split(",")] for e in args.exclude]
-        paths = trail_chase.run(windows, args.out, args.body_px, args.scene, roi, exclude, not args.no_tracks,
-                                log=lambda m: print(m, flush=True))
+        from .. import live_preview
+        pv = live_preview.open(args.live_preview, "Motion chases")
+        try:
+            paths = trail_chase.run(windows, args.out, args.body_px, args.scene, roi, exclude, not args.no_tracks,
+                                    log=lambda m: print(m, flush=True), preview=pv)
+        finally:
+            pv.close()
         for k, v in paths.items():
             print(f"{k}: {v}")
         if args.clips:

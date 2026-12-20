@@ -333,13 +333,14 @@ def video_fps(video: str, default: float = 15.0) -> float:
 def track_window(video: str, start_frame: int = 0, n_frames: Optional[int] = None,
                  P: Optional[Params] = None, roi=None, exclude: Sequence[Sequence[float]] = (),
                  prime: bool = True, progress: Optional[Callable[[int, int], None]] = None,
-                 on_frame: Optional[Callable] = None):
+                 on_frame: Optional[Callable] = None, watch: Optional[Callable] = None):
     """Motion-particle tracks of a stretch of video, as a table (COLS; full-frame pixels,
     video frame numbers). Returns (table, frames read).
 
     ``on_frame(frame number, image, rows, crops, engine, tracker)`` is called for every
     frame with its particles in working pixels and their patches -- for callers that want
-    the masks."""
+    the masks. ``watch(frame number, image, rows, engine, tracker)`` is called for every frame
+    too, after the tracker's step and without the patches: for a live preview."""
     import pandas as pd
 
     P = P or Params(fps=video_fps(video))
@@ -360,6 +361,8 @@ def track_window(video: str, start_frame: int = 0, n_frames: Optional[int] = Non
         trk.step(fi, det)
         if on_frame is not None:
             on_frame(fi, img, det, crops, eng, trk)
+        if watch is not None:
+            watch(fi, img, det, eng, trk)
         read += 1
         if progress and (read % 150 == 0 or read == n_frames):
             progress(read, int(n_frames))
