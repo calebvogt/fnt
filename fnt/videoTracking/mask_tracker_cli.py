@@ -478,6 +478,19 @@ def _parser():
                              "now (no video is read): for trying a change of rule on stretches already tracked.")
     rc.add_argument("--chases", required=True, help="The motion-chases output folder.")
     rc.add_argument("--out", required=True, help="Folder for the new chases.csv, windows.csv, bouts.csv.")
+    mb = sub.add_parser("motion-behaviors",
+                        help="Basic behaviours from the tracks of a motion-chases folder: run, dart, walk, pause, "
+                             "approach, leave, near, follow, chase. No model, no labels.")
+    mb.add_argument("--tracks", required=True, metavar="FOLDER",
+                    help="A motion-chases output folder (windows.csv and the tracks, beside it or one folder down).")
+    mb.add_argument("--out", default=None, help="Output folder (default: the tracks folder).")
+    mb.add_argument("--review", type=int, default=0, metavar="N",
+                    help="Also write behavior_bouts.csv: N bouts of each kind, drawn at random, for the review window.")
+    mb.add_argument("--review-kinds", dest="review_kinds", nargs="*", default=[],
+                    help="Kinds to draw for --review (default: approach leave near follow chase).")
+    mb.add_argument("--seed", type=int, default=0, help="Seed for the --review draw (default 0).")
+    live_preview.add_argument(mb)
+
     cc = sub.add_parser("chase-clips",
                         help="Films of the chases motion-chases counted, for checking them by eye: a reel of "
                              "every chase with tracks drawn, the same as a wall of looping tiles, and "
@@ -796,6 +809,22 @@ def main(argv=None) -> int:
             from . import chase_clips
             for k, v in chase_clips.render(args.out, log=lambda m: print(m, flush=True)).items():
                 print(f"{k}: {v}")
+        return 0
+    if args.cmd == "motion-behaviors":
+        from . import motion_behaviors
+        from .. import live_preview
+        pv = live_preview.open(args.live_preview, "Motion behaviours")
+        try:
+            paths = motion_behaviors.run(args.tracks, args.out, review=args.review, seed=args.seed,
+                                         review_kinds=args.review_kinds or motion_behaviors.SOCIAL,
+                                         log=lambda m: print(m, flush=True), preview=pv)
+        finally:
+            pv.close()
+        for k, v in paths.items():
+            print(f"{k}: {v}")
+        if "behavior_bouts" in paths:
+            print('review: python -m fnt.videoTracking.behavior_review --bouts "%s" --ethogram "%s"'
+                  % (paths["behavior_bouts"], ",".join(motion_behaviors.ETHOGRAM)))
         return 0
     if args.cmd == "recount-chases":
         from . import trail_chase

@@ -1006,6 +1006,45 @@ is installed, else OpenCV's MPEG-4.
 Every frame of each stretch is decoded; expect 60 to 90 frames a second on a
 1080p video (4 to 6 times real time at 15 frames a second).
 
+**Basic behaviours from the same tracks.** `motion-behaviors` scores a
+`motion-chases` folder again, from its saved tracks, for everything that shows
+in where the moving animals went and how fast. It reads no video, so a whole
+trial takes minutes.
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli motion-behaviors --tracks <folder> \
+    --out <folder>/behaviors --review 20
+```
+
+| Behaviour | Animals | What it is |
+|---|---|---|
+| `run` | one | at or over the running speed (3.75 body lengths a second) for a second or more |
+| `dart` | one | a burst at running speed shorter than a second |
+| `walk` | one | moving, under the running speed |
+| `pause` | one | hardly moving (under 0.75 body lengths a second), inside a track |
+| `approach` | actor, recipient | the two close in by 3 body lengths or more and end within 2; the actor did more of the closing |
+| `leave` | actor, recipient | the two start within 2 body lengths and draw 3 or more apart; the actor did more of it |
+| `near` | two, mutual | centres within 1.5 body lengths for a second or more |
+| `follow` | actor, recipient | the actor moves along the trail the recipient has just made, too slowly for a chase |
+| `chase` | actor, recipient | the chase rule of `motion-chases` |
+
+It writes `behaviors.csv` (one row per bout: kind, frames, time, actor and
+recipient track, place, the actor's speed, path, closest distance),
+`behavior_windows.csv` (one row per stretch: bouts and seconds of each kind)
+and, with `--review N`, `behavior_bouts.csv`: N bouts of each social kind drawn
+at random, which opens in the behaviour review window (the command prints the
+line to run). The live preview shows each stretch's tracks with the bouts drawn
+on them in colour.
+
+What it cannot see: a sitting animal is not a moving patch, so huddling,
+grooming, sniffing and fights without a pursuit need masks. Tracks are pieces
+with no identity: an animal that stops and starts again is a new track, and
+`near` ends when both animals stop. Bouts of different kinds overlap (a chase
+is also a run and often an approach). The saved tracks are smoothed once
+already, so the chase count here differs a little from `chases.csv` (8% more on
+one vole trial). Apart from the chase rule the thresholds are first settings,
+not yet checked against hand scoring.
+
 **How well it counts.** Checked on the 2021_8x8 MUP trials (2026-12-19) against
 a person's scoring of chases and fights in sampled 10-minute stretches (5
 trials, 5 cameras, about 1,300 events): chases per trial-night from tracks
