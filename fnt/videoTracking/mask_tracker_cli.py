@@ -484,6 +484,8 @@ def _parser():
     mb.add_argument("--tracks", required=True, metavar="FOLDER",
                     help="A motion-chases output folder (windows.csv and the tracks, beside it or one folder down).")
     mb.add_argument("--out", default=None, help="Output folder (default: the tracks folder).")
+    mb.add_argument("--species", choices=["default", "vole", "mouse"], default="default",
+                    help="Whose settings to use; written into the outputs (species column, behavior_settings.json).")
     mb.add_argument("--review", type=int, default=0, metavar="N",
                     help="Also write behavior_bouts.csv: N bouts of each kind, drawn at random, for the review window.")
     mb.add_argument("--review-kinds", dest="review_kinds", nargs="*", default=[],
@@ -815,7 +817,7 @@ def main(argv=None) -> int:
         from .. import live_preview
         pv = live_preview.open(args.live_preview, "Motion behaviours")
         try:
-            paths = motion_behaviors.run(args.tracks, args.out, review=args.review, seed=args.seed,
+            paths = motion_behaviors.run(args.tracks, args.out, review=args.review, seed=args.seed, species=args.species,
                                          review_kinds=args.review_kinds or motion_behaviors.SOCIAL,
                                          log=lambda m: print(m, flush=True), preview=pv)
         finally:

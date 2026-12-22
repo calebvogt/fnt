@@ -92,8 +92,12 @@ def test_run_scores_a_folder_and_draws_a_review_session(tmp_path, monkeypatch):
         w.writerow(dict(trial="T1", video="v.mp4", start_s=0, dur_s=4, window="w0", seconds_read=4, body_px=BODY, scene="open", chases=1))
         w.writerow(dict(trial="T1", video="v.mp4", start_s=4, dur_s=4, window="w1", seconds_read=4, body_px=BODY, scene="open", chases=0))
     said = []
-    paths = mb.run(str(tmp_path), review=5, log=said.append)
+    paths = mb.run(str(tmp_path), review=5, log=said.append, species="vole")
+    import json
+    S = json.load(open(paths["behavior_settings"]))
+    assert S["species"] == "vole" and S["run_bls"] == mb.SPECIES["vole"].run_bls and S["chase"]["min_path_bl"] == 8.0
     D, W, B = (pd.read_csv(paths[k]) for k in ("behaviors", "behavior_windows", "behavior_bouts"))
+    assert (D.species == "vole").all() and (W.species == "vole").all()
     assert set(D.kind) >= {"run", "chase"} and (D.trial == "T1").all() and D.tracks_csv.map(os.path.exists).all()
     assert list(W.n_chase) == [1, 0] and W.tracks.tolist() == [2, 0]
     assert set(B.kind) <= set(mb.SOCIAL) and "chase" in set(B.kind) and {"focal", "other", "frame0", "pairs"} <= set(B.columns)

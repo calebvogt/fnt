@@ -1038,6 +1038,13 @@ at random, which opens in the behaviour review window (the command prints the
 line to run). The live preview shows each stretch's tracks with the bouts drawn
 on them in colour.
 
+`--species vole|mouse` picks that species' settings. Body lengths take care of
+size but not of speed: at the same body lengths a second a vole may be fleeing
+while a mouse is only walking. Every table has a `species` column and
+`behavior_settings.json` holds the thresholds used, so a result always says
+which settings made it. The vole and mouse settings start equal; neither has
+been set against hand scoring yet.
+
 What it cannot see: a sitting animal is not a moving patch, so huddling,
 grooming, sniffing and fights without a pursuit need masks. Tracks are pieces
 with no identity: an animal that stops and starts again is a new track, and

@@ -72,6 +72,20 @@ class Params:
     chase: tc.Rule = field(default_factory=lambda: tc.OPEN)
 
 
+# Settings by species. Body lengths cover size, not speed: at the same body lengths a second one species may
+# be fleeing while another only walks, so the speed thresholds are each species' own. "default" is what the
+# first version used. The vole and mouse entries start equal to it: neither has been set against hand scoring
+# yet (voles: the lab PC, from Caleb's vole reviews; mice: the home PC, from Summer's scoring and Caleb's mouse
+# reviews). The chase rule inside each is trail_chase's, set on mice.
+SPECIES: Dict[str, Params] = {"default": Params(), "vole": Params(), "mouse": Params()}
+
+
+def settings(P: Params, species: str = "default") -> Dict:
+    """The settings as plain values, for writing beside the results."""
+    d = {k: v for k, v in P.__dict__.items() if k != "chase"}
+    return dict(species=species, **d, chase=dict(P.chase.__dict__))
+
+
 def _bouts(mask: np.ndarray, gap: int, least: int) -> List[tuple]:
     return tc._runs(np.asarray(mask, bool), gap, least)
 
@@ -282,24 +296,32 @@ def _frame(video: str, index: int):
 
 
 def run(folder: str, out_dir: Optional[str] = None, P: Optional[Params] = None, review: int = 0, seed: int = 0,
-        review_kinds: Sequence[str] = SOCIAL, log=print, preview=None) -> Dict[str, str]:
+        review_kinds: Sequence[str] = SOCIAL, log=print, preview=None, species: str = "default") -> Dict[str, str]:
     """Score every stretch of a ``motion-chases`` folder (its ``windows.csv`` and the
     tracks beside it, or one folder down) and write, in ``out_dir`` (default: the
     folder): ``behaviors.csv`` (one row per bout), ``behavior_windows.csv`` (one row per
     stretch: bouts and seconds of each kind) and, with ``review`` > 0,
     ``behavior_bouts.csv``: that many bouts of each of ``review_kinds``, drawn at random,
-    as a :mod:`behavior_review` session. ``preview``: a :mod:`fnt.live_preview` window
+    as a :mod:`behavior_review` session. ``species`` names the settings (:data:`SPECIES`;
+    ``P`` overrides them); it is written in a ``species`` column of both tables, and the
+    settings themselves in ``behavior_settings.json``. ``preview``: a :mod:`fnt.live_preview` window
     that shows each stretch's tracks with the bouts drawn on them."""
     import csv
     import pandas as pd
 
-    P = P or Params()
+    import json
+
+    if species not in SPECIES:
+        raise ValueError(f"unknown species {species!r}: one of {', '.join(SPECIES)}")
+    P = P or SPECIES[species]
     out_dir = out_dir or folder
     os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "behavior_settings.json"), "w", encoding="utf-8") as fh:
+        json.dump(settings(P, species), fh, indent=1)
     with open(os.path.join(folder, "windows.csv"), newline="", encoding="utf-8") as fh:
         windows = list(csv.DictReader(fh))
     carry = [k for k in (windows[0] if windows else {}) if k not in ("video", "start_s", "dur_s", "window", "seconds_read",
-                                                                     "body_px", "scene", "chases")]
+                                                                     "body_px", "scene", "chases", "species")]
     rows, per = [], []
     for i, w in enumerate(windows):
         p = _tracks_path(folder, w["window"])
@@ -317,7 +339,7 @@ def run(folder: str, out_dir: Optional[str] = None, P: Optional[Params] = None, 
                 E = events(T, body, fps, P, scene, tracks)
         elif not p:
             log(f"no tracks for {w['window']}: skipped")
-        base = {k: w.get(k, "") for k in carry}
+        base = dict({k: w.get(k, "") for k in carry}, species=species)
         for e in E:
             rows.append(dict(base, video=w["video"], window=w["window"], tracks_csv=p, **e))
         per.append(dict(base, video=w["video"], start_s=w.get("start_s", ""), dur_s=w.get("dur_s", ""), window=w["window"],
@@ -333,14 +355,15 @@ def run(folder: str, out_dir: Optional[str] = None, P: Optional[Params] = None, 
         if (i + 1) % 50 == 0 or i + 1 == len(windows):
             log(f"[{i + 1}/{len(windows)}] {len(rows)} bouts")
     paths = {"behaviors": os.path.join(out_dir, "behaviors.csv"),
-             "behavior_windows": os.path.join(out_dir, "behavior_windows.csv")}
+             "behavior_windows": os.path.join(out_dir, "behavior_windows.csv"),
+             "behavior_settings": os.path.join(out_dir, "behavior_settings.json")}
 
     def save(path, frame):
         tmp = path + ".tmp"
         frame.to_csv(tmp, index=False)
         os.replace(tmp, path)
 
-    cols = carry + ["video", "window"] + EVENT_COLS + ["tracks_csv"]
+    cols = carry + ["species", "video", "window"] + EVENT_COLS + ["tracks_csv"]
     D = pd.DataFrame(rows, columns=cols)
     save(paths["behaviors"], D.round(3))
     save(paths["behavior_windows"], pd.DataFrame(per))
