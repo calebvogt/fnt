@@ -648,8 +648,12 @@ PRED_GROUP = "pred_calls"
 #: detection that ``mad join-fragments`` made from several (mad_join,
 #: 2026-11-09). They are listed here so a GUI rewrite of the crop keeps them:
 #: a string survives the str() below, where a list attr would not.
+#: ``unsure`` (the time it was set) marks a detection skipped in a call queue:
+#: seen, and left undecided on purpose (2026-12-22). It trains nothing and is
+#: no decision; an accept or a reject clears it.
 PRED_ATTRS = ("score", "class", "model_name", "threshold", "min_blob_pixels",
-              "harmonic_call_id", "harmonic_n", "f0_hz", "joined_from", "n_pieces")
+              "harmonic_call_id", "harmonic_n", "f0_hz", "joined_from", "n_pieces",
+              "unsure")
 # Read back with them; written only by _store_ridge (computed, never copied).
 _RIDGE_ATTRS = ("ridge_turns", "ridge_rate_hz", "ridge_depth_khz", "ridge_trill")
 

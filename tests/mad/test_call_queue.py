@@ -723,7 +723,8 @@ def test_skip_passes_over_decided_calls_and_opening_resumes_on_an_open_one():
     """2026-11-09: Skip and auto-advance walked onto calls already decided
     (in the window walk or an earlier session), and reopening started at the
     saved position. Now both go to the next call still to decide, and the end
-    of the queue wraps to the calls skipped earlier."""
+    of the queue wraps to a call passed without a decision (Next; a skipped
+    call is unsure and is not come back to: next test)."""
     w, wavs, root = make()
     rows = [(0, 1, ""), (1, 1, ""), (2, 1, ""), (0, 2, ""), (1, 2, ""), (2, 2, "")]
     q = queue_file(root, wavs, rows)
@@ -735,16 +736,75 @@ def test_skip_passes_over_decided_calls_and_opening_resumes_on_an_open_one():
     assert w._call_queue_pos == 2 and selected(w) == ("rec2.wav", "1")
     assert "4 to decide" not in w._queue_header_html()     # 3 open
     assert "3 to decide" in w._queue_header_html()
-    w._skip_current_pred()                                  # rec2/1 stays open
+    w._queue_step(+1)                                       # Next: rec2/1 stays open
     settle(w)
     assert selected(w) == ("rec0.wav", "2") and w._call_queue_pos == 3
     w._auto_advance = True
     w._reject_current_pred()                                # passes rec1/2 (decided)
     settle(w)
     assert w._call_queue_pos == 5 and selected(w) == ("rec2.wav", "2")
-    w._skip_current_pred()                                  # end: wrap to the skipped one
+    w._skip_current_pred()                                  # end: wrap to the one passed
     settle(w)
     assert w._call_queue_pos == 2 and selected(w) == ("rec2.wav", "1")
+
+
+def _unsure(wav):
+    return {r["blob_id"] for r in MS.read_pred_attrs(MS.masks_sibling_path(wav))
+            if r.get("unsure")}
+
+
+def test_skip_marks_a_queued_call_unsure_and_does_not_come_back():
+    """2026-12-22 (Caleb: a skip means unsure): the queue went back to the
+    skipped calls at its end, and a skipped call could not be told from one
+    never seen. Skip now stores the mark in the .mad; it survives reopening,
+    is no decision, and an accept or a reject clears it."""
+    w, wavs, root = make()
+    q = queue_file(root, wavs, [(0, 1, ""), (1, 1, ""), (2, 1, "")])
+    key = f"mad/call_queue_pos/{os.path.normcase(os.path.abspath(q))}"
+    w._settings.remove(key)
+    w.focus_recordings([q])
+    settle(w)
+    w._auto_advance = True
+    w._queue_window_walk = False
+    w._skip_current_pred()
+    settle(w)
+    assert selected(w) == ("rec1.wav", "1") and _unsure(wavs[0]) == {"1"}
+    assert "2 to decide · 1 unsure" in w._queue_header_html()
+    w._reject_current_pred()
+    settle(w)
+    w._skip_current_pred()                                  # the last call
+    settle(w)
+    assert selected(w) == ("rec2.wav", "1") and w._call_queue_pos == 2
+    assert "0 to decide · 2 unsure" in w._queue_header_html()
+    assert _unsure(wavs[1]) == set() and _unsure(wavs[2]) == {"1"}
+    assert not list(MS.td_iter_meta(MS.masks_sibling_path(wavs[0])))  # no decision
+    w._settings.remove(key)                                 # another session
+    w.focus_recordings([q])
+    settle(w)
+    assert "0 to decide · 2 unsure" in w._queue_header_html()
+    w._queue_goto(0)                                        # changed their mind
+    settle(w)
+    assert "(marked unsure)" in w._queue_header_html()
+    w._reject_current_pred()
+    settle(w)
+    assert _unsure(wavs[0]) == set()
+    assert "0 to decide · 1 unsure" in w._queue_header_html()
+
+
+def test_skip_in_the_window_walk_marks_nothing_unsure():
+    """There Skip leaves the neighbours of a call already decided."""
+    w, wavs, root = make([600, 700, 1600])
+    q = queue_file(root, wavs, [(0, 1, ""), (2, 3, "")])
+    w._settings.remove(f"mad/call_queue_pos/{os.path.normcase(os.path.abspath(q))}")
+    w.focus_recordings([q])
+    settle(w)
+    w._auto_advance = True
+    w._reject_current_pred()
+    settle(w)
+    assert selected(w) == ("rec0.wav", "2")
+    w._skip_current_pred()
+    settle(w)
+    assert selected(w) == ("rec2.wav", "3") and _unsure(wavs[0]) == set()
 
 
 def test_a_stale_detection_row_does_not_move_the_queue():

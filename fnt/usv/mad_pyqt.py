@@ -72,6 +72,49 @@ try:
 except Exception:
     HAS_SOUNDDEVICE = False
 
+#: The system's default output when a sound was last played (see _sd_play).
+_SD_LAST_OUTPUT = [None]
+
+
+def _default_output_name():
+    """The system's default sound output by Qt's own list, which follows
+    devices coming and going, or None if Qt cannot say."""
+    try:
+        from PyQt5.QtMultimedia import QAudioDeviceInfo
+        return QAudioDeviceInfo.defaultOutputDevice().deviceName() or None
+    except Exception:
+        return None
+
+
+def _sd_reset():
+    """Make PortAudio read the list of sound devices again. It reads it once,
+    when it starts, so headphones connected later, or a lid closed and opened,
+    left it playing to a device that was gone until MAD was restarted."""
+    try:
+        sd.stop()
+    except Exception:
+        pass
+    sd._terminate()
+    sd._initialize()
+
+
+def _sd_play(data, sr):
+    """``sd.play`` that survives a change of sound output: the device list is
+    read again when the default output has changed since the last sound, and
+    once more if playing fails (2026-12-22)."""
+    name = _default_output_name()
+    if _SD_LAST_OUTPUT[0] is not None and name != _SD_LAST_OUTPUT[0]:
+        try:
+            _sd_reset()
+        except Exception:
+            pass
+    _SD_LAST_OUTPUT[0] = name
+    try:
+        sd.play(data, sr)
+    except Exception:
+        _sd_reset()
+        sd.play(data, sr)
+
 
 #: How long the interpreter waits, per thread, for a MAD worker still running
 #: at exit. The device probe is the one that matters: it imports torch, which
@@ -4975,7 +5018,7 @@ class _ClipPlayer(QWidget):
                 sd.stop()
                 # Start the audio from the playhead, so Resume and Replay both
                 # line up with what is on screen.
-                sd.play(data[int(self._pos * sr):], sr)
+                _sd_play(data[int(self._pos * sr):], sr)
             except Exception:
                 pass
         self._t0 = time.time() - self._pos
@@ -11536,10 +11579,16 @@ class MADMainWindow(QMainWindow):
 
     def _skip_current_pred(self):
         """Leave the current detection undecided and jump to the next pending
-        one after it (no decision recorded); in a call queue, on to the
-        queue's next call."""
+        one after it (no decision recorded). In a call queue, mark the queued
+        call unsure, unless it is already decided (then Skip only leaves its
+        training window), and go on to the queue's next call: the queue does
+        not come back to a call marked unsure."""
         if bool(getattr(self, '_call_queue', None)) and not self._box_sel_ids:
             self._count_skips(1)
+            qa = self._queue_ann()
+            if qa is not None and qa.get('status') == 'prediction':
+                path, bid, _ = self._call_queue[self._call_queue_pos]
+                self._set_queue_unsure(path, bid, True)
             self._queue_step(+1)
             return
         sg = self.spectrogram
@@ -16431,7 +16480,7 @@ class MADMainWindow(QMainWindow):
             return None
         if self._call_queue_pos in hits:
             return self._call_queue_pos
-        open_ = [i for i in hits if not self._queue_is_decided(i)]
+        open_ = [i for i in hits if self._queue_is_open(i)]
         ahead = [i for i in open_ if i >= self._call_queue_pos]
         return (ahead or open_ or hits)[0]
 
@@ -16442,9 +16491,13 @@ class MADMainWindow(QMainWindow):
         from the queued recordings' .mad files when the queue opens."""
         from fnt.usv.usv_detector.fnt_mask_store import (
             masks_sibling_path, td_iter_meta)
-        done = set()
+        from fnt.usv.usv_detector.fnt_mask_store import read_pred_attrs
+        done, unsure = set(), set()
         for path in {p for p, _, _ in self._call_queue}:
             key = self._path_key(path)
+            unsure.update((key, str(r['blob_id']))
+                          for r in read_pred_attrs(masks_sibling_path(path))
+                          if r.get('unsure'))
             try:
                 for meta in td_iter_meta(masks_sibling_path(path)):
                     bid = meta.get('blob_id')
@@ -16453,6 +16506,7 @@ class MADMainWindow(QMainWindow):
             except Exception:
                 continue
         self._queue_decided = done
+        self._queue_unsure = unsure - done
 
     def _note_queue_decisions(self):
         """Fold the recording on screen into the decided set (its annotations
@@ -16472,6 +16526,37 @@ class MADMainWindow(QMainWindow):
                 done.discard((key, str(bid)))
             else:
                 done.add((key, str(bid)))
+                if (key, str(bid)) in getattr(self, '_queue_unsure', ()):
+                    self._set_queue_unsure(here, str(bid), False)
+
+    def _set_queue_unsure(self, path: str, bid: str, on: bool):
+        """Mark a queued detection unsure (Skip), or clear the mark, here and
+        in the recording's .mad. If the file cannot be written the mark still
+        holds for this session, and the log says so."""
+        import datetime
+        from fnt.usv.usv_detector.fnt_mask_store import (
+            masks_sibling_path, update_pred_attrs)
+        marks = getattr(self, '_queue_unsure', None)
+        if marks is None:
+            marks = self._queue_unsure = set()
+        (marks.add if on else marks.discard)((self._path_key(path), str(bid)))
+        try:
+            update_pred_attrs(masks_sibling_path(path), {str(bid): {
+                'unsure': datetime.datetime.now().isoformat(timespec='seconds')
+                if on else None}})
+        except Exception as e:
+            self._log(f"Could not save the unsure mark for detection {bid} in "
+                      f"{os.path.basename(path)}: {e}")
+
+    def _queue_is_unsure(self, pos: int) -> bool:
+        """Skipped in this queue or an earlier session, and still undecided."""
+        path, bid, _ = self._call_queue[pos]
+        return ((self._path_key(path), bid) in getattr(self, '_queue_unsure', ())
+                and not self._queue_is_decided(pos))
+
+    def _queue_is_open(self, pos: int) -> bool:
+        """Still to be looked at: neither decided nor marked unsure."""
+        return not (self._queue_is_decided(pos) or self._queue_is_unsure(pos))
 
     def _queue_is_decided(self, pos: int) -> bool:
         path, bid, _ = self._call_queue[pos]
@@ -16484,9 +16569,10 @@ class MADMainWindow(QMainWindow):
         return (self._path_key(path), bid) in getattr(self, '_queue_decided', ())
 
     def _queue_next_open(self, start: int) -> Optional[int]:
-        """First undecided queued call at or after ``start``, or None."""
+        """First queued call at or after ``start`` that is neither decided nor
+        marked unsure, or None."""
         for p in range(max(0, start), len(self._call_queue)):
-            if not self._queue_is_decided(p):
+            if self._queue_is_open(p):
                 return p
         return None
 
@@ -16595,7 +16681,9 @@ class MADMainWindow(QMainWindow):
             dt = (self.spectrogram.hop / float(self.sample_rate)
                   if self.sample_rate else 0)
             st = ann.get('status')
-            state = ("" if st == 'prediction'
+            state = (" (marked unsure)" if st == 'prediction'
+                     and self._queue_is_unsure(pos)
+                     else "" if st == 'prediction'
                      else " (already rejected)" if st == 'rejected'
                      else " (marked as a fragment)"
                      if FRAGMENT_TAG in (ann.get('tags') or ())
@@ -16605,10 +16693,12 @@ class MADMainWindow(QMainWindow):
             if n_win:
                 where += (f" &nbsp;·&nbsp; <span style='color:#ff9f40'>"
                           f"{n_win} pending in its training window</span>")
-        left = sum(1 for p in range(len(queue)) if not self._queue_is_decided(p))
+        left = sum(1 for p in range(len(queue)) if self._queue_is_open(p))
+        n_un = sum(1 for p in range(len(queue)) if self._queue_is_unsure(p))
         return (f"<span style='background:#00505a; color:#00e5ff'>"
                 f"&nbsp;<b>CALL QUEUE {pos + 1}/{len(queue)}</b>"
-                f" · {left} to decide&nbsp;</span>"
+                f" · {left} to decide"
+                + (f" · {n_un} unsure" if n_un else "") + "&nbsp;</span>"
                 f" &nbsp;<span style='color:#00e5ff'>{where}"
                 + (f" &nbsp;·&nbsp; {note}" if note else "")
                 + "</span> &nbsp;&nbsp; ")
@@ -16616,9 +16706,10 @@ class MADMainWindow(QMainWindow):
     def _queue_step(self, step: int):
         """Next / Skip / auto-advance (+1): the next queued call still to
         decide -- calls decided earlier (in an earlier session, or in a
-        training-window walk) are passed over. Past the end, back to the first
-        one still undecided, if any. Back (-1) steps one call, decided or not,
-        so earlier decisions can be revisited."""
+        training-window walk) or marked unsure with Skip are passed over. Past
+        the end, back to the first one never decided nor skipped, if any (one
+        passed with Next). Back (-1) steps one call, decided or not, so
+        earlier decisions can be revisited."""
         n = len(self._call_queue)
         self._queue_dir = 1 if step >= 0 else -1   # a deleted queued call is passed over this way
         if step < 0:
@@ -16631,18 +16722,22 @@ class MADMainWindow(QMainWindow):
         if pos is None:
             first = self._queue_next_open(0)
             if first is None:
+                n_un = sum(1 for p in range(n) if self._queue_is_unsure(p))
+                self._update_view_header()
                 self.status_bar.showMessage(
+                    f"End of the queue: all {n} calls seen, {n - n_un} decided "
+                    f"and {n_un} unsure" if n_un else
                     f"End of the queue: all {n} calls decided")
                 return
             if first == self._call_queue_pos:
                 self.status_bar.showMessage(
                     "End of the queue: this is the only call still undecided")
                 return
-            left = sum(1 for p in range(n) if not self._queue_is_decided(p))
+            left = sum(1 for p in range(n) if self._queue_is_open(p))
             self._queue_goto(first)
             self.status_bar.showMessage(
-                f"End of the queue — back to the first of {left} skipped "
-                "call(s) still undecided")
+                f"End of the queue — back to the first of {left} call(s) "
+                "still to decide")
             return
         self._queue_goto(pos)
 
@@ -20968,7 +21063,7 @@ class MADMainWindow(QMainWindow):
                 segment = signal.resample(segment, n_output_samples).astype(np.float32)
                 rate = self.playback_speed
             import time as _time
-            sd.play(segment, output_sr)
+            _sd_play(segment, output_sr)
             # Record the wall-clock start as close to sd.play() as possible so
             # the playhead math isn't skewed by unrelated work below.
             self._playback_start_time = _time.time()
