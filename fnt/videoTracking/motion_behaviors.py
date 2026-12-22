@@ -48,7 +48,7 @@ COLOURS = {"run": (0, 159, 230), "dart": (66, 228, 240), "walk": (115, 158, 0), 
            "approach": (233, 180, 86), "leave": (167, 121, 204), "near": (178, 114, 0),
            "follow": (0, 94, 213), "chase": (60, 60, 200)}
 EVENT_COLS = ["kind", "frame0", "frame1", "t0_s", "dur_s", "actor", "recipient", "x", "y", "speed_bls",
-              "vmax_bls", "path_bl", "min_dist_bl", "pairs"]
+              "vmax_bls", "recipient_vmax_bls", "path_bl", "min_dist_bl", "pairs"]
 
 
 @dataclass
@@ -79,7 +79,7 @@ def _bouts(mask: np.ndarray, gap: int, least: int) -> List[tuple]:
 def _event(kind: str, f0: int, f1: int, fps: float, actor, recipient="", **kw) -> Dict:
     e = dict(kind=kind, frame0=int(f0), frame1=int(f1), t0_s=f0 / fps, dur_s=(f1 - f0 + 1) / fps, actor=int(actor),
              recipient="" if recipient == "" else int(recipient), x=np.nan, y=np.nan, speed_bls=np.nan,
-             vmax_bls=np.nan, path_bl=np.nan, min_dist_bl=np.nan, pairs="")
+             vmax_bls=np.nan, recipient_vmax_bls=np.nan, path_bl=np.nan, min_dist_bl=np.nan, pairs="")
     e.update(kw)
     return e
 
@@ -144,10 +144,10 @@ def pair_events(tracks: Dict[int, Dict[str, np.ndarray]], body_px: float, fps: f
 
             def meet(kind, s, e, who_a: bool, **kw):
                 sl = slice(s, e + 1)
-                act, rec, v = (a, b, va) if who_a else (b, a, vb)
+                act, rec, v, vr = (a, b, va, vb) if who_a else (b, a, vb, va)
                 out.append(_event(kind, f0 + s, f0 + e, fps, act, rec, x=float(mx[sl].mean()), y=float(my[sl].mean()),
                                   speed_bls=float(v[sl].mean()), vmax_bls=float(v[sl].max()),
-                                  path_bl=float(v[sl].sum() / fps), min_dist_bl=float(dbl[sl].min()), **kw))
+                                  recipient_vmax_bls=float(vr[sl].max()), path_bl=float(v[sl].sum() / fps), min_dist_bl=float(dbl[sl].min()), **kw))
 
             for s, e in _bouts(dbl <= P.near_bl, gap, tc._n(P.near_s, fps)):
                 meet("near", s, e, True)
@@ -173,8 +173,21 @@ def trail_events(T, tracks: Dict[int, Dict[str, np.ndarray]], body_px: float, fp
     spans = []
 
     def add(kind, c):
+        top, gap = 0.0, np.inf                 # the fled animal's top speed; the closest the two came
+        for le, fo, a, b in c.get("pairs", []):
+            L, F = tracks.get(le), tracks.get(fo)
+            if L is None or F is None:
+                continue
+            m = (L["f"] >= a) & (L["f"] <= b)
+            if m.any():
+                top = max(top, float(L["v"][m].max()) * fps / body_px)
+            f0, f1 = max(a, L["f"][0], F["f"][0]), min(b, L["f"][-1], F["f"][-1])
+            if f1 >= f0:
+                il, jf = slice(f0 - L["f"][0], f1 - L["f"][0] + 1), slice(f0 - F["f"][0], f1 - F["f"][0] + 1)
+                gap = min(gap, float(np.hypot(L["x"][il] - F["x"][jf], L["y"][il] - F["y"][jf]).min()) / body_px)
         out.append(_event(kind, c["frame0"], c["frame1"], fps, c["follower"], c["leader"], x=c["x"], y=c["y"],
                           speed_bls=c["speed_bls"], vmax_bls=c["vmax_bls"], path_bl=c["path_bl"],
+                          recipient_vmax_bls=top if top > 0 else np.nan, min_dist_bl=gap if np.isfinite(gap) else np.nan,
                           pairs=tc.pairs_text(c.get("pairs", []))))
 
     for c in found:
@@ -195,7 +208,8 @@ def events(T, body_px: float, fps: float, P: Optional[Params] = None, scene: str
     """Every behaviour in a table of tracks (``frame``, ``track``, ``x``, ``y``), in time
     order. One dict per bout: kind, frame0, frame1, t0_s, dur_s, actor, recipient (track
     ids; empty for one animal), x, y (where), speed_bls and vmax_bls (the actor's),
-    path_bl, min_dist_bl (two animals), pairs (chase and follow: the track pairs)."""
+    recipient_vmax_bls (two animals: the other's top speed; in a chase, the fled animal's),
+    path_bl, min_dist_bl (two animals: the closest they came), pairs (chase and follow: the track pairs)."""
     P = P or Params()
     if tracks is None:
         tracks = tc.prepare(T, body_px, fps, P.chase if scene != "box" else tc.BOX)

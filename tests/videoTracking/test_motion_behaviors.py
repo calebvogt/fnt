@@ -70,6 +70,7 @@ def test_slow_trail_following_is_a_follow_and_fast_a_chase():
     E = mb.events(table(line(60, 8), line(60, 8, x0=100 - 8 * BODY * 0.5)), BODY, FPS)
     ch = kinds(E, "chase")
     assert len(ch) == 1 and (ch[0]["actor"], ch[0]["recipient"]) == (1, 0) and not kinds(E, "follow")
+    assert 7 < ch[0]["recipient_vmax_bls"] < 9 and 3.5 < ch[0]["min_dist_bl"] < 4.5      # the fled animal's top speed; the gap
 
 
 def test_summary_counts_every_kind():

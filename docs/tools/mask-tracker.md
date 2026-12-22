@@ -1029,7 +1029,9 @@ python -m fnt.videoTracking.mask_tracker_cli motion-behaviors --tracks <folder> 
 | `chase` | actor, recipient | the chase rule of `motion-chases` |
 
 It writes `behaviors.csv` (one row per bout: kind, frames, time, actor and
-recipient track, place, the actor's speed, path, closest distance),
+recipient track, place, the actor's speed, the other animal's top speed, path,
+closest distance; for a chase or a follow these are the fled animal's top speed
+and the closest the pursuer came),
 `behavior_windows.csv` (one row per stretch: bouts and seconds of each kind)
 and, with `--review N`, `behavior_bouts.csv`: N bouts of each social kind drawn
 at random, which opens in the behaviour review window (the command prints the
