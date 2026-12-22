@@ -182,3 +182,30 @@ def test_focus_needs_a_project_on_launch():
 if __name__ == "__main__":
     import sys
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_a_reopened_focus_starts_on_the_first_unfinished_recording():
+    """2026-12-21: the list reopened on a finished recording at 0 s, with
+    nothing selected and Next (N) dead."""
+    from test_call_queue import make as make_dets, selected, settle
+    w, wavs, root = make_dets()
+    w._maybe_prompt_next_file = lambda: None
+    w._auto_advance = True
+    lst = os.path.join(root, "plain.txt")
+    with open(lst, "w") as f:
+        f.write("\n".join(wavs) + "\n")
+    w.focus_recordings([lst])
+    settle(w)
+    assert selected(w) == ("rec0.wav", "1")
+    for _ in range(3):
+        w._accept_current_pred()
+        settle(w)
+    assert w._review_sets[0]["next"].isEnabled()
+    w._pred_next()                              # finished: on to the next one
+    settle(w)
+    assert selected(w) == ("rec1.wav", "1")
+    w._accept_current_pred()
+    settle(w)
+    w.focus_recordings([lst])                   # reopened part-way
+    settle(w)
+    assert selected(w) == ("rec1.wav", "2")

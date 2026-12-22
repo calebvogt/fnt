@@ -105,7 +105,9 @@ regime. A defensible policy for counting vocalizations:
   distance, so labeling them turns one vocalization into 1–N detections and
   makes the count partly a measure of proximity to the microphone. Your
   training tiles span the full frequency axis, so an unpainted harmonic sitting
-  above a painted fundamental is actively taught as *not a call*.
+  above a painted fundamental is actively taught as *not a call*. A detection
+  that inference grouped as a harmonic is shown as `USV·H2` with a dotted line to
+  its call, and a call queue does not ask you to decide it.
 - Pick a concrete faint-call floor (e.g. "a contour I can follow across ≥3
   columns") and keep it. The CSV records `snr_db` per call, so you can filter
   later; labeling low preserves that option, skipping does not.
@@ -230,6 +232,20 @@ clicking a recording all move through the queue too; clicking a recording
 opens its next undecided queued call. Use it to judge a
 random sample of detections (an honest precision) or the calls two models
 disagree on. Lines without a detection keep the ordinary per-recording focus.
+
+**Fragment (F)** is for a real call whose mask covers only part of it. The
+detection counts as accepted and is tagged `#fragment`, but it does not train:
+accepting a partial mask would teach the model that the uncovered part of the
+call is background. The sound around a fragment is also left out of the loss in
+every other example's window. Accept (A) on a fragment makes it an ordinary
+accepted call; Reject (R) says it was not a call. The **?** beside the button
+opens the same explanation.
+
+When one call was found in several pieces, select them all (drag a box or
+shift-click) and press F once: each becomes a fragment and they share a
+`fragment_group`, which records that they are one call. If the call clearly
+carries on across the gaps, **Edit N shapes together** (right-click) is better:
+paint the gaps, press Enter, and the pieces become one whole call that trains.
 
 The **Min score** slider hides pending calls below a confidence. It never hides
 accepted or rejected calls, and the count label always says how many are hidden.

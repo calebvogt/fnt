@@ -541,6 +541,14 @@ def _examples_to_annotations(examples, wav_name, grid_shape, kinds=("label",)):
         # with no example behind it" and not draw the call twice.
         if meta.get("blob_id") is not None:
             ann["blob_id"] = meta["blob_id"]
+        # What the reviewer wrote on the call. Without these a reopened call
+        # looked untagged, and the next tag written replaced the stored ones.
+        if meta.get("note"):
+            ann["note"] = str(meta["note"])
+        if meta.get("tags"):
+            ann["tags"] = [str(t) for t in meta["tags"]]
+        if meta.get("fragment_group"):
+            ann["fragment_group"] = str(meta["fragment_group"])
         # The label's brightness ridge, in spectrogram bins, from the frame it
         # starts at; tied to this mask object like a prediction's (MAD hides a
         # ridge once its mask is edited).
@@ -818,7 +826,7 @@ def crop_to_context(ex: Dict, context_ms) -> Dict:
     if lo == 0 and hi == m.shape[1]:
         return ex
     out = dict(ex)
-    for k in ("spec", "mask", "neighbors"):
+    for k in ("spec", "mask", "neighbors", "fragment_zone"):
         if out.get(k) is not None:
             out[k] = np.asarray(out[k])[:, lo:hi]
     meta["patch_t_off"] = int(meta.get("patch_t_off") or 0) + lo
@@ -873,7 +881,8 @@ def confirmed_neighbours(examples: Sequence[Dict]) -> List[Optional[np.ndarray]]
     groups: Dict[tuple, List[int]] = {}
     for i, ex in enumerate(examples):
         meta = ex.get("meta") or {}
-        if (_ms.example_kind(meta) == "label" and _placed(meta) and _rec(meta)
+        if (_ms.example_kind(meta) == "label" and not _ms.is_fragment(meta)
+                and _placed(meta) and _rec(meta)
                 and ex.get("mask") is not None):
             key = (_rec(meta),) + tuple(meta.get(k) for k in _GRID_KEYS)
             groups.setdefault(key, []).append(i)
@@ -919,6 +928,63 @@ def confirmed_neighbours(examples: Sequence[Dict]) -> List[Optional[np.ndarray]]
                 win = np.zeros((H, W), dtype=bool)
             win[f0 - a_f:f1 - a_f, t0 - a_t:t1 - a_t] |= piece
         out[i] = win
+    return out
+
+
+#: How far around a fragment's box its uncovered sound may lie: ~50 ms each
+#: side at hop 128 / 250 kHz, ~10 kHz above and below.
+FRAGMENT_PAD_FRAMES = 100
+FRAGMENT_PAD_BINS = 40
+
+
+def fragment_zones(examples: Sequence[Dict]) -> List[Optional[np.ndarray]]:
+    """For each example, the parts of its patch near a call marked as a
+    fragment (``#fragment``): a bool array shaped like the patch, or ``None``.
+
+    A fragment's mask misses some of its call, and nobody has said which
+    pixels. Inside another example's window that sound would train as
+    background, so the area around the fragment is left out of the loss.
+    """
+    import os as _os
+    from . import fnt_mask_store as _ms
+
+    def _key(meta):
+        return ((_os.path.basename(str(meta.get("source_wav", "") or "")),)
+                + tuple(meta.get(k) for k in _GRID_KEYS))
+
+    boxes: Dict[tuple, List[tuple]] = {}
+    for ex in examples:
+        meta = ex.get("meta") or {}
+        if not _ms.is_fragment(meta) or not _neighbour_placeable(ex):
+            continue
+        f, t = np.nonzero(np.asarray(ex["mask"]) > 0)
+        if not len(t):
+            continue
+        t_off = int(meta["patch_t_off"])
+        f_off = int(meta.get("patch_f_off") or 0)
+        boxes.setdefault(_key(meta), []).append(
+            (t_off + int(t.min()) - FRAGMENT_PAD_FRAMES,
+             t_off + int(t.max()) + 1 + FRAGMENT_PAD_FRAMES,
+             f_off + int(f.min()) - FRAGMENT_PAD_BINS,
+             f_off + int(f.max()) + 1 + FRAGMENT_PAD_BINS))
+    out: List[Optional[np.ndarray]] = [None] * len(examples)
+    if not boxes:
+        return out
+    for i, ex in enumerate(examples):
+        meta = ex.get("meta") or {}
+        if _ms.is_fragment(meta) or not _neighbour_placeable(ex):
+            continue
+        H, W = np.asarray(ex["mask"]).shape
+        a_t = int(meta["patch_t_off"])
+        a_f = int(meta.get("patch_f_off") or 0)
+        for t0, t1, f0, f1 in boxes.get(_key(meta), ()):
+            t0, t1 = max(0, t0 - a_t), min(W, t1 - a_t)
+            f0, f1 = max(0, f0 - a_f), min(H, f1 - a_f)
+            if t1 <= t0 or f1 <= f0:
+                continue
+            if out[i] is None:
+                out[i] = np.zeros((H, W), dtype=bool)
+            out[i][f0:f1, t0:t1] = True
     return out
 
 
@@ -990,6 +1056,13 @@ def collect_training_examples(
         if not _neighbour_placeable(ex):
             continue
         ex["neighbors"] = rebuilt
+    # Calls marked as fragments do not train, and the sound around them is
+    # left out of the loss in every other example's window.
+    for ex, zone in zip(examples, fragment_zones(examples)):
+        if zone is not None:
+            ex["fragment_zone"] = zone
+    examples = [ex for ex in examples
+                if not _ms.is_fragment(ex.get("meta") or {})]
     # After the neighbours, which place calls by the full patch's offsets.
     if context_ms is not None:
         examples = [crop_to_context(ex, context_ms) for ex in examples]
@@ -1039,6 +1112,13 @@ def collect_training_examples(
             # the original problem: the weight mask is 1 across the patch, so
             # an unpainted neighbour trained as background.
             mask = np.maximum(mask, nb.astype(mask.dtype))
+        zone = ex.get("fragment_zone")
+        if zone is not None:
+            # Traced pixels, and a rejection's own shape, still train.
+            zone = np.asarray(zone) & ~(np.asarray(ex["mask"]) > 0)
+            if nb is not None:
+                zone = zone & ~nb
+            ignore = zone if ignore is None else (ignore | zone)
         # Provenance for the split. Fall back to the positional index for
         # examples with no id, so distinct calls never collapse into one group.
         src = Path(str(meta.get("source_wav", ""))).name or "<unknown>"

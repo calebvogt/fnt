@@ -558,6 +558,143 @@ def test_a_mad_changed_since_the_prefetch_is_read_again():
     assert pend == [2]                               # the .mad as it is now
 
 
+def _open_near(offs, rows):
+    w, wavs, root = make(offs)
+    w._auto_advance = True
+    q = queue_file(root, wavs, rows)
+    w._settings.remove(f"mad/call_queue_pos/{os.path.normcase(os.path.abspath(q))}")
+    w.focus_recordings([q])
+    settle(w)
+    return w
+
+
+def _box(w, *bids):
+    w._box_sel_ids = [a["id"] for a in w.spectrogram.annotations
+                      if str(a.get("blob_id")) in bids]
+
+
+def _review_box_and_neighbours(key):
+    # queued call 2 (700); 1 and 3 share its window, 4 (1600) is outside it
+    w = _open_near([640, 700, 760, 1600], [(0, 2, ""), (1, 1, "")])
+    _box(w, "2", "3")
+    w._shortcut_review(key)
+    settle(w)
+    assert w._queue_ann() is not None                     # still the queue's call
+    assert selected(w) == ("rec0.wav", "1")               # inside the window
+    w._shortcut_review(key)
+    settle(w)
+    assert selected(w) == ("rec1.wav", "1")               # never blob 4
+
+
+def test_accepting_several_with_the_queued_call_keeps_to_its_window():
+    """2026-12-21: A on a box selection gave the queued call a new id, the
+    queue lost it, and review went on to a call outside the window."""
+    _review_box_and_neighbours("accepted")
+
+
+def test_rejecting_several_with_the_queued_call_keeps_to_its_window():
+    _review_box_and_neighbours("rejected")
+
+
+def test_a_neighbour_decided_first_leads_back_to_the_queued_call():
+    for act in ("accept", "delete"):
+        for several in (False, True):
+            w = _open_near([640, 700, 760, 1600], [(0, 2, ""), (1, 1, "")])
+            if several:
+                _box(w, "1", "3")
+            else:
+                w._on_annotation_clicked(next(
+                    i for i, a in enumerate(w.spectrogram.annotations)
+                    if str(a.get("blob_id")) == "3"))
+            (w._accept_current_pred if act == "accept"
+             else w._delete_selected_annotation)()
+            settle(w)
+            assert selected(w) == ("rec0.wav", "2"), (act, several)
+
+
+def test_deleting_several_with_the_queued_call_moves_on():
+    w = _open_near([640, 700, 760, 1600], [(0, 2, ""), (1, 1, "")])
+    _box(w, "2", "3")
+    w._delete_selected_annotation()
+    settle(w)
+    assert selected(w) == ("rec1.wav", "1")
+
+
+def test_a_stored_harmonic_is_shown_and_left_out_of_the_walk():
+    """2026-12-21: inference had grouped a 120 kHz mark with its 60 kHz call,
+    but MAD showed it as one more call to decide."""
+    w, wavs, root = make([640, 700, 760, 1600])
+    MS.update_pred_attrs(MS.masks_sibling_path(wavs[0]), {
+        "2": {"harmonic_call_id": "2", "harmonic_n": 1},
+        "3": {"harmonic_call_id": "2", "harmonic_n": 2}})
+    w._auto_advance = True
+    q = queue_file(root, wavs, [(0, 2, ""), (1, 1, "")])
+    w._settings.remove(f"mad/call_queue_pos/{os.path.normcase(os.path.abspath(q))}")
+    w.focus_recordings([q])
+    settle(w)
+    sg = w.spectrogram
+    at = {str(a["blob_id"]): i for i, a in enumerate(sg.annotations)}
+    assert sg.annotations[at["3"]]["harmonic_n"] == 2
+    assert "harmonic_n" not in sg.annotations[at["2"]]
+    assert sg.harmonic_group_of(at["2"]) == {at["2"], at["3"]}
+    assert sg.harmonic_group_of(at["1"]) == {at["1"]}
+    w._accept_current_pred()                        # a new id: the link holds
+    settle(w)
+    assert sg.harmonic_group_of(at["3"]) == {at["2"], at["3"]}
+    assert selected(w) == ("rec0.wav", "1")
+    w._accept_current_pred()
+    settle(w)
+    assert selected(w) == ("rec1.wav", "1")         # not the harmonic
+
+
+def test_accepting_keeps_a_harmonic_assignment():
+    w, wavs, root = make([640, 700])
+    settle(w)
+    w._maybe_prompt_next_file = lambda: None      # both get decided
+    w._auto_advance = False
+    sg = w.spectrogram
+    at = {str(a["blob_id"]): i for i, a in enumerate(sg.annotations)}
+    lo, up = sg.annotations[at["1"]], sg.annotations[at["2"]]
+    key = os.path.normcase(w._active_review_wav_path())
+    w._forced_harmonics[key] = {str(up["id"]): str(lo["id"])}
+    up["harmonic_n"], up["harmonic_call"] = 2, str(lo["id"])
+    sg.harmonic_links = [(lo["id"], up["id"], 2)]
+    for b in ("1", "2"):
+        w._on_annotation_clicked(at[b])
+        w._accept_current_pred()
+    assert w._forced_harmonics[key] == {str(up["id"]): str(lo["id"])}
+    assert sg.harmonic_group_of(at["1"]) == {at["1"], at["2"]}
+    meta = next(m for m in MS.td_iter_meta(MS.masks_sibling_path(wavs[0]))
+                if str(m["blob_id"]) == "2")
+    assert meta["harmonic_n"] == 2
+    assert meta["harmonic_forced"] == str(lo["id"])
+
+
+def test_a_decision_in_a_long_recording_does_not_restyle_the_list_row_by_row():
+    """2026-12-21: with 2,267 detections every accept in a queue took 17 s,
+    all of it the view answering one "row changed" per restyled cell."""
+    w, wavs, root = make([300 + 6 * i for i in range(400)])
+    q = queue_file(root, wavs, [(0, 200, ""), (1, 1, "")])
+    w._settings.remove(f"mad/call_queue_pos/{os.path.normcase(os.path.abspath(q))}")
+    w.focus_recordings([q])
+    settle(w)
+    w._auto_advance = False
+    told = []
+    w.annotation_list.model().dataChanged.connect(lambda *a: told.append(1))
+    w._accept_current_pred()
+    settle(w)
+    assert len(told) < 60
+    tree = w.annotation_list
+    rows = [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
+    marked = [r for r in rows if r.text(0).startswith("▶")]
+    assert len(rows) == 400 and len(marked) == 1
+    assert marked[0].font(0).bold()
+    assert marked[0].foreground(0).color() == M.QColor(0, 229, 255)
+    assert marked[0].data(0, M.Qt.UserRole)[2:] == (w._call_queue_ann_id, "confirmed")
+    assert all(r.foreground(0).color().alpha() == 110 and not r.font(0).bold()
+               for r in rows if r is not marked[0])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

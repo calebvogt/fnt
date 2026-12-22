@@ -30,6 +30,13 @@ Each recording's masks, detections and review status live in its `<recording>_FN
 
 ## Consecutive-detection merging
 
+MAD scans a recording in windows 2,048 frames wide (about a second at 250 kHz
+and hop 128) that overlap by one training tile. The network trains on 256-frame
+tiles but reads wider ones just as well, and wide windows have far fewer edges,
+where a call would be judged with part of it out of view. `scan_frames = 0` in
+`MADInferenceConfig` goes back to the training tile, and the .mad records the
+width used (`last_infer_scan_frames`).
+
 A long call can surface as several adjacent blobs — split across inference tile
 seams or broken by a brief sub-threshold dip. Optional **consecutive merging**
 stitches these back into one detection: blobs that are close enough in time

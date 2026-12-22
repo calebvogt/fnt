@@ -375,7 +375,8 @@ def set_grid_attrs(h5_path: str, **params) -> None:
 #: "inference never ran" look identical without it, and the first is a real
 #: result the user should not have to re-derive by re-running.
 _RUN_KEYS = ("last_infer_at", "last_infer_model", "last_infer_threshold",
-             "last_infer_min_blob", "last_infer_merge", "last_infer_n")
+             "last_infer_min_blob", "last_infer_merge", "last_infer_n",
+             "last_infer_scan_frames")
 
 
 def set_infer_run_attrs(h5_path: str, **params) -> None:
@@ -388,7 +389,8 @@ def set_infer_run_attrs(h5_path: str, **params) -> None:
                 continue
             if isinstance(v, str):
                 f.attrs[k] = v
-            elif k in ("last_infer_min_blob", "last_infer_n"):
+            elif k in ("last_infer_min_blob", "last_infer_n",
+                       "last_infer_scan_frames"):
                 f.attrs[k] = int(v)          # counts are counts, not 3286.0
             elif k == "last_infer_merge":
                 f.attrs[k] = int(bool(v))
@@ -1736,6 +1738,19 @@ def example_kind(meta: Dict) -> str:
     anything written before negatives existed) or ``'negative'`` (a rejected
     detection, kept as an explicit hard negative)."""
     return str((meta or {}).get("kind") or "label")
+
+
+#: Tag on an accepted call whose mask covers only part of it (F in MAD).
+FRAGMENT_TAG = "#fragment"
+
+
+def is_fragment(meta: Dict) -> bool:
+    """Is this an accepted call marked as a fragment? It counts as a call, but
+    its mask leaves out part of the sound, so it must not train: a column that
+    holds any labelled pixel is supervised at every frequency, which would
+    teach the uncovered part as background."""
+    return (example_kind(meta) == "label"
+            and FRAGMENT_TAG in ((meta or {}).get("tags") or []))
 
 
 def td_iter_meta(h5_path: str) -> Iterator[Dict]:

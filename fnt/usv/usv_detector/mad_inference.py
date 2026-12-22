@@ -46,6 +46,16 @@ class MADInferenceConfig:
     tile_time_frames: int = 256
     tile_freq_bins: int = 512
     tile_overlap_fraction: float = 0.25
+    # Width of the windows a recording is scanned in, in frames (0 = the
+    # model's training tile, overlapping by ``tile_overlap_fraction``). The
+    # network is fully convolutional, so it reads a window wider than the tile
+    # it trained on, and a wide window has far fewer edges, where a call is
+    # judged with part of it out of view. Measured on the 8x8 mouse project
+    # (ft_r8, 2026-12-21): shifting the tile grid changed 28% of masks at 256
+    # frames and 25% overlap, 18% at 75% overlap (3x the time), and 14% at
+    # 2048 frames, which also scans slightly faster than the first. See
+    # scan_tiles.
+    scan_frames: int = 2048
     device: str = "auto"
     # Tiles per forward pass. 8 keeps a modest GPU busy; raise to 16-32 on a
     # card with plenty of VRAM for a near-linear throughput win, lower it on
@@ -231,6 +241,25 @@ def _sliding_tile_starts(total: int, tile: int, overlap_fraction: float) -> List
     if starts[-1] != last_start:
         starts.append(last_start)
     return starts
+
+
+def scan_tiles(cfg, ckpt: Dict, n_frames: int) -> Tuple[int, float, int]:
+    """``(tile_time_frames, overlap_fraction, batch_size)`` to scan a
+    spectrogram of ``n_frames`` columns with.
+
+    Windows are ``cfg.scan_frames`` wide (never narrower than the model's
+    training tile, a multiple of 32 as the encoder needs, and no wider than a
+    short recording fills) and overlap by one training tile. The batch shrinks
+    in step, so GPU memory stays what ``cfg.batch_size`` training tiles take.
+    """
+    train = int(ckpt.get('tile_time_frames', getattr(cfg, 'tile_time_frames', 256)))
+    overlap = float(cfg.tile_overlap_fraction)
+    batch = int(cfg.batch_size)
+    wide = int(getattr(cfg, 'scan_frames', 0) or 0)
+    wide = (min(wide, max(train, int(n_frames))) + 31) // 32 * 32
+    if wide <= train:
+        return train, overlap, batch
+    return wide, min(0.5, train / wide), max(1, batch * train // wide)
 
 
 def _hann_weight_1d(n: int) -> np.ndarray:
@@ -1754,13 +1783,15 @@ def run_inference_on_file(
         progress('spec', 1, 1)
 
     _t_inf0 = _time.perf_counter()
+    tile_time_frames, tile_overlap, tile_batch = scan_tiles(
+        cfg, ckpt, spec.shape[1])
     prob = infer_probability_mask(
         model, spec,
         tile_freq_bins=tile_freq_bins,
         tile_time_frames=tile_time_frames,
-        overlap_fraction=cfg.tile_overlap_fraction,
+        overlap_fraction=tile_overlap,
         device=device,
-        batch_size=cfg.batch_size,
+        batch_size=tile_batch,
         use_amp=cfg.amp,
         chunk_frames=cfg.chunk_frames,
         progress=(lambda i, n: progress('infer', i, n)) if progress else None,
@@ -2015,6 +2046,7 @@ def run_inference_on_file(
             last_infer_min_blob=int(cfg.min_blob_pixels),
             last_infer_merge=1.0 if cfg.merge_consecutive else 0.0,
             last_infer_n=float(len(blobs)),
+            last_infer_scan_frames=int(tile_time_frames),
         )
         # The detections just got their ridges (each new one keeps its image);
         # complete the labels' and stamp the file, so no later fill reopens it.

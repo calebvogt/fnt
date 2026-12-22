@@ -54,7 +54,7 @@ from PyQt5.QtWidgets import (
 from fnt.usv.audio_widgets import (
     MAX_EXPORT_MP, SpectrogramWidget, WaveformOverviewWidget)
 from scipy.ndimage import binary_erosion as ndi_binary_erosion
-from fnt.usv.usv_detector.fnt_mask_store import REJECTED_KINDS
+from fnt.usv.usv_detector.fnt_mask_store import FRAGMENT_TAG, REJECTED_KINDS
 from fnt.usv.usv_detector.spectrogram import NO_WINDOW
 from fnt.usv.usv_detector.mad_labels import pred_csv_sibling_path
 from fnt.usv.usv_detector.mad_project import (
@@ -1855,6 +1855,32 @@ class MADSpectrogramWidget(SpectrogramWidget):
                 return ai
         return None
 
+    @staticmethod
+    def _link_keys(ann) -> List[str]:
+        """The names a harmonic link may know a call by: its id, and its
+        detection, which stays the same when accepting gives it a new id."""
+        keys = [ann.get('id')]
+        if ann.get('blob_id') is not None:
+            keys.append(f"blob:{ann['blob_id']}")
+        return keys
+
+    def load_stored_harmonics(self, crops: Dict[str, Dict]):
+        """Show the harmonic grouping inference stored with the detections
+        (``harmonic_call_id``: the lowest member's blob_id; ``harmonic_n``)."""
+        have = {str(a.get('blob_id')) for a in self.annotations
+                if a.get('blob_id') is not None}
+        links = []
+        for ann in self.annotations:
+            c = crops.get(str(ann.get('blob_id'))) or {}
+            n = int(c.get('harmonic_n') or 1)
+            root = str(c.get('harmonic_call_id') or '')
+            if n > 1 and root and root != str(ann.get('blob_id')):
+                ann['harmonic_n'] = n
+                ann['harmonic_call'] = root
+                if root in have:
+                    links.append((f"blob:{root}", f"blob:{ann['blob_id']}", n))
+        self.harmonic_links = links
+
     def harmonic_group_of(self, ann_idx):
         """Indices of every annotation harmonically linked to ``ann_idx``.
 
@@ -1870,16 +1896,17 @@ class MADSpectrogramWidget(SpectrogramWidget):
         if not links:
             return {ann_idx}
         by_id = {}
-        for i, a in enumerate(self.annotations):
-            aid = a.get('id')
-            if aid is not None:
-                by_id.setdefault(str(aid), i)
+        for i, ann in enumerate(self.annotations):
+            for key in self._link_keys(ann):
+                if key is not None:
+                    by_id.setdefault(str(key), i)
         adj = {}
         for lo, up, _n in links:
-            a, b = str(lo), str(up)
+            # A call goes by its place in the list, whichever name was used.
+            a, b = by_id.get(str(lo), str(lo)), by_id.get(str(up), str(up))
             adj.setdefault(a, set()).add(b)
             adj.setdefault(b, set()).add(a)
-        start = str(self.annotations[ann_idx].get('id'))
+        start = ann_idx
         seen, stack = {start}, [start]
         while stack:
             cur = stack.pop()
@@ -1887,8 +1914,7 @@ class MADSpectrogramWidget(SpectrogramWidget):
                 if nxt not in seen:
                     seen.add(nxt)
                     stack.append(nxt)
-        out = {by_id[k] for k in seen if k in by_id}
-        return out or {ann_idx}
+        return {k for k in seen if isinstance(k, int)}
 
     def mousePressEvent(self, event):
         self._rubber_start = None
@@ -2630,6 +2656,8 @@ class MADSpectrogramWidget(SpectrogramWidget):
                     label = "Reject"
                 elif is_pred:
                     label = f"({label})"
+                elif FRAGMENT_TAG in (ann.get('tags') or ()):
+                    label = f"{label} fragment"
                 h_n = int(ann.get('harmonic_n') or 1)
                 if h_n > 1:
                     label = f"{label}\u00b7H{h_n}"
@@ -2699,7 +2727,8 @@ class MADSpectrogramWidget(SpectrogramWidget):
                     _t_to_x((a['t0'] + a['t1']) / 2.0),
                     _f_to_y((a['f0'] + a['f1']) / 2.0))
 
-            by_id = {a.get('id'): a for a in self.annotations}
+            by_id = {k: a for a in self.annotations
+                     for k in self._link_keys(a)}
             for lo_id, up_id, _n in self.harmonic_links:
                 lo, up = by_id.get(lo_id), by_id.get(up_id)
                 if lo is None or up is None:
@@ -3374,8 +3403,8 @@ class MADViewInferenceWorker(QThread):
     def run(self):
         try:
             from fnt.usv.usv_detector.mad_inference import (
-                load_model, infer_probability_mask,
-                extract_blobs, blobs_to_rows,
+                MADInferenceConfig, load_model, infer_probability_mask,
+                extract_blobs, blobs_to_rows, scan_tiles,
             )
             from fnt.usv.usv_detector.mad_dataset import compute_full_spec_image
 
@@ -3394,7 +3423,10 @@ class MADViewInferenceWorker(QThread):
             )
 
             tile_freq = int(ckpt.get('tile_freq_bins', 512))
-            tile_time = int(ckpt.get('tile_time_frames', 256))
+            # The same windows a full run scans with, so the view shows what a
+            # run would find.
+            tile_time, tile_overlap, tile_batch = scan_tiles(
+                MADInferenceConfig(model_path=''), ckpt, spec.shape[1])
 
             self.progress_signal.emit(0.3)
             # float32 here: this is one visible window (a few MB), and the
@@ -3404,7 +3436,8 @@ class MADViewInferenceWorker(QThread):
                 model, spec,
                 tile_freq_bins=tile_freq,
                 tile_time_frames=tile_time,
-                overlap_fraction=0.25,
+                overlap_fraction=tile_overlap,
+                batch_size=tile_batch,
                 device=device,
                 out_dtype=np.float32,
                 progress=lambda i, n: self.progress_signal.emit(
@@ -9304,6 +9337,23 @@ class MADMainWindow(QMainWindow):
             s[k].setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         vbox.addLayout(row1)
 
+        # Fragment (F) | ? -- a real call whose mask misses part of it
+        rowf = QHBoxLayout()
+        rowf.setSpacing(2)
+        s['fragment'] = QPushButton("Fragment (F)")
+        s['fragment'].setToolTip(self.FRAGMENT_HELP)
+        s['fragment'].setStyleSheet(self._review_btn_qss("#8a5a00", "#a56c00"))
+        s['fragment'].clicked.connect(self._fragment_current_pred)
+        s['fragment'].setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        rowf.addWidget(s['fragment'], 1)
+        help_btn = QPushButton("?")
+        help_btn.setFixedWidth(26)
+        help_btn.setToolTip("What is a fragment, and when to use it")
+        help_btn.setFocusPolicy(Qt.NoFocus)
+        help_btn.clicked.connect(self._show_fragment_help)
+        rowf.addWidget(help_btn)
+        vbox.addLayout(rowf)
+
         # Row 2: Skip (S) | Accept All | Clear All
         row2 = QHBoxLayout()
         row2.setSpacing(2)
@@ -9795,6 +9845,8 @@ class MADMainWindow(QMainWindow):
             # C++ objects. Falling back is always safe; guessing is not.
             self._ann_row_index = {}
             return False
+        if bool(getattr(self, '_call_queue', None)):
+            self._mark_queue_row()             # the row goes back to dimmed
 
         self._refresh_annotation_counts()
         # The same tail a full refresh runs. Skipping it would leave the review
@@ -10447,11 +10499,13 @@ class MADMainWindow(QMainWindow):
             qn, qp = len(self._call_queue), self._call_queue_pos
             nav_text = f"Call {qp + 1}/{qn}"
             can_prev, can_next = qp > 0, qp < qn - 1
+        elif self._focus_file_done():
+            can_next = True                # N opens the next unfinished one
         has_pending = len(self._pred_indices()) > 0
         for s in getattr(self, '_review_sets', []):
             s['prev'].setEnabled(can_prev)
             s['next'].setEnabled(can_next)
-            for k in ('accept', 'reject', 'skip'):
+            for k in ('accept', 'reject', 'fragment', 'skip'):
                 s[k].setEnabled(has_sel)
             if s.get('delete') is not None:
                 s['delete'].setEnabled(has_sel)
@@ -10610,6 +10664,9 @@ class MADMainWindow(QMainWindow):
         if bool(getattr(self, '_call_queue', None)):
             self._queue_step(+1)
             return
+        if self._focus_file_done():
+            self._advance_to_next_pending_file()
+            return
         order = self._review_order()
         if not order:
             return
@@ -10691,8 +10748,111 @@ class MADMainWindow(QMainWindow):
                               f"[{' · '.join(parts)}]")
         return _timer()
 
-    def _accept_current_pred(self):
-        if self._apply_to_box_selection('accept'):
+    #: The Fragment button's tooltip and the text of its help window.
+    FRAGMENT_HELP = (
+        "<b>Fragment (F): a real call, but the mask misses part of it.</b>"
+        "<br><br><b>Use it when</b> the sound is clearly a call and the mask "
+        "covers only a piece: the start without the end, one stretch of a "
+        "longer sweep."
+        "<br><br><b>One call in several pieces?</b> Select them all (drag a box "
+        "or shift-click) and press F once. MAD records that they are one call."
+        "<br><b>Better still</b>, if the call clearly carries on across the "
+        "gaps: right-click a selected piece, choose <i>Edit N shapes "
+        "together</i>, paint the gaps and press Enter. That makes one whole "
+        "call, which does train the model."
+        "<br><br><b>Use Accept (A)</b> when the mask covers the whole call. "
+        "Slightly loose or tight edges are fine."
+        "<br><b>Use Reject (R)</b> when the sound is not a call."
+        "<br><b>Use Skip (S)</b> when you cannot tell."
+        "<br><br><b>What it does:</b> the detection counts as a real call and "
+        "is tagged #fragment, but it does not train the model. Accepting a "
+        "partial mask would teach the model that the uncovered part of the "
+        "call is background."
+        "<br><br>Pressed one by mistake? Select it and press A if the mask is "
+        "whole, or R if it is not a call.")
+
+    def _show_fragment_help(self):
+        """The floating window that explains Fragment. Not modal, so review
+        carries on beside it."""
+        dlg = getattr(self, '_fragment_help_dlg', None)
+        if dlg is None:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Fragment (F)")
+            v = QVBoxLayout(dlg)
+            lbl = QLabel(self.FRAGMENT_HELP)
+            lbl.setTextFormat(Qt.RichText)
+            lbl.setWordWrap(True)
+            lbl.setMinimumWidth(420)
+            v.addWidget(lbl)
+            bb = QDialogButtonBox(QDialogButtonBox.Close)
+            bb.rejected.connect(dlg.hide)
+            v.addWidget(bb)
+            dlg.setAttribute(Qt.WA_ShowWithoutActivating, True)
+            self._fragment_help_dlg = dlg
+        dlg.show()
+        dlg.raise_()
+
+    def _set_fragment_tag(self, ann: dict, on: bool, group=None) -> bool:
+        """Put the fragment tag on an accepted call, or take it off. ``group``
+        is shared by the pieces of one call."""
+        tags = set(ann.get('tags') or [])
+        if ((FRAGMENT_TAG in tags) == on
+                and (ann.get('fragment_group') or None) == group):
+            return True
+        tags = (tags | {FRAGMENT_TAG}) if on else (tags - {FRAGMENT_TAG})
+        return self._write_call_annotation(ann, tags=sorted(tags),
+                                           fragment_group=group or "")
+
+    def _fragment_box_selection(self):
+        """F on several selected detections: the pieces of one call. Each is
+        accepted as a fragment, and they share a ``fragment_group``."""
+        sg = self.spectrogram
+        pieces = sorted((sg.annotations[i] for i in self._box_sel_indices()
+                         if 0 <= i < len(sg.annotations)),
+                        key=lambda a: a['t0'])
+        if not pieces:
+            return
+        qid = getattr(self, '_call_queue_ann_id', None)
+        queued = next((a for a in pieces
+                       if qid is not None and a.get('id') == qid), None)
+        was_pending = any(a.get('status') == 'prediction' for a in pieces)
+        self._apply_to_box_selection('accept', advance=False)
+        kept = [a for a in pieces if a.get('status') in (None, 'accepted')]
+        group = str(kept[0].get('id')) if len(kept) > 1 else None
+        ok = [self._set_fragment_tag(a, True, group) for a in kept]
+        if len(kept) < len(pieces) or not all(ok):
+            QMessageBox.warning(
+                self, "Fragment not saved",
+                f"{len(pieces) - sum(ok)} of the {len(pieces)} pieces could "
+                "not be saved as fragments. Undo (Ctrl+Z) and try again.")
+        if not kept:
+            return
+        decided = (queued if any(a is queued for a in kept) else kept[-1])
+        if not self._touch_annotation_rows([a.get('id') for a in kept]):
+            self._refresh_annotation_list()
+        self._after_review_decision(decided.get('id'), was_pending)
+        self._log(f"Marked {len(kept)} pieces as one call (fragments, kept "
+                  "out of training)")
+        self.status_bar.showMessage(
+            f"{len(kept)} pieces marked as fragments of one call")
+
+    def _fragment_current_pred(self):
+        """F: a real call whose mask covers only part of it. Accepted, tagged
+        #fragment, and kept out of training."""
+        several = bool(self._box_sel_indices())
+        if not several and self._current_review_ann_idx() is None:
+            return
+        key = "mad/fragment_help_shown"
+        if not self._settings.value(key, False, type=bool):
+            self._settings.setValue(key, True)
+            self._show_fragment_help()
+        if several:
+            self._fragment_box_selection()
+        else:
+            self._accept_current_pred(fragment=True)
+
+    def _accept_current_pred(self, _checked=False, fragment: bool = False):
+        if not fragment and self._apply_to_box_selection('accept'):
             return
         sel = self._current_review_ann_idx()
         if sel is None:
@@ -10700,6 +10860,11 @@ class MADMainWindow(QMainWindow):
         ann = self.spectrogram.annotations[sel]
         st = ann.get('status')
         if st in (None, 'accepted'):
+            # Accept on a fragment says the mask is whole after all, and F on
+            # an accepted call says it is not.
+            if (FRAGMENT_TAG in (ann.get('tags') or [])) != fragment:
+                self._set_fragment_tag(ann, fragment)
+                self.spectrogram.update()
             self._after_review_decision(ann.get('id'), was_pending=False)
             return  # already accepted — just move on
         with self._decision_timer("Accept") as mark:
@@ -10711,6 +10876,18 @@ class MADMainWindow(QMainWindow):
             # it as a label, so it trains the model on the next run.
             old_id = ann.get('id')
             self._accept_prediction(sel)
+            if (sel < len(self.spectrogram.annotations)
+                    and self.spectrogram.annotations[sel].get('status')
+                    == 'accepted'):
+                done = self.spectrogram.annotations[sel]
+                if not self._set_fragment_tag(done, fragment):
+                    QMessageBox.warning(
+                        self, "Fragment not saved",
+                        "The call was accepted, but the fragment mark could "
+                        "not be saved, so it would train as a whole call. "
+                        "Undo (Ctrl+Z) and try again.")
+                elif fragment:
+                    self._log("Marked as a fragment (kept out of training)")
             mark("save")
             new_id = (self.spectrogram.annotations[sel].get('id')
                       if sel < len(self.spectrogram.annotations) else old_id)
@@ -10722,6 +10899,11 @@ class MADMainWindow(QMainWindow):
                     and old_id == getattr(self, '_call_queue_ann_id', None)):
                 self._call_queue_ann_id = new_id
                 self.spectrogram.queue_ann_id = new_id
+            # Its list row follows it to the new id, so one row is restyled
+            # instead of the whole list rebuilt.
+            index = getattr(self, '_ann_row_index', None)
+            if index and old_id != new_id and str(old_id) in index:
+                index[str(new_id)] = index.pop(str(old_id))
             self._after_review_decision(new_id, was_pending)
             mark("advance")
 
@@ -10984,8 +11166,7 @@ class MADMainWindow(QMainWindow):
             self._update_view_header()
         self._mark("badge")
         if (bool(getattr(self, '_call_queue', None)) and decided_id is not None
-                and (decided_id == getattr(self, '_call_queue_ann_id', None)
-                     or getattr(self, '_queue_window_mode', False))):
+                and self._queue_ann() is not None):
             # Deciding the queue's own call puts call +- context into training,
             # so first walk through every pending detection inside that window
             # (each decision widens it, so it is re-read every time), then move
@@ -10994,8 +11175,14 @@ class MADMainWindow(QMainWindow):
             # Re-deciding the queued call itself counts too: a queue of earlier
             # decisions to check (2026-11-09, flipping Sophia's labels) is
             # worked through by flipping them, and each flip is that item done.
+            # A neighbour decided first goes to the queued call, never to a
+            # detection outside the training window (2026-12-21).
             is_queued = decided_id == getattr(self, '_call_queue_ann_id', None)
-            if self._auto_advance and (was_pending or is_queued):
+            if (self._auto_advance and was_pending
+                    and self._queue_ann().get('status') == 'prediction'):
+                self._reselect_by_id(self._call_queue_ann_id)
+                self._update_view_header()
+            elif self._auto_advance and (was_pending or is_queued):
                 # A judging-only queue (--no-window-walk: e.g. scoring two
                 # models' disagreements) wants each decision to move straight
                 # to the next queued call; its neighbours are not being taught.
@@ -11458,6 +11645,7 @@ class MADMainWindow(QMainWindow):
             self.status_bar.showMessage(f"Failed to save: {e}")
             return
         self._write_pred_csv_status(ann, 'accepted')
+        self._keep_harmonic(ann, ex_id)
         ann['status'] = 'accepted'
         ann['id'] = ex_id
         sg._rebuild_confirmed_mask()
@@ -12207,6 +12395,7 @@ class MADMainWindow(QMainWindow):
                    "and were skipped — re-run inference to regenerate them")
             self.status_bar.showMessage(msg)
             self._log(msg)
+        sg.load_stored_harmonics(crops)
         sg._rebuild_confirmed_mask()
         sg.update()
         self._bump_review_token()
@@ -14979,6 +15168,7 @@ class MADMainWindow(QMainWindow):
         make("H", self._shortcut_detect_harmonics)   # group into calls
         make("A", lambda: self._shortcut_review('accepted'))
         make("R", lambda: self._shortcut_review('rejected'))
+        make("F", lambda: self._shortcut_review('fragment'))
         make("+", self._shortcut_speed_up)
         make("=", self._shortcut_speed_up)
         make("-", self._shortcut_speed_down)
@@ -15213,6 +15403,8 @@ class MADMainWindow(QMainWindow):
             self._accept_current_pred()
         elif status == 'rejected':
             self._reject_current_pred()
+        elif status == 'fragment':
+            self._fragment_current_pred()
         elif status == 'skipped':
             self._skip_current_pred()
 
@@ -15863,7 +16055,9 @@ class MADMainWindow(QMainWindow):
             self._show_registry(keep=queue[pos][0],
                                 then=lambda: self._queue_goto(pos))
         else:
-            self._show_registry()
+            # Reopened part-way through, the list starts where there is still
+            # something to decide, not on a recording already finished.
+            self._show_registry(keep=self._first_focus_file_with_pending())
         n = len(self.audio_files)
         self._update_focus_banner()
         self._log(f"Focus: {n} of {len(entries)} recording(s)"
@@ -15871,6 +16065,27 @@ class MADMainWindow(QMainWindow):
                      + ", ".join(os.path.basename(u) for u in unmatched[:5])
                      if unmatched else ""))
         return n, unmatched
+
+    def _first_focus_file_with_pending(self) -> Optional[str]:
+        """The first focused recording with a pending detection, or None (then
+        the list opens on its first recording)."""
+        for path in self._apply_focus(
+                [e.path for e in self._project.audio_entries()]):
+            try:
+                if self._stored_status_counts(path)[1] > 0:
+                    return path
+            except Exception:
+                continue
+        return None
+
+    def _focus_file_done(self) -> bool:
+        """In a plain focus list: is this recording finished, with another
+        further down that is not?"""
+        return bool(getattr(self, '_focus_keys', None)
+                    and not getattr(self, '_call_queue', None)
+                    and not self._pred_indices()
+                    and not self._hidden_pending_count()
+                    and self._next_file_with_pending() is not None)
 
     def clear_focus(self):
         """Back to every recording in the project."""
@@ -15956,7 +16171,10 @@ class MADMainWindow(QMainWindow):
             return []
         mid = (t0 + t1) / 2.0
         anns = sg.annotations
-        return sorted(sg.undecided_in_training_windows([win]),
+        # A harmonic is left undecided on purpose: untouched, it trains as
+        # background, which is how the model learns not to mark it.
+        return sorted((i for i in sg.undecided_in_training_windows([win])
+                       if int(anns[i].get('harmonic_n') or 1) <= 1),
                       key=lambda i: abs((int(anns[i]['t0'])
                                          + int(anns[i]['t1'])) / 2.0 - mid))
 
@@ -16311,12 +16529,34 @@ class MADMainWindow(QMainWindow):
         qid = getattr(self, '_call_queue_ann_id', None)
         cyan, ncols = QColor(0, 229, 255), tree.columnCount()
         pal = self._overlay_palette()
+        # Every restyled cell tells the view its row changed, and each of those
+        # makes the auto-sized Status column measure the list again: 2,267 rows
+        # took 16 s per decision (2026-12-21). So the rows are restyled with
+        # the model quiet, only where something differs, and the view is
+        # repainted once at the end (a dataChanged would also sort the list
+        # again).
+        model = tree.model()
+        was_blocked = model.blockSignals(True)
+        try:
+            self._restyle_queue_rows(tree, qid, cyan, ncols, pal)
+        finally:
+            model.blockSignals(was_blocked)
+        tree.viewport().update()
+        for r in range(tree.topLevelItemCount()):
+            if tree.topLevelItem(r).text(0).startswith("▶"):
+                tree.scrollToItem(tree.topLevelItem(r))
+                break
+
+    @staticmethod
+    def _restyle_queue_rows(tree, qid, cyan, ncols, pal):
+        """The rows' part of :meth:`_mark_queue_row`."""
         for r in range(tree.topLevelItemCount()):
             item = tree.topLevelItem(r)
             data = item.data(0, Qt.UserRole)
             is_q = (qid is not None and isinstance(data, tuple)
                     and len(data) > 3 and data[2] == qid)
             f = item.font(0)
+            refont = f.bold() != is_q
             f.setBold(is_q)
             if is_q:
                 col = cyan
@@ -16329,13 +16569,15 @@ class MADMainWindow(QMainWindow):
                                else pal['drawing'] if kind == 'pending'
                                else pal['confirmed']))
                 col.setAlpha(110)
+            recolour = item.foreground(0).color() != col
             for c in range(ncols):
-                item.setFont(c, f)
-                item.setForeground(c, col)
+                if refont:
+                    item.setFont(c, f)
+                if recolour:
+                    item.setForeground(c, col)
             text = item.text(0)
             if is_q and not text.startswith("▶"):
                 item.setText(0, "▶ " + text)
-                tree.scrollToItem(item)
             elif not is_q and text.startswith("▶ "):
                 item.setText(0, text[2:])
 
@@ -16355,6 +16597,8 @@ class MADMainWindow(QMainWindow):
             st = ann.get('status')
             state = ("" if st == 'prediction'
                      else " (already rejected)" if st == 'rejected'
+                     else " (marked as a fragment)"
+                     if FRAGMENT_TAG in (ann.get('tags') or ())
                      else " (already accepted)")
             where = f"detection {bid} at {ann['t0'] * dt:.2f} s{state}"
             n_win = len(self._queue_window_pending())
@@ -19186,6 +19430,36 @@ class MADMainWindow(QMainWindow):
                 continue
         self._detect_harmonics()
 
+    def _keep_harmonic(self, ann, new_id):
+        """Carry a pending detection's harmonic assignment onto the label that
+        accepting it makes. A correction made before Accept was keyed by the
+        pending id, so it was lost with it (2026-12-21)."""
+        from fnt.usv.usv_detector.fnt_mask_store import td_update_meta
+        old = str(ann.get('id'))
+        wav = self._active_review_wav_path() or ''
+        forced = self._forced_harmonics.get(os.path.normcase(wav), {})
+        for key, root in list(forced.items()):
+            if str(root) == old:                # others point at this call
+                forced[key] = str(new_id)
+        updates = {}
+        if old in forced:
+            root = forced[str(new_id)] = forced.pop(old)
+            updates['harmonic_forced'] = (self._FORCED_SOLO if root is None
+                                          else str(root))
+        if int(ann.get('harmonic_n') or 1) > 1:
+            updates['harmonic_n'] = int(ann['harmonic_n'])
+            updates['harmonic_call_id'] = str(ann.get('harmonic_call') or '')
+        if updates:
+            for path in self._example_store_paths(wav):
+                try:
+                    td_update_meta(path, str(new_id), updates)
+                except Exception:
+                    continue
+        links = self.spectrogram.harmonic_links
+        self.spectrogram.harmonic_links = [
+            (str(new_id) if str(lo) == old else lo,
+             str(new_id) if str(up) == old else up, n) for lo, up, n in links]
+
     @staticmethod
     def _clear_meta_key(store_path, example_id, meta_key):
         """Remove one metadata key — "no correction" is the absence of the key,
@@ -19240,7 +19514,8 @@ class MADMainWindow(QMainWindow):
         """
         return (ann or {}).get('status') in (None, 'accepted', 'rejected')
 
-    def _write_call_annotation(self, ann, note=None, tags=None) -> bool:
+    def _write_call_annotation(self, ann, note=None, tags=None,
+                               fragment_group=None) -> bool:
         """Persist a note and/or tags onto the example backing this call.
 
         Writes to whichever store actually holds it — a project's consolidated
@@ -19256,6 +19531,8 @@ class MADMainWindow(QMainWindow):
             updates['note'] = str(note)
         if tags is not None:
             updates['tags'] = [str(t) for t in tags]
+        if fragment_group is not None:
+            updates['fragment_group'] = str(fragment_group)
         if not updates:
             return False
         wav = self._active_review_wav_path()
@@ -19272,6 +19549,8 @@ class MADMainWindow(QMainWindow):
                 ann['note'] = str(note)
             if tags is not None:
                 ann['tags'] = [str(t) for t in tags]
+            if fragment_group is not None:
+                ann['fragment_group'] = str(fragment_group)
         return wrote
 
     def _known_tags(self) -> List[str]:
@@ -19693,7 +19972,8 @@ class MADMainWindow(QMainWindow):
         n = len(self._box_sel_ids)
         if n:
             self.status_bar.showMessage(
-                f"{n} detection(s) selected — A=accept, R=reject, "
+                f"{n} detection(s) selected — A=accept, F=fragments of one "
+                "call, R=reject, "
                 "D=delete, S=skip (all)"
                 + ("; right-click one to merge them or edit their shapes "
                    "together" if n > 1 else ""))
@@ -19748,12 +20028,43 @@ class MADMainWindow(QMainWindow):
         except Exception:
             pass
 
-    def _apply_to_box_selection(self, action):
+    def _queue_after_delete(self, deleted_queued: bool):
+        """Where a call queue goes after a pending call is deleted: the queued
+        call if it is still open, else what is left in its training window,
+        else the next queued call."""
+        self._reviewed_count += 1
+        if (not deleted_queued
+                and self._queue_ann().get('status') == 'prediction'):
+            self._reselect_by_id(self._call_queue_ann_id)
+            self._update_view_header()
+            return
+        left = ([] if deleted_queued
+                or not getattr(self, '_queue_window_walk', True)
+                else self._queue_window_pending())
+        if left:
+            self._queue_window_mode = True
+            self._center_and_select_ann(left[0])
+            self._update_view_header()
+            self.status_bar.showMessage(
+                f"Deleted detection (D) — {len(left)} pending detection(s) "
+                "left in the training window")
+        else:
+            self._queue_window_mode = False
+            self._queue_step(+1)
+
+    def _apply_to_box_selection(self, action, advance: bool = True):
         """Apply accept/reject/delete to every box-selected detection at once.
-        Returns True if a selection existed and was handled."""
+        Returns True if a selection existed and was handled. In a call queue,
+        accepting or rejecting then moves on as a single decision does, unless
+        ``advance`` is off."""
         idxs = self._box_sel_indices()
         if not idxs:
             return False
+        chosen = [self.spectrogram.annotations[i] for i in idxs]
+        was_pending = any(a.get('status') == 'prediction' for a in chosen)
+        qid = getattr(self, '_call_queue_ann_id', None)
+        queued = next((a for a in chosen
+                       if qid is not None and a.get('id') == qid), None)
         self._snapshot_for_undo(f"{action.capitalize()} selection", crops=(action == 'delete'))
         sg = self.spectrogram
         n_done = 0
@@ -19802,6 +20113,7 @@ class MADMainWindow(QMainWindow):
                             blob_id=ann.get('blob_id'),
                             score=ann.get('score'),
                             provenance=ann.get('provenance'))
+                        self._keep_harmonic(ann, ex_id)
                         ann['status'] = 'accepted'
                         ann['id'] = ex_id
                         done.append(ann)
@@ -19823,12 +20135,22 @@ class MADMainWindow(QMainWindow):
             self._batch_write_pred_csv_status(targets, status)
             n_done = len(targets)
             sg._rebuild_confirmed_mask()
+            if queued is not None:
+                # Accepting gives a call a new id; the queue follows it.
+                self._call_queue_ann_id = sg.queue_ann_id = queued.get('id')
         self._clear_box_selection()
         self._pred_review_idx = None
         self._refresh_annotation_list()   # re-badges the row via _update_file_list_counts
         self._update_pred_review_widgets()
         self._log(f"{action.capitalize()} {n_done} box-selected detection(s)")
         self.status_bar.showMessage(f"{action.capitalize()}ed {n_done} detection(s)")
+        if advance and action != 'delete' and n_done and self._queue_active():
+            decided = queued if queued is not None else chosen[-1]
+            self._after_review_decision(decided.get('id'), was_pending)
+        elif (advance and action == 'delete' and n_done and was_pending
+              and self._queue_active() and self._auto_advance
+              and (queued is not None or self._queue_ann() is not None)):
+            self._queue_after_delete(queued is not None)
         return True
 
     def drop_annotations_by_example_id(self, example_ids) -> int:
@@ -19913,21 +20235,8 @@ class MADMainWindow(QMainWindow):
         deleted_queued = (ann.get('id') is not None
                           and ann.get('id') == getattr(self, '_call_queue_ann_id', None))
         if (self._queue_active() and self._auto_advance and was_pending
-                and (deleted_queued or getattr(self, '_queue_window_mode', False))):
-            self._reviewed_count += 1
-            left = ([] if deleted_queued
-                    or not getattr(self, '_queue_window_walk', True)
-                    else self._queue_window_pending())
-            if left:
-                self._queue_window_mode = True
-                self._center_and_select_ann(left[0])
-                self._update_view_header()
-                self.status_bar.showMessage(
-                    f"Deleted detection (D) — {len(left)} pending detection(s) "
-                    "left in the training window")
-            else:
-                self._queue_window_mode = False
-                self._queue_step(+1)
+                and (deleted_queued or self._queue_ann() is not None)):
+            self._queue_after_delete(deleted_queued)
             return
         # Advance only when Auto-advance is ON (jump to the next pending). When
         # OFF, stay put — don't move/recenter; just clear the now-stale

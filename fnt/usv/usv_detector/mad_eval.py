@@ -418,7 +418,7 @@ def evaluate_wavs(
     """
     from .mad_inference import (
         blobs_to_rows, compute_full_spec_image, extract_blobs, load_model,
-        infer_probability_mask, read_blob_csv,
+        infer_probability_mask, scan_tiles, read_blob_csv,
     )
     from .mad_labels import pred_csv_sibling_path
     from .spectrogram import load_audio
@@ -437,7 +437,6 @@ def evaluate_wavs(
     db_norm = str(cfg.db_norm if getattr(cfg, 'db_norm', None) is not None
                   else ckpt.get('db_norm', 'fixed'))
     tile_f = int(ckpt.get('tile_freq_bins', cfg.tile_freq_bins))
-    tile_t = int(ckpt.get('tile_time_frames', cfg.tile_time_frames))
 
     totals = {t: Counts() for t in thresholds}
     files_out: List[Dict] = []
@@ -483,10 +482,11 @@ def evaluate_wavs(
         spec = compute_full_spec_image(
             audio.astype(np.float32), sr, nperseg=nperseg, noverlap=noverlap,
             nfft=nfft, db_min=f_lo, db_max=f_hi)
+        tile_t, tile_ov, tile_n = scan_tiles(cfg, ckpt, spec.shape[1])
         prob = infer_probability_mask(
             model, spec, tile_freq_bins=tile_f, tile_time_frames=tile_t,
-            overlap_fraction=cfg.tile_overlap_fraction, device=device,
-            batch_size=cfg.batch_size, use_amp=cfg.amp,
+            overlap_fraction=tile_ov, device=device,
+            batch_size=tile_n, use_amp=cfg.amp,
             chunk_frames=cfg.chunk_frames)
         blobs = extract_blobs(prob, threshold=base_thr,
                               min_blob_pixels=cfg.min_blob_pixels,
@@ -585,7 +585,7 @@ def evaluate_labeled_regions(
     from .mad_dataset import db_range_for
     from .mad_inference import (
         blobs_to_rows, compute_full_spec_image, extract_blobs,
-        infer_probability_mask, load_model,
+        infer_probability_mask, scan_tiles, load_model,
     )
     from .spectrogram import load_audio
 
@@ -607,7 +607,6 @@ def evaluate_labeled_regions(
     db_max = float(_param('db_max', -20.0))
     db_norm = str(_param('db_norm', 'fixed'))
     tile_f = int(ckpt.get('tile_freq_bins', cfg.tile_freq_bins))
-    tile_t = int(ckpt.get('tile_time_frames', cfg.tile_time_frames))
 
     totals = {t: Counts() for t in thresholds}
     ex_totals = {t: Counts() for t in thresholds}
@@ -660,10 +659,11 @@ def evaluate_labeled_regions(
                 np.asarray(audio[s0:s1], dtype=np.float32), sr,
                 nperseg=nperseg, noverlap=noverlap, nfft=nfft,
                 db_min=f_lo, db_max=f_hi, as_uint8=True)
+            tile_t, tile_ov, tile_n = scan_tiles(cfg, ckpt, spec.shape[1])
             prob = infer_probability_mask(
                 model, spec, tile_freq_bins=tile_f, tile_time_frames=tile_t,
-                overlap_fraction=cfg.tile_overlap_fraction, device=device,
-                batch_size=cfg.batch_size, use_amp=cfg.amp,
+                overlap_fraction=tile_ov, device=device,
+                batch_size=tile_n, use_amp=cfg.amp,
                 chunk_frames=cfg.chunk_frames)
             blobs = extract_blobs(prob, threshold=base_thr,
                                   min_blob_pixels=cfg.min_blob_pixels,
