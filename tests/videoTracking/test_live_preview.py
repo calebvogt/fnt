@@ -108,3 +108,20 @@ def test_the_command_takes_the_switch(tmp_path, capsys):
     assert mask_tracker_cli.main(["motion-chases", "--videos", clip, "--out", str(tmp_path / "o"), "--body-px", str(BODY),
                                   "--live-preview", "off"]) == 0
     assert os.path.exists(tmp_path / "o" / "windows.csv")
+
+
+def test_one_thread_gives_the_same_tracks(tmp_path):
+    import cv2
+    from fnt.videoTracking import mask_tracker_cli
+
+    clip, before = str(tmp_path / "CAM1_clip.avi"), cv2.getNumThreads()
+    make_video(clip, n=60)
+    run = ["motion-chases", "--videos", clip, "--body-px", str(BODY), "--live-preview", "off", "--out"]
+    try:
+        assert mask_tracker_cli.main(run + [str(tmp_path / "all")]) == 0
+        assert mask_tracker_cli.main(run + [str(tmp_path / "one"), "--threads", "1"]) == 0
+        assert cv2.getNumThreads() == 1
+    finally:
+        cv2.setNumThreads(before)
+    a, b = (open(next((tmp_path / d).glob("*_tracks.csv"))).read() for d in ("all", "one"))
+    assert a == b and a.count("\n") > 10

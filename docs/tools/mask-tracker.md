@@ -923,6 +923,11 @@ python -m fnt.videoTracking.mask_tracker_cli motion-chases --windows windows.csv
 `--exclude X0,Y0,X1,Y1` leaves out a box such as a burned-in clock, which
 changes every second.
 
+To count many hours, split the stretches over several runs, each with its own
+`--out` folder, and give every run `--threads 1`. The tracks are the same, and
+each run takes about a third less processor time than when it spreads its
+picture work over every core. A run that was stopped picks up where it left off.
+
 A chase is one animal's pursuit. Pieces of trail-following by the same chaser
 (the same track, or a track that picks up within three seconds near where it
 ended: tracks break when an animal passes under something) that overlap or

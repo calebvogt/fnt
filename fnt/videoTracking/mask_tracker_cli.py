@@ -471,6 +471,9 @@ def _parser():
                     help="Do not write each window's tracks (the review window then shows the whole frame).")
     mc.add_argument("--clips", action="store_true",
                     help="Afterwards, write the films for checking the count by eye (see chase-clips).")
+    mc.add_argument("--threads", type=int, default=None,
+                    help="Processor threads for the picture work (default: all). Give 1 when several runs share the "
+                         "machine: the tracks are the same and each run costs about a third less processor time.")
     from .. import live_preview
     live_preview.add_argument(mc)
     rc = sub.add_parser("recount-chases",
@@ -798,6 +801,9 @@ def main(argv=None) -> int:
                 print(f"no ROI found in {args.roi}", file=sys.stderr)
                 return 1
         exclude = [[float(x) for x in e.split(",")] for e in args.exclude]
+        if args.threads:
+            import cv2
+            cv2.setNumThreads(max(1, args.threads))
         from .. import live_preview
         pv = live_preview.open(args.live_preview, "Motion chases")
         try:
