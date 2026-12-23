@@ -39,6 +39,8 @@ from typing import Optional, Sequence
 
 #: The picture is redrawn at most this often (times a second), however fast the work runs.
 MAX_FPS = 10.0
+#: ... and drawing takes at most this share of the run's time: on a busy machine the picture changes less often.
+MAX_SHARE = 0.05
 
 
 def default() -> str:
@@ -116,6 +118,8 @@ class LivePreview:
         self._Qt = Qt
         self._t_show = 0.0
         self._t_pump = 0.0
+        self._t_due = None                                   # when the caller was last told to draw
+        self._cost = 0.0                                     # seconds one picture takes, the caller's drawing included
         self._t0 = time.time()
         self._closed = False
         self._pix = None
@@ -155,7 +159,14 @@ class LivePreview:
         now = time.time()
         if now - self._t_pump > 0.25:                        # keep the window answering between pictures
             self.pump(force=True)
-        return now - self._t_show >= 1.0 / MAX_FPS
+        if now - self._t_show < self._wait():
+            return False
+        self._t_due = time.time()
+        return True
+
+    def _wait(self) -> float:
+        """Seconds from one picture to the next."""
+        return max(1.0 / MAX_FPS, self._cost / MAX_SHARE)
 
     def show(self, image=None, force: bool = False) -> bool:
         """Put a picture up (BGR or grey ``numpy`` array, as OpenCV has it). Returns
@@ -163,15 +174,18 @@ class LivePreview:
         if self._closed or image is None:
             return False
         now = time.time()
-        if not force and now - self._t_show < 1.0 / MAX_FPS:
+        if not force and now - self._t_show < self._wait():
             return False
-        self._t_show = now
+        start, self._t_due = (self._t_due if self._t_due is not None else now), None
         try:
             self._pix = self._pixmap(image)
             self._fit()
         except Exception as e:                               # a bad picture must not stop the run
             self._log(f"live preview: could not draw a picture ({type(e).__name__}: {e})")
         self.pump(force=True)
+        self._t_show = time.time()
+        cost = min(1.0, self._t_show - start)                # one slow picture must not stop the preview for minutes
+        self._cost = cost if not self._cost else 0.7 * self._cost + 0.3 * cost
         return True
 
     def status(self, headline: Optional[str] = None, lines: Optional[Sequence[str]] = None) -> None:
@@ -214,9 +228,14 @@ class LivePreview:
         import numpy as np
         from PyQt5.QtGui import QImage, QPixmap
 
-        a = np.ascontiguousarray(image)
+        a = np.asarray(image)
         if a.dtype != np.uint8:
             a = np.clip(a, 0, 255).astype(np.uint8)
+        k = min(self._img.width() / a.shape[1], self._img.height() / a.shape[0]) * self._img.devicePixelRatioF()
+        if 0 < k < 0.8:                                      # shrink first: converting a full frame costs far more
+            import cv2
+            a = cv2.resize(a, (max(1, round(a.shape[1] * k)), max(1, round(a.shape[0] * k))), interpolation=cv2.INTER_AREA)
+        a = np.ascontiguousarray(a)
         h, w = a.shape[:2]
         if a.ndim == 2:
             q = QImage(a.data, w, h, w, QImage.Format_Grayscale8)

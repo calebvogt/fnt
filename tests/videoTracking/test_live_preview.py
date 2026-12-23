@@ -125,3 +125,20 @@ def test_one_thread_gives_the_same_tracks(tmp_path):
         cv2.setNumThreads(before)
     a, b = (open(next((tmp_path / d).glob("*_tracks.csv"))).read() for d in ("all", "one"))
     assert a == b and a.count("\n") > 10
+
+
+def test_slow_drawing_makes_the_picture_change_less_often(monkeypatch):
+    pytest.importorskip("PyQt5")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("FNT_LIVE_PREVIEW_FORCE", "1")
+    now = [1000.0]
+    monkeypatch.setattr(lp.time, "time", lambda: now[0])
+    pv = lp.open("on", "Test run", log=lambda m: None)
+    drawn = 0
+    for _ in range(1000):                                         # 100 s of work, a frame every 0.1 s
+        now[0] += 0.1
+        if pv.due():
+            now[0] += 0.1                                         # the caller takes 0.1 s to draw
+            drawn += pv.show(np.zeros((90, 160, 3), np.uint8))
+    assert 30 <= drawn <= 60                                      # about 5% of the time, not every frame
+    pv.close()
