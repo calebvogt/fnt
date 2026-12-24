@@ -1,51 +1,48 @@
 # Video Tracking
 
-Interactive animal tracking using Meta's **Segment Anything Model (SAM)** combined with classical computer vision. Designed for common behavioral paradigms such as the Open Field Test.
+Three tools of the launcher's **Video** tab follow animals in video and say where they spent their time.
 
-Launch from the FNT main GUI **Video** tab → **Video Tracking**.
+| Tool | Use it when |
+|---|---|
+| [Mask Tracker](mask-tracker.md) | Animals must be told from their surroundings by shape: shelters, bedding, several animals, long recordings. You label some frames, train a model and run it. Needs a graphics card to train. |
+| Simple Tracker | A fixed camera, an even floor and animals that stand out from it, such as an open field test. No labels, no model, no graphics card. |
+| ROI Tool | You have tracks from either tool or from SLEAP, and want time, entries and latency per zone. |
 
-## Why SAM?
+## Simple Tracker
 
-Traditional background subtraction requires extensive per-environment parameter tuning (lighting, reflections, shadows, enrichment objects). SAM provides:
+Finds what moves against a learned background.
 
-- **Zero-shot segmentation** — works on any object without training
-- **Interactive setup** — click on the animal once, then tracking runs automatically
-- **Robustness to clutter** — handles reflections, shadows, and enrichment objects
-- **Minimal per-video setup** — suited to batch processing
+1. **Select Videos.**
+2. **Draw Area**: the floor the animals can be on. Nothing outside it is tracked.
+3. **Object Detection**: set the number of animals, and adjust the sliders until each animal is one blob. The **Background Subtraction** button switches between the video and what the tracker sees.
+4. **Export options**: fill short gaps, and draw a tracked video.
+5. **Add Video to Queue** for each video, then **Start Batch Processing**.
 
-## Tracking pipeline
+For each video it writes `<video>_positionCoordinates.csv`, a plot of the track, a heat map, `<video>_trackerConfig.json` (the settings) and, if asked for, `<video>_tracked.mp4`.
 
-1. **User clicks on the animal** → SAM segments it
-2. **Optical flow tracking** → fast frame-to-frame tracking (every frame)
-3. **Periodic SAM updates** → refine segmentation every N frames (default 30)
-4. **Kalman filter** → predict position during occlusions
-5. **CSV export** → trajectory plus behavioral metrics
+An animal that sits still for long becomes part of the background and is lost. Use Mask Tracker when that matters.
 
-## Workflow
+## ROI Tool
 
-1. **Select videos** — one or more (supports batch processing)
-2. **Select the SAM checkpoint** — a downloaded `.pth` file; choose model type (vit_h/vit_l/vit_b) and device (cuda/cpu)
-3. **Set up tracking** — load the first frame, click on the animal, and draw the arena ROI
-4. **Run tracking** — watch the real-time trajectory visualization; cancel any time
-5. **Outputs** — `{video}_trajectory.csv` (frame-by-frame position) and `{video}_oft_metrics.txt` (behavioral summary)
+1. Select videos. Their tracks are found beside them: Mask Tracker, Simple Tracker, or a SLEAP table (`.csv`).
+2. Draw the tracking area, the zones, and a scale bar if distances should be in centimetres.
+3. Choose the body points or animals to measure, and add the video to the queue. This saves the drawing as `<video>_roiConfig.json`.
+4. Start the batch.
 
-## Parameters
+| File | Holds |
+|---|---|
+| `_roiSummary.csv` | Per point: distance, and per zone time, latency to enter, entries and frames |
+| `_roiOccupancy_<point>.csv` | The zone in each frame |
+| `_roiPositionCoordinates.csv` | The positions used, after the tracking area and gap filling |
+| `_roiTrackingPlot_<point>.png` | The path over the zones |
+| `_roiTracked.mp4` | The video with zones and points drawn on it |
 
-| Parameter | Default | Notes |
-|-----------|---------|-------|
-| SAM update interval | 30 frames | Lower = more accurate but slower |
-| Confidence threshold | 0.5 | Below this, switches to Kalman prediction |
-| Model | vit_h / vit_l / vit_b | Accuracy vs. speed tradeoff |
+**Several animals in a SLEAP file.** Each track is measured on its own, and the tables have a `track` column. A file with several animals in a frame and no tracks is refused: track it in SLEAP first. Before 2026-12-24 such files were read as one animal, so the time in a zone was added up over animals and the distance counted the jumps between them. Run those videos again.
 
-## SAM model checkpoints
+Saved drawings can be run again without the window:
 
-| Model | Size | Download |
-|-------|------|----------|
-| ViT-H (Huge) | 2.6 GB | [sam_vit_h_4b8939.pth](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth) |
-| ViT-L (Large) | 1.3 GB | [sam_vit_l_0b3195.pth](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_l_0b3195.pth) |
-| ViT-B (Base) | 375 MB | [sam_vit_b_01ec64.pth](https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth) |
+```bash
+fnt sleap-roi path/to/folder --workers 4
+```
 
-Use **ViT-H** for best accuracy, **ViT-B** for faster processing on limited hardware. GPU acceleration is strongly recommended — see [Installation](../installation.md#gpu-support-optional).
-
-!!! note
-    See the [module README](https://github.com/calebvogt/fnt/blob/main/fnt/videoTracking/README.md) for the full architecture reference, troubleshooting guide, and custom-analysis examples.
+`--data-only` leaves out the plots and videos. `fnt sleap-roi --help` lists the options.

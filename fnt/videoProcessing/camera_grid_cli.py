@@ -39,6 +39,7 @@ import sys
 import tempfile
 import time
 
+from fnt.paths import put_in_place
 from fnt.videoProcessing import camera_clock as cc
 from fnt.videoProcessing.camera_grid_encode import (
     EncodeSettings, GridLayout, build_chunk_command)
@@ -254,7 +255,7 @@ def encode_day(job, layout, reader, args):
         if r.returncode:
             log(f"{tag}: ffmpeg failed ({r.returncode}); see {tag}_ffmpeg.log")
             return False
-        shutil.move(tmp_out, final)
+        put_in_place(tmp_out, final)
         shutil.rmtree(work, ignore_errors=True)
         log(f"{tag}: encoded in {(time.time() - t0) / 60:.0f} min")
 

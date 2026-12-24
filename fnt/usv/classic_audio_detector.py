@@ -2757,6 +2757,10 @@ class ClassicAudioDetectorWindow(QMainWindow):
             return
 
         filepath = self.audio_files[self.current_file_idx]
+        # The last file's calls go first: when this one cannot be read they were
+        # saved under its name on the next click.
+        self.detections_df = None
+        self.current_detection_idx = 0
         self.status_bar.showMessage(f"Loading {os.path.basename(filepath)}...")
         # Show a busy cursor during load
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -3523,6 +3527,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         """Run DSP detection on queued files."""
         if not self.dsp_queue:
             return
+        self._dsp_failed = []            # names of the files that could not be processed
 
         # Check which queued files already have detections
         files_with_dets = [f for f in self.dsp_queue if self._file_has_detections(f)]
@@ -3721,6 +3726,14 @@ class ClassicAudioDetectorWindow(QMainWindow):
             self.lbl_dsp_status.setText(f"Complete: {total_det} total detections")
             self.status_bar.showMessage(f"DSP detection complete: {total_det} detections in {len(results)} files")
 
+        failed = getattr(self, '_dsp_failed', [])
+        if failed:
+            self.lbl_dsp_status.setText(self.lbl_dsp_status.text() + f"; {len(failed)} file(s) FAILED")
+            self.lbl_dsp_status.setToolTip("\n".join(failed))
+            QMessageBox.warning(
+                self, "DSP Detection", f"{len(failed)} file(s) could not be processed and have no "
+                "detections:\n\n" + "\n".join(failed[:10]) + ("\n..." if len(failed) > 10 else ""))
+
         # Clear queue and refresh display
         self.dsp_queue = []
         self._update_queue_display()
@@ -3730,6 +3743,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
     def _on_dsp_error(self, filename, error):
         """Handle DSP error."""
+        self._dsp_failed = getattr(self, '_dsp_failed', []) + [f"{filename}: {error}"]
         self.lbl_dsp_status.setText(f"Error: {filename} - {error}")
 
     # =========================================================================
@@ -4729,6 +4743,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         if len(self.detections_df) == 0:
             self.detections_df = None
             self.current_detection_idx = 0
+            self._save_no_detections()
         elif self.current_detection_idx >= len(self.detections_df):
             self.current_detection_idx = len(self.detections_df) - 1
 
@@ -4764,6 +4779,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         if len(self.detections_df) == 0:
             self.detections_df = None
             self.current_detection_idx = 0
+            self._save_no_detections()
         else:
             self.current_detection_idx = min(self.current_detection_idx, len(self.detections_df) - 1)
 
@@ -4912,6 +4928,18 @@ class ClassicAudioDetectorWindow(QMainWindow):
                 del self.all_detections[filepath]
             # Update the file list to reflect current detection counts
             self._refresh_file_list_items()
+
+    def _save_no_detections(self):
+        """The last call of the open file was deleted: its CSV keeps the column
+        names only. Left as it was, the calls would be back at the next load."""
+        filepath = self.audio_files[self.current_file_idx]
+        source = self.detection_sources.get(filepath, 'FNT_CAD_detections')
+        csv_path = Path(filepath).parent / f"{Path(filepath).stem}_{source}.csv"
+        if csv_path.exists():
+            try:
+                pd.read_csv(csv_path, nrows=0).to_csv(csv_path, index=False)
+            except Exception as e:
+                self.status_bar.showMessage(f"Error saving CSV: {e}")
 
     def _save_detections_csv(self, filepath):
         """Save current detections to CSV file, preserving original naming."""

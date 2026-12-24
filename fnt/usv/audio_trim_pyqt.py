@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
                              QPushButton, QLabel, QFileDialog, QMessageBox, 
                              QGroupBox, QLineEdit, QSpinBox, QDoubleSpinBox, QCheckBox)
 
+from fnt.paths import same_file
 from fnt.theme import apply_dark_theme, heading_font, make_main
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT as NavigationToolbar
@@ -184,6 +185,7 @@ class AudioTrimWindow(QWidget):
         try:
             # Try loading with soundfile first (handles most formats)
             self.audio_file = file_path
+            self.txt_output.setText(os.path.splitext(os.path.basename(file_path))[0] + "_trimmed.wav")
             try:
                 self.audio_data, self.sample_rate = sf.read(file_path, dtype='float32')
             except:
@@ -357,12 +359,22 @@ class AudioTrimWindow(QWidget):
             # Get output path
             output_name = self.txt_output.text().strip()
             if not output_name:
-                output_name = "trimmed_audio.wav"
+                output_name = os.path.splitext(os.path.basename(self.audio_file))[0] + "_trimmed.wav"
             
             # Save to same directory as input
             input_dir = os.path.dirname(self.audio_file)
             output_path = os.path.join(input_dir, output_name)
             
+            if same_file(output_path, self.audio_file):
+                QMessageBox.warning(self, "Output Is the Source",
+                                    "The trimmed audio would replace the recording it is cut from. "
+                                    "Give it another name.")
+                return
+            if os.path.exists(output_path) and QMessageBox.question(
+                    self, "Replace File", f"{output_name} is already there. Replace it?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+
             # Save audio file
             sf.write(output_path, trimmed_audio, self.sample_rate)
             

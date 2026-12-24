@@ -26,12 +26,10 @@ package has one.
 | soundfile | | reading and writing audio (built on libsndfile) | |
 | sounddevice | | audio playback in the audio tools | |
 | OpenCV (opencv-python) | | video reading and writing, image processing, background subtraction | Bradski 2000, *Dr. Dobb's Journal of Software Tools* |
-| scikit-learn | | call classification (random forest); picking varied frames to label in Mask Tracker | Pedregosa et al. 2011, *J Mach Learn Res* 12:2825 |
-| joblib | | saving classifiers | |
+| scikit-learn | | picking varied frames to label in Mask Tracker | Pedregosa et al. 2011, *J Mach Learn Res* 12:2825 |
 | PyTorch (torch) | ≥2.5.1 | deep learning (MAD, Mask Tracker) | Paszke et al. 2019, [10.48550/arXiv.1912.01703](https://doi.org/10.48550/arXiv.1912.01703) |
 | segmentation-models-pytorch | ≥0.3.4 | MAD's U-Net family of models | Iakubovskii 2019, [github.com/qubvel-org/segmentation_models.pytorch](https://github.com/qubvel-org/segmentation_models.pytorch) |
 | Ultralytics YOLO | ≥8.3.0 | YOLO segmentation (Mask Tracker, MAD) | Jocher, Qiu and Chaurasia, [10.5281/zenodo.10983460](https://doi.org/10.5281/zenodo.10983460) |
-| SAHI | ≥0.11.18 | sliced inference for YOLO (installed, not used by the current tools) | Akyon et al. 2022, [10.1109/ICIP46576.2022.9897990](https://doi.org/10.1109/ICIP46576.2022.9897990) |
 | SAM 2 (sam-2) | from GitHub | click-to-mask annotation (Mask Tracker, MAD) | Ravi et al. 2024, [10.48550/arXiv.2408.00714](https://doi.org/10.48550/arXiv.2408.00714) |
 | EasyOCR | | reading timestamps burnt into video | JaidedAI, [github.com/JaidedAI/EasyOCR](https://github.com/JaidedAI/EasyOCR) |
 | pySerial | | USB serial link to FED3 devices | |
@@ -49,6 +47,5 @@ Installed with `pip install -e ".[name]"`.
 |---|---|---|
 | `imaging` | aicspylibczi ≥3.1.1, aicsimageio, fsspec, scikit-image | Zeiss CZI microscopy (scikit-image is also used for Mask Tracker's midline keypoints) |
 | `tracking` | torchvision ≥0.20.1, pycocotools ≥2.0.6 | Mask Tracker's Mask R-CNN models and COCO annotation files |
-| `brainmap` | PyQtWebEngine | showing the ABMA brain map inside FNT |
 | `assistant` | llama-cpp-python ≥0.3.16, mlx-lm (Apple Silicon), huggingface_hub, jinja2, requests | FNT-AI, the offline assistant |
 | `dev` | pytest ≥8.0 | the test suites |

@@ -28,11 +28,19 @@ Signal-processing detection and review tool, no trained model. See the [CAD page
 
 ## Compress Audio Files
 
-Batch WAV compression for archival storage — convert to FLAC (lossless) or other formats with folder-based batch processing, preserving sample rate and bit depth.
+Makes smaller WAV copies of whole folders, written to a sub-folder (`proc` by default).
+
+**The copies are not lossless.** Every file becomes 250 kHz and mono, by default in ADPCM (4 bits a sample instead of 16). That is fine for looking at and detecting vole or mouse calls, but a recording made faster than 250 kHz, or with several channels, loses information. Keep the originals if you may need them.
+
+A file that fails is left out, and the window names it at the end; the originals are never replaced. **Skip files already compressed** carries on with an interrupted run.
+
+```bash
+fnt compress-wavs --input-dir path/to/wavs --start --skip-done
+```
 
 ## Trim Audio File
 
-Interactive audio trimming with spectrogram visualization, visual start/end selection, frequency filtering, and heterodyne playback for previewing ultrasonic content in the audible range.
+Interactive audio trimming with spectrogram visualization, visual start/end selection, frequency filtering, and heterodyne playback for previewing ultrasonic content in the audible range. The cut is band-passed to the chosen frequencies and saved beside the recording as `<name>_trimmed.wav`; the recording itself is never replaced.
 
 ## USV Heterodyne Processing
 

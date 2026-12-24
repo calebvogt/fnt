@@ -564,17 +564,20 @@ class ScoringSession:
         """Rebuild events from exported rows (a CSV read back in)."""
         set_names = self.modifier_set_names
         self.events = []
+        # Blank cells came back from pandas as "nan" and were saved as that
+        # before 2026-12-24: read those as the blanks they were.
+        rows = [{k: "" if v is None or str(v) == "nan" else v for k, v in row.items()} for row in rows]
         for row in rows:
             mods = {}
             for name in set_names:
                 val = row.get(f"modifier_{name}", "")
-                if val and str(val) != "nan":
+                if val:
                     mods[name] = str(val)
             if not mods and row.get("modifier"):
                 # v1 file: one unnamed modifier column
                 mods = {"Modifier": str(row["modifier"])}
             self.events.append(ScoringEvent(
-                frame=int(row.get("frame", 0) or 0),
+                frame=int(float(row.get("frame", 0) or 0)),
                 time_seconds=float(row.get("time_seconds", 0.0) or 0.0),
                 subject=str(row.get("subject", "") or ""),
                 behavior=str(row.get("behavior", "") or ""),

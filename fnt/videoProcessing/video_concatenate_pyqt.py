@@ -26,9 +26,8 @@ try:
         QProgressBar, QTextEdit, QGroupBox, QFrame, QScrollArea, QLineEdit,
         QComboBox, QSpinBox, QCheckBox, QDialog, QSizePolicy, QRadioButton
     )
-    from PyQt5.QtCore import Qt, QThread, pyqtSignal, QMutex, QWaitCondition, QRect, QPointF
-    from PyQt5.QtGui import (QImage, QPixmap, QPainter, QPen, QColor,
-                              QBrush, QPolygonF)
+    from PyQt5.QtCore import Qt, QThread, pyqtSignal, QMutex, QWaitCondition, QRect
+    from PyQt5.QtGui import QImage, QPixmap, QPainter, QPen, QColor
     PYQT_AVAILABLE = True
 except ImportError:
     PYQT_AVAILABLE = False
@@ -506,6 +505,29 @@ class ConcatenationWorker(QThread):
             pass
         return None
 
+    def _get_stream_format(self, filepath):
+        """{"r_frame_rate", "time_base", "pix_fmt"} via ffprobe; empty when unreadable."""
+        try:
+            r = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=r_frame_rate,time_base,pix_fmt",
+                 "-of", "default=noprint_wrappers=1", filepath],
+                capture_output=True, text=True, timeout=15)
+            return dict(ln.split("=", 1) for ln in r.stdout.split() if "=" in ln)
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _highest_rate(formats):
+        """The highest frame rate of the files, 30 when none is believable."""
+        rates = []
+        for f in formats:
+            num, _, den = f.get("r_frame_rate", "0/1").partition("/")
+            rate = float(num) / float(den or 1) if float(den or 1) else 0
+            if 0 < rate <= 240:
+                rates.append((rate, f["r_frame_rate"]))
+        return max(rates)[1] if rates else "30"
+
     def _get_video_codec(self, filepath):
         """Get video codec name via ffprobe. Returns str (e.g. 'hevc', 'h264') or None."""
         try:
@@ -603,7 +625,7 @@ class ConcatenationWorker(QThread):
     # ------------------------------------------------------------------
     # Per-file pre-transcoding (crash-resilient encoding)
     # ------------------------------------------------------------------
-    def _pretranscode_sources(self, video_files, folder_path):
+    def _pretranscode_sources(self, video_files, folder_path, settings=None):
         """Pre-transcode each source file individually for crash resilience.
 
         The concat demuxer can cause FFmpeg/x265 to segfault at DVR file
@@ -619,7 +641,7 @@ class ConcatenationWorker(QThread):
         """
         import time as _time
 
-        ps = self.preprocess_settings
+        ps = settings or self.preprocess_settings
         codec = ps.get("codec", "libx264")
         preset = ps.get("preset", "ultrafast")
         crf = ps.get("crf", 20)
@@ -628,7 +650,9 @@ class ConcatenationWorker(QThread):
         remove_audio = ps.get("remove_audio", True)
         resolution = ps.get("resolution", "1080p")
 
-        if resolution == "1080p":
+        if isinstance(resolution, tuple):
+            width, height = resolution
+        elif resolution == "1080p":
             width, height = 1920, 1080
         elif resolution == "720p":
             width, height = 1280, 720
@@ -651,7 +675,8 @@ class ConcatenationWorker(QThread):
         # Frequent keyframes so the segment muxer (stream-copy phase)
         # can cut close to the desired chunk boundary.  Every 2 seconds
         # gives < 2 s error on a 60-minute chunk — negligible.
-        gop = max(1, int(frame_rate * 2))
+        num, _, den = str(frame_rate).partition("/")
+        gop = max(1, int(float(num) / float(den or 1) * 2))
 
         output_dir = os.path.join(folder_path, "concatenated_output")
         temp_dir = os.path.join(output_dir, "_transcode_tmp")
@@ -661,22 +686,25 @@ class ConcatenationWorker(QThread):
         # If the temp dir is from a previous run with a different file
         # list, clear it and start fresh.  Otherwise reuse completed
         # temp files to avoid re-transcoding after an interruption.
+        # The settings are in the list too: clips made at another frame rate
+        # or size are not the ones asked for now.
         manifest_path = os.path.join(temp_dir, "_manifest.txt")
         expected_manifest = "\n".join(
-            os.path.abspath(f) for f in video_files)
+            [f"{k}={ps[k]}" for k in sorted(ps)]
+            + [os.path.abspath(f) for f in video_files])
         if os.path.exists(manifest_path):
             try:
-                with open(manifest_path, "r") as mf:
+                with open(manifest_path, "r", encoding="utf-8") as mf:
                     old_manifest = mf.read().strip()
             except Exception:
                 old_manifest = ""
             if old_manifest != expected_manifest.strip():
                 self.progress_update.emit(
-                    "Source file list changed — clearing previous "
+                    "Source files or settings changed — clearing previous "
                     "temp transcodes...")
                 shutil.rmtree(temp_dir, ignore_errors=True)
                 os.makedirs(temp_dir, exist_ok=True)
-        with open(manifest_path, "w") as mf:
+        with open(manifest_path, "w", encoding="utf-8") as mf:
             mf.write(expected_manifest)
 
         temp_files = []
@@ -759,6 +787,7 @@ class ConcatenationWorker(QThread):
                 except Exception:
                     pass
 
+        self._left_out += failed_files
         if failed_files:
             self.progress_update.emit(
                 f"⚠️ {len(failed_files)} file(s) failed "
@@ -857,7 +886,7 @@ class ConcatenationWorker(QThread):
     # ------------------------------------------------------------------
     def _run_ffmpeg_concat(self, video_files, folder_path, output_file,
                            allow_chunking=True, chunk_start_number=1,
-                           stream_copy=False):
+                           stream_copy=False, start_in_first=0.0):
         """Run the ffmpeg concat command on a list of video files.
 
         When chunking is enabled (and *allow_chunking* is True) the segment
@@ -870,19 +899,23 @@ class ConcatenationWorker(QThread):
         files already share the same codec and resolution, or after
         per-file pre-transcoding.
 
+        *start_in_first*: seconds of the first file to leave out, because the
+        parts written before a crash hold them already.
+
         Returns (success: bool, diagnostic_lines: list[str]).
         """
         list_file = os.path.join(folder_path, "concat_list.txt")
-        with open(list_file, "w") as fp:
-            for video in video_files:
+        with open(list_file, "w", encoding="utf-8") as fp:
+            for i, video in enumerate(video_files):
                 if stream_copy:
                     # Pre-transcoded temp files live in a sub-directory —
                     # use absolute paths (forward slashes for FFmpeg).
-                    abs_path = os.path.abspath(video).replace("\\", "/")
-                    fp.write(f"file '{abs_path}'\n")
+                    name = os.path.abspath(video).replace("\\", "/")
                 else:
-                    rel_path = os.path.basename(video)
-                    fp.write(f"file '{rel_path}'\n")
+                    name = os.path.basename(video)
+                fp.write("file '" + name.replace("'", "'\\''") + "'\n")
+                if i == 0 and start_in_first > 0:
+                    fp.write(f"inpoint {start_in_first:.3f}\n")
 
         chunking = (allow_chunking and self.enable_chunking
                     and self.chunk_duration_minutes > 0)
@@ -1364,7 +1397,17 @@ class ConcatenationWorker(QThread):
         return None
 
     def concatenate_folder(self, folder_path):
-        """Concatenate all videos in a single folder with validation and auto-repair."""
+        """Concatenate all videos in a single folder with validation and auto-repair.
+        False when it failed or a video had to be left out."""
+        self._left_out = []              # names of the videos that are not in the result
+        done = self._concatenate_folder(folder_path)
+        if done and self._left_out:
+            self.progress_update.emit(
+                f"❌ {len(self._left_out)} video(s) are NOT in the result: " + ", ".join(self._left_out))
+            return False
+        return done
+
+    def _concatenate_folder(self, folder_path):
         try:
             VIDEO_EXTENSIONS = (".mp4", ".avi", ".mov", ".MP4", ".mkv", ".flv", ".wmv", ".m4v")
 
@@ -1391,6 +1434,7 @@ class ConcatenationWorker(QThread):
 
             # --- Resolution and codec consistency check (skip when preprocessing normalizes) ---
             can_stream_copy = False
+            same_format = None           # settings that make unlike files alike, when needed
             if self.enable_preprocessing:
                 ps = self.preprocess_settings
                 res_label = ps.get("resolution", "1080p")
@@ -1401,6 +1445,7 @@ class ConcatenationWorker(QThread):
                 self.progress_update.emit("Checking resolution and codec consistency across files...")
                 resolution_map = {}  # (width, height) -> [filepath, ...]
                 codec_set = set()
+                formats = []
                 for vf in video_files:
                     if self.should_stop:
                         self._cleanup_repaired(repaired_map)
@@ -1411,6 +1456,7 @@ class ConcatenationWorker(QThread):
                     codec = self._get_video_codec(vf)
                     if codec is not None:
                         codec_set.add(codec)
+                    formats.append(self._get_stream_format(vf))
 
                 if len(resolution_map) > 1:
                     # Mixed resolutions detected — report clearly
@@ -1477,7 +1523,16 @@ class ConcatenationWorker(QThread):
                 # else: couldn't determine resolution — proceed anyway
 
                 # Stream copy when all files share the same codec and resolution
-                if len(resolution_map) <= 1 and len(codec_set) == 1:
+                # ffmpeg's joiner reads every file with the clock of the first: 4 s at
+                # 30 fps and 4 s at 25 fps came out as 6.7 s, copied or re-encoded.
+                if len({(f.get("time_base"), f.get("pix_fmt")) for f in formats if f}) > 1:
+                    rate = self._highest_rate(formats)
+                    self.progress_update.emit(
+                        f"The files differ in time base or pixel format — each is re-encoded at {rate} "
+                        "frames/s first, so that it keeps its own speed.")
+                    same_format = {"codec": "libx264", "preset": "medium", "crf": 18, "frame_rate": rate,
+                                   "remove_audio": True, "resolution": next(iter(resolution_map), (1920, 1080))}
+                if len(resolution_map) <= 1 and len(codec_set) == 1 and same_format is None:
                     common_codec = next(iter(codec_set))
                     can_stream_copy = True
                     self.progress_update.emit(
@@ -1488,10 +1543,14 @@ class ConcatenationWorker(QThread):
             os.makedirs(output_dir, exist_ok=True)
             folder_filename = self._get_output_filename(folder_path)
             output_file = os.path.join(output_dir, folder_filename)
-            if os.path.exists(output_file):
+            def taken(path):             # by one file, or by the parts of an earlier run
+                stem, ext = os.path.splitext(path)
+                return os.path.exists(path) or bool(glob.glob(glob.escape(stem) + "_part*" + ext))
+
+            if taken(output_file):
                 counter = 1
                 base_name, ext = os.path.splitext(folder_filename)
-                while os.path.exists(output_file):
+                while taken(output_file):
                     output_file = os.path.join(output_dir, f"{base_name}_{counter}{ext}")
                     counter += 1
                 self.progress_update.emit(f"Output file exists, using: {os.path.basename(output_file)}")
@@ -1509,9 +1568,9 @@ class ConcatenationWorker(QThread):
             # via stream copy (fast, crash-proof).
             stream_copy = False
             temp_dir = None
-            if self.enable_preprocessing:
+            if self.enable_preprocessing or same_format:
                 temp_dir, transcoded_files = \
-                    self._pretranscode_sources(video_files, folder_path)
+                    self._pretranscode_sources(video_files, folder_path, same_format)
                 if self.should_stop:
                     self._cleanup_repaired(repaired_map)
                     return False
@@ -1541,104 +1600,76 @@ class ConcatenationWorker(QThread):
                 # of encoding (Windows 0xC0000005).
                 MAX_CRASH_RESUMES = 50
                 remaining_files = list(concat_source_files)
-                chunk_start = 1
+                start_in_first = 0.0
+                finished = False
+                names = {t: os.path.basename(t) for t in concat_source_files}
+                if temp_dir:             # tmp_0003.mp4 -> the video it was made from
+                    names = {t: os.path.basename(video_files[int(os.path.basename(t)[4:8])])
+                             for t in concat_source_files}
                 base_name_for_glob, ext_for_glob = os.path.splitext(output_file)
                 glob_pattern = os.path.join(
-                    output_dir,
-                    f"{os.path.basename(base_name_for_glob)}_part*{ext_for_glob}")
+                    glob.escape(output_dir),
+                    f"{glob.escape(os.path.basename(base_name_for_glob))}_part*{ext_for_glob}")
 
                 for attempt in range(MAX_CRASH_RESUMES):
                     if self.should_stop:
                         break
-                    if not remaining_files:
-                        break
-
-                    chunks_before = set(glob.glob(glob_pattern))
-
+                    before = set(glob.glob(glob_pattern))
                     ok, diag_lines = self._run_ffmpeg_concat(
                         remaining_files, folder_path, output_file,
-                        chunk_start_number=chunk_start,
-                        stream_copy=stream_copy)
-
+                        chunk_start_number=len(before) + 1,
+                        stream_copy=stream_copy, start_in_first=start_in_first)
                     if ok:
-                        break  # success
-
-                    # FFmpeg failed — check what happened
-                    chunks_after = set(glob.glob(glob_pattern))
-                    new_chunks = chunks_after - chunks_before
-                    all_chunks = sorted(chunks_after)
-
+                        finished = True
+                        break
+                    if self.should_stop:
+                        break
                     if diag_lines:
-                        self.progress_update.emit(
-                            "FFmpeg diagnostic output:")
+                        self.progress_update.emit("FFmpeg diagnostic output:")
                         for ln in diag_lines:
                             self.progress_update.emit(f"  {ln}")
 
-                    if not new_chunks:
-                        # No progress at all — fall through to old recovery
-                        self.progress_update.emit(
-                            "❌ FFmpeg failed without producing any output.")
-                        break
-
-                    # Delete the last (incomplete) chunk — the segment muxer
-                    # was still writing to it when FFmpeg crashed.
-                    last_chunk = sorted(chunks_after)[-1]
-                    try:
-                        os.remove(last_chunk)
-                        self.progress_update.emit(
-                            f"   Removed incomplete chunk: "
-                            f"{os.path.basename(last_chunk)}")
-                    except Exception:
-                        pass
-                    complete_chunks = sorted(
-                        chunks_after - {last_chunk})
-
-                    # Determine which source files were consumed
-                    crash_file_idx = self._get_failure_file_index(
-                        remaining_files, diag_lines)
-
-                    if crash_file_idx is not None and crash_file_idx >= 0:
-                        if crash_file_idx == 0:
-                            # Crash within the FIRST remaining file —
-                            # skip it entirely and resume from the next.
-                            skipped = remaining_files[0]
-                            remaining_files = remaining_files[1:]
-                            self.progress_update.emit(
-                                f"⚡ FFmpeg crashed (segfault) within "
-                                f"the first remaining file: "
-                                f"{os.path.basename(skipped)}. "
-                                f"{len(complete_chunks)} chunk(s) saved. "
-                                f"Skipping that file and resuming with "
-                                f"{len(remaining_files)} remaining files...")
-                        else:
-                            # Skip past the files that were fully encoded
-                            consumed = crash_file_idx
-                            remaining_files = remaining_files[consumed:]
-                            self.progress_update.emit(
-                                f"⚡ FFmpeg crashed (segfault). "
-                                f"{len(complete_chunks)} chunk(s) saved. "
-                                f"Consumed {consumed} source file(s). "
-                                f"Resuming with {len(remaining_files)} "
-                                f"remaining files...")
+                    # The part it was writing is cut short; the others are whole.
+                    new = sorted(set(glob.glob(glob_pattern)) - before)
+                    if new:
+                        try:
+                            os.remove(new[-1])
+                        except OSError:
+                            pass
+                    whole = new[:-1]
+                    if not whole:
+                        # No part came out of this attempt: the file it broke at
+                        # is left out, and named at the end.
+                        k = self._get_failure_file_index(remaining_files, diag_lines) if new else None
+                        if k is None:
+                            self.progress_update.emit("❌ FFmpeg failed without producing any output.")
+                            break
+                        k = min(max(k, 0), len(remaining_files) - 1)
+                        bad = remaining_files.pop(k)
+                        self._left_out.append(names[bad])
+                        if k == 0:
+                            start_in_first = 0.0
+                        self.progress_update.emit(f"⚡ FFmpeg crashed within {names[bad]}; going on without it.")
                     else:
-                        # Can't determine position — fall back
+                        # Go on where the last whole part ends: the footage held
+                        # only by the removed part is read again.
+                        done_s = start_in_first + sum(self._get_duration(c) or 0 for c in whole)
+                        while len(remaining_files) > 1:
+                            d = self._get_duration(remaining_files[0]) or 0
+                            if d > done_s + 0.05:
+                                break
+                            done_s -= d
+                            remaining_files.pop(0)
+                        start_in_first = max(0.0, done_s)
                         self.progress_update.emit(
-                            f"⚡ FFmpeg crashed (segfault). "
-                            f"{len(complete_chunks)} chunk(s) saved. "
-                            f"Could not map failure to source file — "
-                            f"falling back to old recovery.")
-                        break
-
-                    # Count ALL completed chunks across all attempts
-                    all_complete = sorted(
-                        set(glob.glob(glob_pattern)))
-                    chunk_start = len(all_complete) + 1
-
+                            f"⚡ FFmpeg crashed. {len(whole)} part(s) saved; going on "
+                            f"{start_in_first:.0f} s into {names[remaining_files[0]]}...")
                     if not remaining_files:
-                        self.progress_update.emit(
-                            "✅ All source files consumed across "
-                            "crash-resume attempts.")
+                        finished = True
                         break
+                if not finished and not self.should_stop:
+                    self._left_out += [names[t] for t in remaining_files]
+                    self.progress_update.emit("❌ Not every video could be joined.")
 
                 # Check final result
                 all_chunks = sorted(glob.glob(glob_pattern))
@@ -1650,7 +1681,7 @@ class ConcatenationWorker(QThread):
                     self._post_concat(output_file)
                     self._cleanup_repaired(repaired_map)
                     # Clean up temp transcodes after successful concat
-                    if temp_dir and os.path.isdir(temp_dir):
+                    if finished and temp_dir and os.path.isdir(temp_dir):
                         shutil.rmtree(temp_dir, ignore_errors=True)
                         self.progress_update.emit(
                             "🧹 Cleaned up temporary transcode files.")

@@ -695,10 +695,7 @@ class VideoProcessorWorker(QThread):
                         f"  🔄 Existing output has wrong resolution "
                         f"({res[0]}x{res[1]}, target {target_w}x{target_h}): "
                         f"{os.path.basename(output_path)} — will reprocess")
-                    try:
-                        os.remove(output_path)
-                    except Exception:
-                        pass
+                    # It stays until the new one takes its place.
                 work.append((video_file, out_dir))
 
         return work, skipped

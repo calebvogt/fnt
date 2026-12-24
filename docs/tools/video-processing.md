@@ -10,7 +10,7 @@ Batch video preprocessing combining downsampling, re-encoding, and format conver
 
 - **Resolution control** — downsample to a target resolution
 - **Re-encoding** — convert between codecs (H.264, H.265, etc.)
-- **Format conversion** — change container format (`.mp4`, `.avi`, `.mkv`)
+- **Format conversion** — write `.mp4` or `.avi`
 - **Quality presets** — CRF-based quality control
 - **Batch processing** — process entire folders with progress tracking
 - **Safe to stop** — each video is encoded to `<name>.mp4.partial` and renamed only once it is complete. **Stop**, a closed window or a crash throws away the video in progress (a leftover `.partial` is ignored), and the next run with skip-existing encodes it again; an existing output that can't be read is re-encoded too.
@@ -67,6 +67,9 @@ Interactive trimming and cropping with visual preview:
 - **Set start/stop times** or specify a duration
 - **Polygon crop regions** — draw arbitrary crop shapes on the preview frame
 - **Batch processing** — configure settings for multiple videos, then process all at once
+- **Safe names** — a clip never replaces the video it is cut from, and the window asks before replacing an earlier clip, which stays until the new one is complete. Clips started from the command line replace earlier ones of the same name without asking.
+
+Cropped clips made before 2026-12-24 from videos that are not 25 frames/s have the right length, but some frames repeated and others missing (a 30 frames/s clip lost one in six). Cut them again if single frames matter.
 
 Clips can also be listed in a CSV and cut from the command line, with the window showing the batch's progress:
 
@@ -84,11 +87,13 @@ intermediate/PostBFPT/VoleCosm_Camera8_20261106154500.mp4,806,1398,T014_F9953_Po
 
 ## Video Concatenation
 
-Join multiple video files within directories — automatic ordering by filename, FFmpeg concat demuxer for lossless joining of compatible streams, with progress tracking.
+Joins the videos of a folder in the order of their names. Files that are alike (codec, size, time base, pixel format) are copied, seconds per file and nothing lost. Files that differ in time base or pixel format are first re-encoded alike, so that each keeps its own speed.
+
+The result can be cut into parts of a set length. If ffmpeg breaks off, the join goes on where the last whole part ended. A run that had to leave a video out ends as failed and names it. The parts and files of earlier runs are never replaced: the new ones get a number.
 
 ## Camera Grid
 
-Puts several cameras of one recorder (NVR) side by side in one video, every cell at the same moment, for scoring. Each camera's files are placed on one wall clock from the day stamp in their names and their durations; where a camera has no footage its cell is black and the others carry on.
+Puts several cameras of one recorder (NVR) side by side in one video, every cell at the same moment, for scoring. Each camera's files are placed on one wall clock from the day stamp in their names and their durations; where a camera has no footage its cell is black and the others carry on. The window asks before it replaces a finished grid, which stays until the new one is complete.
 
 ### Following the burnt-in clocks
 

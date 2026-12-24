@@ -8,6 +8,7 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QH
 from PyQt5.QtCore import QThread, pyqtSignal, Qt, QTimer
 from PyQt5.QtGui import QFont
 
+from fnt.paths import same_file
 from fnt.theme import apply_dark_theme, heading_font, make_main
 
 #: Stops each ffmpeg call opening a console window of its own when the tool
@@ -49,6 +50,7 @@ class CompressWorker(QThread):
         self.output_folder = output_folder
         self.codec = codec
         self.skip_done = skip_done
+        self.failed = []                 # names of the files that were not compressed
         self._stop_requested = False
     
     def stop(self):
@@ -57,6 +59,10 @@ class CompressWorker(QThread):
         
     def run(self):
         try:
+            if same_file(self.output_folder, self.folder_path):
+                self.finished.emit(False, "The output folder is the folder of the recordings: "
+                                          "the originals would be replaced.")
+                return
             # Create output folder
             os.makedirs(self.output_folder, exist_ok=True)
             self.progress.emit(f"Output folder: {self.output_folder}\n")
@@ -130,16 +136,23 @@ class CompressWorker(QThread):
                     
                     self.progress.emit(f"✓ Completed: {wav_file}")
                     
-                except subprocess.CalledProcessError as e:
+                except (subprocess.CalledProcessError, OSError) as e:
+                    self.failed.append(wav_file)
                     self.progress.emit(f"✗ Error processing {wav_file}: {e}")
-                    self.progress.emit(f"stderr: {e.stderr}")
+                    if getattr(e, "stderr", None):
+                        self.progress.emit(f"stderr: {e.stderr}")
                     if os.path.exists(part_path):
                         os.remove(part_path)
 
             self.progress.emit("\n" + "="*50)
             if skipped:
                 self.progress.emit(f"{skipped} file(s) were already compressed and were kept")
-            self.progress.emit("✅ All files compressed successfully!")
+            if self.failed:
+                message = f"{len(self.failed)} of {len(wav_files)} file(s) were not compressed"
+                self.progress.emit(f"✗ {message}: " + ", ".join(self.failed))
+                self.finished.emit(False, message)
+                return
+            self.progress.emit("All files compressed.")
             self.finished.emit(True, "Compression completed successfully!")
             
         except Exception as e:
@@ -395,6 +408,7 @@ class CompressWavsWindow(QMainWindow):
         self.txt_output_display.append(f"Starting compression of {len(self.folder_paths)} folder(s)...\n")
         
         # Process folders sequentially
+        self._failed = []                # (folder, file) not compressed
         self.current_folder_index = 0
         self.codec = codec
         self.process_next_folder()
@@ -404,7 +418,14 @@ class CompressWavsWindow(QMainWindow):
         if self.current_folder_index >= len(self.folder_paths):
             # All folders processed
             self.txt_output_display.append("\n" + "="*50)
-            self.txt_output_display.append("✅ All folders processed successfully!")
+            if self._failed:
+                names = [os.path.join(os.path.basename(d), n) for d, n in self._failed]
+                self.txt_output_display.append("Not compressed:\n" + "\n".join(names))
+                self.compression_finished(
+                    False, f"{len(names)} file(s) were not compressed. Keep their originals.\n\n"
+                    + "\n".join(names[:10]) + ("\n..." if len(names) > 10 else ""))
+                return
+            self.txt_output_display.append("All folders processed.")
             self.compression_finished(True, f"Successfully processed {len(self.folder_paths)} folder(s)!")
             return
         
@@ -426,8 +447,11 @@ class CompressWavsWindow(QMainWindow):
     
     def folder_compression_finished(self, success, message):
         """Handle completion of a single folder"""
-        if success:
-            self.txt_output_display.append(f"✓ Folder {self.current_folder_index + 1} completed")
+        failed = self.worker.failed
+        self._failed += [(self.worker.folder_path, name) for name in failed]
+        if success or (failed and not self.worker._stop_requested):     # reported at the end
+            self.txt_output_display.append(f"Folder {self.current_folder_index + 1}: "
+                                           + (message if failed else "completed"))
             self.current_folder_index += 1
             # Process next folder
             self.process_next_folder()

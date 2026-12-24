@@ -149,7 +149,11 @@ class ExtractWorker(QThread):
                         out_path
                     ]
 
-                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                    try:             # ffmpeg reads the video up to the frame: late ones take minutes
+                        result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+                    except subprocess.TimeoutExpired:
+                        self.progress.emit(f"  Frame {frame_idx} took over 15 minutes; left out")
+                        continue
                     if result.returncode == 0 and os.path.exists(out_path):
                         total_extracted += 1
                     else:

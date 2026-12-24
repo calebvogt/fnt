@@ -68,6 +68,7 @@ nav:
       - UWB Tracking: tools/uwb.md
       - RFID Tracking: tools/rfid.md
       - Imaging: tools/imaging.md
+      - FED3 feeders: fed3/guide.md
       - FNT-AI (offline assistant): tools/assistant.md
   - MAD:
       - Overview: mad/overview.md

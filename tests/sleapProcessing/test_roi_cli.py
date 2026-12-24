@@ -85,3 +85,38 @@ def test_queueing_saves_the_drawing(tmp_path):
     ROIToolGUI._save_config_file(types.SimpleNamespace(lbl_status=None), c)
     saved = json.load(open(os.path.join(os.path.dirname(csv), "T001_F1_PreOFT_roiConfig.json")))
     assert saved["rois"][1] == ["oft_outer", FLOOR]
+
+
+def test_each_animal_of_a_sleap_file_is_counted_on_its_own(tmp_path):
+    """Two animals that sit still for 2 s: together they gave 4 s and a jump between them in every frame."""
+    video, _ = _video_with_track(str(tmp_path), "T001_pair")
+    csv = str(tmp_path / "T001_pair_tracks.csv")
+    n = 60
+    rows = [{"track": t, "frame_idx": i, "nose.x": x, "nose.y": 80.0}
+            for i in range(n) for t, x in (("track_0", 80.0), ("track_1", 30.0)) if t == "track_0" or i >= 30]
+    pd.DataFrame(rows).to_csv(csv, index=False)
+    c = VideoROIConfig(video, csv, "sleap")
+    c.rois = [("oft_center", CENTER), ("oft_outer", FLOOR)]
+    c.selected_keypoints = ["nose"]
+    cfg = str(tmp_path / "T001_pair_roiConfig.json")
+    json.dump(c.to_config_dict(), open(cfg, "w"))
+    assert roi_cli.main([cfg, "--workers", "1"]) == 0
+    s = pd.read_csv(next(p for p in tmp_path.rglob("*_roiSummary.csv"))).set_index("track")
+    assert list(s.index) == ["track_0", "track_1"]
+    assert abs(s.video_duration_s - 2.0).max() < 0.05 and s.total_distance_pix.max() == 0
+    assert abs(s.time_s_oft_center["track_0"] - 2.0) < 0.05 and s.time_s_oft_center["track_1"] == 0
+    assert abs(s.time_s_oft_outer["track_1"] - 1.0) < 0.05 and s.roi_entry_count_oft_outer["track_1"] == 1
+    assert len(list(tmp_path.rglob("*_roiTrackingPlot_nose_track_*.png"))) == 2
+
+
+def test_two_animals_without_tracks_are_refused(tmp_path):
+    video, _ = _video_with_track(str(tmp_path), "T001_pair")
+    csv = str(tmp_path / "T001_pair_untracked.csv")
+    pd.DataFrame([{"frame_idx": i, "nose.x": x, "nose.y": 80.0} for i in range(60) for x in (80.0, 30.0)]
+                 ).to_csv(csv, index=False)
+    c = VideoROIConfig(video, csv, "sleap")
+    c.rois, c.selected_keypoints = [("oft_center", CENTER)], ["nose"]
+    cfg = str(tmp_path / "T001_pair_roiConfig.json")
+    json.dump(c.to_config_dict(), open(cfg, "w"))
+    assert roi_cli.main([cfg, "--data-only", "--workers", "1"]) != 0
+    assert not list(tmp_path.rglob("*_roiSummary.csv"))

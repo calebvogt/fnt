@@ -382,26 +382,44 @@ class ROIProcessor(QThread):
                 # STEP 1: Filter by tracking area (remove points outside - DELETE them)
                 df = self.filter_by_tracking_area(df, config)
                 
-                # STEP 1.5: Fill in missing frames (frames where SLEAP detected nothing)
-                df = self.fill_missing_frames(df)
-                
-                # STEP 2: Interpolate ALL keypoints (if requested for this video)
-                if config.interpolate_keypoints:
-                    df = self.interpolate_all_keypoints(df, config)
-                
+                # From here on one animal at a time: a multi-animal SLEAP file has
+                # a row per animal per frame.
+                animals = []             # (track or None, its rows, its occupancy)
+                last_frame = df['frame_idx'].max() if 'frame_idx' in df.columns else None
+                for track, part in self.split_animals(df):
+                    # STEP 1.5: Fill in missing frames (frames where SLEAP detected nothing)
+                    part = self.fill_missing_frames(part, last_frame)
+                    if track is not None:
+                        part['track'] = track
+                    # STEP 2: Interpolate ALL keypoints (if requested for this video)
+                    if config.interpolate_keypoints:
+                        part = self.interpolate_all_keypoints(part, config)
+                    animals.append((track, part, self.calculate_occupancy(config, part, video_idx)))
+                several = animals[0][0] is not None
+                if several:
+                    config.has_tracks = True
+
+                def joined(tables):
+                    """One table, with a track column when there are several animals."""
+                    if not several:
+                        return tables[0]
+                    for (track, _p, _o), t in zip(animals, tables):
+                        t.insert(1, 'track', track)
+                    return pd.concat(tables, ignore_index=True)
+
+                df = pd.concat([p for _t, p, _o in animals], ignore_index=True) if several else animals[0][1]
+
                 # STEP 3: Save tracked coordinates (all keypoints, filtered and interpolated)
                 if config.save_position_coords:
-                    coordinates_df = self.save_tracked_coordinates(df)
+                    coordinates_df = joined([self.save_tracked_coordinates(p) for _t, p, _o in animals])
                     coordinates_path = self.get_output_path(config.video_path, config.csv_path, '_roiPositionCoordinates.csv', config.data_source)
                     coordinates_df.to_csv(coordinates_path, index=False)
-                
-                # Process occupancy
-                occupancy_df = self.calculate_occupancy(config, df, video_idx)
                 
                 # Save occupancy data - one file per keypoint (if requested)
                 if config.save_roi_occupancy:
                     for keypoint in config.selected_keypoints:
-                        keypoint_occupancy = occupancy_df[['frame', f'{keypoint}_region']].copy()
+                        keypoint_occupancy = joined([o[['frame', f'{keypoint}_region']].copy()
+                                                     for _t, _p, o in animals])
                         occupancy_path = self.get_output_path(config.video_path, config.csv_path, f'_roiOccupancy_{keypoint}.csv', config.data_source)
                         keypoint_occupancy.to_csv(occupancy_path, index=False)
                 
@@ -409,7 +427,8 @@ class ROIProcessor(QThread):
                 if config.save_roi_summary:
                     all_summaries = []
                     for keypoint in config.selected_keypoints:
-                        summary_df = self.calculate_summary_long_format(config, occupancy_df, df, keypoint)
+                        summary_df = joined([self.calculate_summary_long_format(config, o, p, keypoint)
+                                             for _t, p, o in animals])
                         all_summaries.append(summary_df)
                     
                     # Combine all keypoint summaries into a single DataFrame
@@ -427,17 +446,21 @@ class ROIProcessor(QThread):
                 # Create tracking plots if requested
                 if config.save_tracking_plots:
                     self.status.emit(f"Generating tracking plots for {len(config.selected_keypoints)} keypoints...")
-                    self.create_tracking_plots(config, df)
+                    for track, part, _o in animals:
+                        self.create_tracking_plots(config, part, track)
                 else:
                     self.status.emit("Skipping tracking plots (not enabled)")
                 
                 # Create tracked video if requested
                 # If data view is enabled, it replaces the tracked video (includes stats panel)
                 if config.create_tracked_video:
-                    if config.save_data_view:
-                        self.create_data_view_video(config, occupancy_df, df, video_idx)
+                    if config.save_data_view and several:
+                        self.status.emit("The data view shows one animal; this video has several, "
+                                         "so the plain tracked video is made.")
+                    if config.save_data_view and not several:
+                        self.create_data_view_video(config, animals[0][2], df, video_idx)
                     else:
-                        self.create_tracked_video(config, occupancy_df, df, video_idx)
+                        self.create_tracked_video(config, animals[0][2], df, video_idx)
                 
                 self.video_finished.emit(video_idx, True, f"Completed: {os.path.basename(config.video_path)}")
                 successful += 1
@@ -559,7 +582,26 @@ class ROIProcessor(QThread):
         
         return df
     
-    def fill_missing_frames(self, df: pd.DataFrame) -> pd.DataFrame:
+    def split_animals(self, df: pd.DataFrame) -> List[Tuple[Optional[str], pd.DataFrame]]:
+        """[(track, its rows)] of a file with more than one animal in a frame, or
+        [(None, df)] for one animal, whose track may change name along the video.
+
+        Counted together, two animals gave twice the time in an ROI, and a jump
+        from one to the other in every frame as distance and entries.
+        """
+        if 'frame_idx' not in df.columns or not df['frame_idx'].duplicated().any():
+            return [(None, df)]
+        named = df[df['track'].notna()] if 'track' in df.columns else df.iloc[:0]
+        if named.empty or named.duplicated(['frame_idx', 'track']).any():
+            raise ValueError("more than one animal in a frame, and no track that tells them apart; "
+                             "track the file in SLEAP first")
+        if len(named) < len(df):
+            self.status.emit(f"{len(df) - len(named)} detections without a track were left out")
+        tracks = sorted(named['track'].unique(), key=str)
+        self.status.emit(f"{len(tracks)} tracks: each is analysed on its own")
+        return [(t, named[named['track'] == t].reset_index(drop=True)) for t in tracks]
+
+    def fill_missing_frames(self, df: pd.DataFrame, last_frame=None) -> pd.DataFrame:
         """
         Fill in missing frames that SLEAP skipped (when no keypoints were detected).
         Creates rows with NaN values for missing frame_idx values.
@@ -578,7 +620,7 @@ class ROIProcessor(QThread):
         
         # Get the range of frames
         # ALWAYS start from frame 0, not from first detection
-        max_frame = int(df['frame_idx'].max())
+        max_frame = int(df['frame_idx'].max() if last_frame is None else last_frame)
         expected_frames = max_frame + 1  # 0 to max_frame inclusive
         actual_frames = len(df)
         
@@ -881,7 +923,7 @@ class ROIProcessor(QThread):
         
         return pd.DataFrame([row_data])
     
-    def create_tracking_plots(self, config: VideoROIConfig, df: pd.DataFrame):
+    def create_tracking_plots(self, config: VideoROIConfig, df: pd.DataFrame, track=None):
         """
         Create and save tracking plots for each selected keypoint showing trajectories with ROI boundaries.
         
@@ -953,7 +995,8 @@ class ROIProcessor(QThread):
                 # Set labels and title
                 ax.set_xlabel('X Position (pixels)', fontsize=12)
                 ax.set_ylabel('Y Position (pixels)', fontsize=12)
-                ax.set_title(f'Tracking Plot: {keypoint}\n{os.path.basename(config.video_path)}', 
+                who = keypoint if track is None else f'{track}, {keypoint}'
+                ax.set_title(f'Tracking Plot: {who}\n{os.path.basename(config.video_path)}',
                            fontsize=14, fontweight='bold')
                 
                 # Equal aspect ratio and grid
@@ -971,7 +1014,9 @@ class ROIProcessor(QThread):
                 
                 # Save plot
                 output_path = self.get_output_path(config.video_path, config.csv_path,
-                                                   f'_roiTrackingPlot_{keypoint}.png', config.data_source)
+                                                   f'_roiTrackingPlot_{keypoint}'
+                                                   + ('' if track is None else f'_{track}') + '.png',
+                                                   config.data_source)
                 self.status.emit(f"Saving plot to: {output_path}")
                 fig.savefig(output_path, dpi=150, bbox_inches='tight')
                 plt.close(fig)
@@ -1115,13 +1160,11 @@ class ROIProcessor(QThread):
             for keypoint in config.selected_keypoints:
                 trail_history[keypoint] = {}
 
-        # Check if CSV has frame_idx column, otherwise use index
-        if 'frame_idx' in df.columns:
-            frame_to_row = {int(row['frame_idx']): idx for idx, row in enumerate(df.to_dict('records'))}
-        elif 'frame' in df.columns:
-            frame_to_row = {int(row['frame']): idx for idx, row in enumerate(df.to_dict('records'))}
-        else:
-            frame_to_row = {idx: idx for idx in range(len(df))}
+        # The rows of each frame, one per animal
+        frame_col = next((c for c in ('frame_idx', 'frame') if c in df.columns), None)
+        frame_to_rows = {}
+        for idx, fr in enumerate(df[frame_col] if frame_col else range(len(df))):
+            frame_to_rows.setdefault(int(fr), []).append(idx)
 
         video_frame_number = 0
         while True:
@@ -1157,8 +1200,7 @@ class ROIProcessor(QThread):
                 cv2.polylines(frame, [pts], True, (255, 0, 255), 2)  # Magenta
 
             # Draw keypoints - look up the correct row based on frame number
-            if video_frame_number in frame_to_row:
-                row_idx = frame_to_row[video_frame_number]
+            for row_idx in frame_to_rows.get(video_frame_number, ()):
                 row = df.iloc[row_idx]
 
                 if config.show_all_keypoints:

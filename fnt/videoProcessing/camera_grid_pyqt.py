@@ -32,7 +32,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                              QSlider, QSplitter, QTextEdit, QVBoxLayout,
                              QWidget)
 
-from fnt.paths import is_network_path
+from fnt.paths import is_network_path, partial_path, put_in_place
 from fnt.theme import apply_dark_theme, heading_font, make_main, make_small
 from fnt.videoProcessing.camera_grid_encode import (
     EncodeSettings, GridLayout, best_grid, build_chunk_command,
@@ -410,7 +410,7 @@ class GridEncodeWorker(QThread):
         name = chunk_filename(job.prefix, job.chunks[0][0], "continuous", 0, 1)
         final = os.path.join(job.out_dir, name)
         staging = job.settings.stage_output_locally and is_network_path(final)
-        out = os.path.join(work_dir, name) if staging else final
+        out = os.path.join(work_dir, name) if staging else partial_path(final)
 
         self.progress.emit(f"  joining {len(files)} day(s) into {name} "
                            f"(stream copy, no re-encode)")
@@ -439,12 +439,11 @@ class GridEncodeWorker(QThread):
             except OSError:
                 pass
             return None
-        if staging:
-            try:
-                shutil.move(out, final)
-            except Exception as exc:
-                self.progress.emit(f"      joined but could not move it: {exc}")
-                return None
+        try:
+            put_in_place(out, final)
+        except Exception as exc:
+            self.progress.emit(f"      joined but could not move it: {exc}")
+            return None
         self.progress.emit(f"      wrote {name} "
                            f"({human_size(os.path.getsize(final))})")
         return final
@@ -491,7 +490,7 @@ class GridEncodeWorker(QThread):
                 # Encode locally when the destination is a share, then move.
                 staging = (job.settings.stage_output_locally
                            and is_network_path(final))
-                out = os.path.join(work_dir, name) if staging else final
+                out = os.path.join(work_dir, name) if staging else partial_path(final)
                 partial = out
                 span = (w1 - w0).total_seconds()
                 self.progress.emit(
@@ -554,17 +553,17 @@ class GridEncodeWorker(QThread):
                     continue
 
                 partial = None
-                if staging:
-                    try:
+                try:
+                    if staging:
                         self.progress.emit(
                             f"      moving {human_size(os.path.getsize(out))}"
                             f" to {job.out_dir}")
-                        shutil.move(out, final)
-                    except Exception as exc:
-                        failed.append(f"{job.label}/{name}: "
-                                      f"encoded but could not be moved: {exc}")
-                        job_ok = False
-                        continue
+                    put_in_place(out, final)
+                except Exception as exc:
+                    failed.append(f"{job.label}/{name}: "
+                                  f"encoded but could not be moved: {exc}")
+                    job_ok = False
+                    continue
                 made.append(final)
                 job_files.append(final)
                 self.progress.emit(
@@ -1950,8 +1949,6 @@ class CameraGridWindow(QMainWindow):
         if self._sample_dir:
             shutil.rmtree(self._sample_dir, ignore_errors=True)
             self._sample_dir = None
-        self.queue = []
-        self._run_started = None
 
 
     def _show_sample(self):
@@ -2004,7 +2001,22 @@ class CameraGridWindow(QMainWindow):
             self.designer.layout_model, settings, chunks,
             out_dir or self.out_dir_edit.text().strip(), prefix or "grid")
 
+    @staticmethod
+    def _files_of(job):
+        """The files a job writes, by the names the worker gives them."""
+        names = [chunk_filename(job.prefix, w0, job.settings.chunk_mode, i, len(job.chunks))
+                 for i, (w0, _w1) in enumerate(job.chunks)]
+        if job.settings.chunk_mode == "both" and len(job.chunks) > 1:
+            names.append(chunk_filename(job.prefix, job.chunks[0][0], "continuous", 0, 1))
+        return [os.path.join(job.out_dir, n) for n in names]
+
     def _start_worker(self, jobs):
+        old = [p for job in jobs for p in self._files_of(job) if os.path.exists(p)]
+        if old and QMessageBox.question(
+                self, "Replace grid videos", f"{len(old)} of these grid videos are already there:\n\n"
+                + "\n".join(old[:10]) + ("\n..." if len(old) > 10 else "") + "\n\nReplace them?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
         self.btn_build.setEnabled(False)
         self.btn_sample.setEnabled(False)
         self.btn_queue_run.setEnabled(False)

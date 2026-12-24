@@ -65,6 +65,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
 from PyQt5.QtGui import QImage, QPixmap, QPainter, QPen, QBrush, QColor
 
+from fnt.paths import partial_path, put_in_place, same_file
 from fnt.theme import apply_dark_theme, heading_font, make_main, make_small
 
 # Playback is driven by OpenCV frame stepping into the preview label rather than
@@ -148,6 +149,12 @@ class VideoTrimConfig:
         self.fps = 0
         self.total_duration = 0
         self.first_frame = None
+
+
+def output_path_of(config) -> str:
+    """Where a clip is written: its folder, or beside the source video."""
+    return os.path.join(getattr(config, "output_dir", None) or os.path.dirname(config.video_path),
+                        config.output_filename)
 
 
 class BatchTrimWorker(QThread):
@@ -308,16 +315,21 @@ class BatchTrimWorker(QThread):
             # encode to a local temp file first and move it into place at the
             # end — writing directly over the network (especially the
             # +faststart rewrite pass) is a second 0xC0000005 crash vector.
-            final_output = os.path.join(
-                getattr(config, "output_dir", None) or os.path.dirname(config.video_path),
-                config.output_filename)
+            # Everywhere else it is written beside its place as *.partial, so an
+            # earlier clip of that name stays until the new one is whole.
+            final_output = output_path_of(config)
+            if same_file(final_output, config.video_path):
+                self.session_message.emit(
+                    f"{config.output_filename} is the source video itself; give the clip another name.",
+                    "error")
+                return False
             if is_network_path(final_output):
                 if self._stage_dir is None:
                     self._stage_dir = tempfile.mkdtemp(prefix="fnt_trim_")
                 output_file = os.path.join(
                     self._stage_dir, "out_" + config.output_filename)
             else:
-                output_file = final_output
+                output_file = partial_path(final_output)
                 os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
 
             # Build FFmpeg command
@@ -394,16 +406,15 @@ class BatchTrimWorker(QThread):
                     ["-loop", "1", "-t", str(trim_duration), "-i", temp_mask_file])
                 segments.append(f"[1:v]scale={config.width}:{config.height}[mask]")
                 segments.append(f"[{cur}][mask]alphamerge[vid_with_alpha]")
+                # The background sets the frame rate of what is laid over it, and
+                # ffmpeg's own is 25 fps: a 30 fps clip lost every sixth frame.
+                black = f"color=black:s={config.width}x{config.height}:r={config.fps}"
                 if config.export_gif:
                     # Give the black background an explicit duration so the graph
                     # is finite — palettegen must reach end-of-stream to emit a
                     # palette, and the looping mask input never ends on its own.
-                    segments.append(
-                        f"color=black:s={config.width}x{config.height}"
-                        f":r={config.fps}:d={trim_duration}[black]")
-                else:
-                    segments.append(
-                        f"color=black:s={config.width}x{config.height}[black]")
+                    black += f":d={trim_duration}"
+                segments.append(f"{black}[black]")
                 segments.append("[black][vid_with_alpha]overlay=format=auto[cropped]")
                 cur = "cropped"
 
@@ -509,15 +520,20 @@ class BatchTrimWorker(QThread):
 
             # Move the locally-encoded file onto the network share now that the
             # (crash-prone) encode is fully finished on local disk.
-            if success and output_file != final_output:
+            if success:
                 try:
-                    os.makedirs(os.path.dirname(final_output), exist_ok=True)
-                    shutil.move(output_file, final_output)
+                    os.makedirs(os.path.dirname(final_output) or ".", exist_ok=True)
+                    put_in_place(output_file, final_output)
                 except Exception as e:
                     self.session_message.emit(
                         f"Encoded {os.path.basename(final_output)} but could not "
-                        f"move it to the network drive: {e}", "error")
+                        f"put it in place: {e}", "error")
                     success = False
+            elif os.path.exists(output_file):
+                try:
+                    os.remove(output_file)
+                except OSError:
+                    pass
 
             # Output final diagnostics
             self.output_message.emit(f"\n{'='*80}\n")
@@ -2338,6 +2354,21 @@ class VideoTrimTool(QMainWindow):
                 "  • Linux:    sudo apt install ffmpeg (or your distro's package)")
             return
 
+        paths = [(c, output_path_of(c)) for c in self.processing_queue]
+        own = [os.path.basename(p) for c, p in paths if same_file(p, c.video_path)]
+        if own:
+            QMessageBox.warning(
+                self, "Output Is the Source",
+                "These clips would replace the video they are cut from. Give them another name "
+                "in the queue:\n\n" + "\n".join(own[:10]))
+            return
+        old = [os.path.basename(p) for _c, p in paths if os.path.exists(p)]
+        if old and getattr(self, "_ask_overwrite", True) and QMessageBox.question(
+                self, "Replace Files", f"{len(old)} file(s) of these names are already there:\n\n"
+                + "\n".join(old[:10]) + ("\n..." if len(old) > 10 else "") + "\n\nReplace them?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+
         # Clear output window
         self.output_text.clear()
         self._session_seen_errors.clear()
@@ -2550,6 +2581,15 @@ class VideoTrimTool(QMainWindow):
     
     def closeEvent(self, event):
         """Handle window close"""
+        busy = self.processor is not None and self.processor.isRunning()
+        if busy and QMessageBox.question(
+                self, "Close Video Trim", "Clips are still being cut. Stop and close?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            event.ignore()
+            return
+        if busy:
+            self.processor.cancel()
+            self.processor.wait(10000)
         self.playback_timer.stop()
         if self._playback_owns_cap and self._playback_cap is not None:
             self._playback_cap.release()
@@ -2876,6 +2916,7 @@ def apply_launch_args(window, args) -> None:
     except (OSError, ValueError) as e:
         raise SystemExit(f"--clips: {e}")
     window.log_session(f"Queued {len(window.processing_queue)} clip(s) from {args.clips}")
+    window._ask_overwrite = not args.start          # nobody is there to answer
     if args.start and window.processing_queue:
         QTimer.singleShot(500, window.start_batch_processing)
 

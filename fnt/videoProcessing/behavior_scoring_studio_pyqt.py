@@ -1224,8 +1224,11 @@ class BehaviorScoringStudioWindow(QMainWindow):
             session = ScoringSession(video_path)
             session.load_config(config_path)
             if csv_path.exists():
-                session.load_events(
-                    pd.read_csv(csv_path).to_dict('records'))
+                try:             # as text: subject 001 is not 1, a blank is not nan
+                    rows = pd.read_csv(csv_path, dtype=str, keep_default_na=False)
+                    session.load_events(rows.to_dict('records'))
+                except pd.errors.EmptyDataError:
+                    pass         # an ethogram without events yet
             self.sessions[video_path] = session
             return True
         return False
@@ -1808,8 +1811,7 @@ class BehaviorScoringStudioWindow(QMainWindow):
                 fps = self.current_session.fps
                 time_s = frame / fps if fps > 0 else 0
                 for subj, beh_name in list(self.current_session.active_states):
-                    self.current_session.stop_state_event(frame, time_s, beh_name)
-                self._save_session()
+                    self.current_session.stop_state_event(frame, time_s, beh_name, subj)
                 self._save_session()
 
         self._release_video()

@@ -2585,9 +2585,10 @@ class CZIViewerWindow(QMainWindow):
                 output_path = os.path.join(folder, output_name)
                 # Build scale bar info if visible
                 scale_bar_info = None
-                if self.preview.show_scale_bar and self.preview.pixel_size_um > 0:
+                pixel_size = data.metadata.pixel_size_um or 0      # this image's, not the open one's
+                if self.preview.show_scale_bar and pixel_size > 0:
                     scale_bar_info = {
-                        'pixel_size_um': self.preview.pixel_size_um,
+                        'pixel_size_um': pixel_size,
                         'position': self.preview.scale_bar_pos,
                     }
                 self.processor.export_image(merged, output_path,
