@@ -252,7 +252,8 @@ def rebuild_annotations_csv(wav_path: str, *, dry_run: bool = False,
     csv_path = annotations_csv_sibling_path(wav_path)
     report = {"wav": os.path.basename(wav_path), "csv": csv_path,
               "accepted": 0, "rejected": 0, "pending": 0,
-              "kept_without_h5": 0, "written": 0, "h5_missing": False}
+              "kept_without_h5": 0, "dropped_stale": 0, "written": 0,
+              "h5_missing": False}
     if not os.path.isfile(h5_path):
         report["h5_missing"] = True
         return report
@@ -322,6 +323,13 @@ def rebuild_annotations_csv(wav_path: str, *, dry_run: bool = False,
 
     for key, row in existing.items():
         if key in from_h5:
+            continue
+        if (row.get("status") or
+                ("pending" if key.isdigit() else "accepted")) == "pending":
+            # A detection the .mad no longer holds: an earlier run's, or one
+            # the user deleted. Keeping it put old detections in the export
+            # beside the ones that replaced them.
+            report["dropped_stale"] += 1
             continue
         # No pixels behind it, but a decision the user made — see the module
         # docstring. Kept and counted rather than quietly removed.

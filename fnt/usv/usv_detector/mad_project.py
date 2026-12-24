@@ -212,8 +212,19 @@ class MADProjectConfig:
         if self.project_dir and not self.project_name:
             self.project_name = os.path.basename(os.path.normpath(self.project_dir))
         data = asdict(self)
-        with open(path, 'w') as f:
-            json.dump(data, f, indent=2)
+        # Written beside it and swapped in, so a crash or a dropped network
+        # drive half way leaves the previous project file, not half a one.
+        tmp = f"{path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, 'w') as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
 
     @classmethod
     def load(cls, path: str) -> 'MADProjectConfig':

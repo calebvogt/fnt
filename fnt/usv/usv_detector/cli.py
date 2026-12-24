@@ -499,10 +499,17 @@ def _cmd_train(args: argparse.Namespace) -> int:
     # behind — a headless run could silently fit a stale label set and still
     # report success, which is exactly what an unattended workflow cannot
     # tolerate.
-    from .mad_examples import rebuild_training_store
+    from .mad_examples import MissingRecordings, rebuild_training_store
     wavs = [e.path for e in proj.audio_entries()]
     try:
-        n_lab = rebuild_training_store(proj.training_data_dir, wavs)
+        n_lab = rebuild_training_store(
+            proj.training_data_dir, wavs,
+            allow_missing=args.allow_missing)
+    except MissingRecordings as e:
+        print(f"{e}\nTraining was NOT started. Connect the drive they are on, "
+              "or add --allow-missing to train without them.",
+              file=sys.stderr, flush=True)
+        return 1
     except Exception as e:
         print(f"Could not rebuild the training store: {e}", file=sys.stderr, flush=True)
         print("Training was NOT started — the model must never be fitted on a "
@@ -715,6 +722,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     # train
     pt = sub.add_parser('train', help="Train a model from a MAD project.")
+    pt.add_argument('--allow-missing', action='store_true',
+                    help="Train even if some of the project's recordings "
+                         "cannot be found (their labels are left out).")
     pt.add_argument('--project', required=True, help="MAD project directory.")
     add_training_args(pt)
     pt.set_defaults(func=_cmd_train)

@@ -346,7 +346,30 @@ def _replace_with_retry(src: str, dst: str, attempts: int = 20,
             time.sleep(delay_s)
 
 
-def rebuild_training_store(training_data_dir: str, wav_paths) -> int:
+class MissingRecordings(RuntimeError):
+    """Some of a project's recordings are not where the project says."""
+
+    def __init__(self, missing, total):
+        self.missing = list(missing)
+        super().__init__(
+            f"{len(self.missing)} of {total} recording(s) cannot be found, so "
+            f"their labels would be left out. First: {self.missing[0]}")
+
+
+def unreachable_recordings(wav_paths) -> List[str]:
+    """Recordings whose labels cannot be read now: neither the wav nor a
+    ``.mad`` for it is where the project says. One folder listing per folder,
+    not one look-up per file (slow over a network drive)."""
+    from .fnt_mask_store import store_paths_for
+    from .mad_registry import _DirIndex
+    index = _DirIndex()
+    return [w for w in wav_paths
+            if not index.exists(w)
+            and not any(index.exists(s) for s in store_paths_for(w))]
+
+
+def rebuild_training_store(training_data_dir: str, wav_paths,
+                           allow_missing: bool = False) -> int:
     """Rebuild the consolidated training store from the per-recording sidecars.
 
     The ``.mad`` next to each recording is the source of truth; this store is
@@ -363,7 +386,9 @@ def rebuild_training_store(training_data_dir: str, wav_paths) -> int:
     complete, error-free pass, so an interruption (full disk, dropped network
     share, unreadable sidecar) leaves the previous store untouched rather than
     truncated. Raises on any failure — a partial label set must never be
-    trained on silently.
+    trained on silently. That includes recordings that are not there: with the
+    drive they live on disconnected, their labels were quietly left out.
+    ``allow_missing`` goes on without them.
 
     Returns the number of examples written.
     """
@@ -371,6 +396,12 @@ def rebuild_training_store(training_data_dir: str, wav_paths) -> int:
     from .fnt_mask_store import (
         masks_sibling_path, td_iter_examples, td_count, td_save_example)
 
+    wav_paths = list(wav_paths)
+    missing = unreachable_recordings(wav_paths)
+    if missing and not allow_missing:
+        raise MissingRecordings(missing, len(wav_paths))
+    gone = set(missing)
+    wav_paths = [w for w in wav_paths if w not in gone]
     os.makedirs(training_data_dir, exist_ok=True)
     store = _store_path(training_data_dir)
     tmp = store + ".rebuild.tmp"

@@ -11,7 +11,6 @@ This tool:
 """
 
 import os
-import csv
 import shutil
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
@@ -21,6 +20,8 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QFont
+
+from fnt.gitProcessing.split_files import existing_parts, split_file
 
 # File extensions considered for each type
 FILE_TYPE_MAP = {
@@ -568,7 +569,7 @@ class TransferWorker(QThread):
                 os.makedirs(dest_dir, exist_ok=True)
 
                 # Check for conflicts
-                if os.path.exists(dest_path):
+                if os.path.exists(dest_path) or existing_parts(dest_path):
                     if self.conflict_resolution == 'skip_all':
                         self.log.emit(f"⏭️ Skipped (exists): {rel_path}")
                         stats['files_skipped'] += 1
@@ -615,7 +616,9 @@ class TransferWorker(QThread):
                 if self.max_size_bytes > 0 and file_size >= self.max_size_bytes:
                     # Need to split
                     self.log.emit(f"✂️ Splitting: {rel_path} ({file_size / 1024 / 1024:.1f}MB)")
-                    chunks = self.split_and_copy_file(source_path, dest_path)
+                    chunks = len(split_file(
+                        source_path, self.max_size_bytes, dest_dir,
+                        overwrite=True, log=self.log.emit))
                     stats['files_split'] += 1
                     stats['split_files_list'].append(f"{rel_path} ({chunks} parts)")
                 else:
@@ -630,144 +633,6 @@ class TransferWorker(QThread):
                 stats['skipped_files_list'].append(f"{rel_path} (error)")
 
         self.finished.emit(stats)
-
-    def split_and_copy_file(self, source_path, dest_path):
-        """Split a file and copy chunks to destination."""
-        ext = os.path.splitext(source_path)[1].lower()
-
-        if ext in ['.csv', '.tsv']:
-            return self.split_csv_file(source_path, dest_path)
-        else:
-            return self.split_binary_file(source_path, dest_path)
-
-    def split_csv_file(self, source_path, dest_path):
-        """Split CSV file by rows to preserve data structure."""
-        dest_dir = os.path.dirname(dest_path)
-        file_name = os.path.basename(dest_path)
-        base_name, ext = os.path.splitext(file_name)
-
-        chunk_number = 1
-        current_size = 0
-        current_rows = []
-        header_row = None
-
-        # Detect CSV dialect and read file
-        with open(source_path, 'r', newline='', encoding='utf-8') as input_file:
-            sample = input_file.read(8192)
-            input_file.seek(0)
-
-            try:
-                dialect = csv.Sniffer().sniff(sample)
-            except csv.Error:
-                dialect = csv.excel
-
-            reader = csv.reader(input_file, dialect)
-
-            try:
-                header_row = next(reader)
-                header_size = len(','.join(header_row).encode('utf-8'))
-            except StopIteration:
-                return 0
-
-            row_count = 0
-            for row in reader:
-                row_count += 1
-                row_text = ','.join(str(cell) for cell in row)
-                row_size = len(row_text.encode('utf-8'))
-
-                if (current_size + row_size + header_size) > self.max_size_bytes and current_rows:
-                    self.write_csv_chunk(dest_dir, base_name, ext, chunk_number, header_row, current_rows)
-                    chunk_number += 1
-                    current_rows = []
-                    current_size = header_size
-
-                current_rows.append(row)
-                current_size += row_size
-
-        if current_rows:
-            self.write_csv_chunk(dest_dir, base_name, ext, chunk_number, header_row, current_rows)
-
-        # Create info file
-        self.create_csv_info_file(dest_dir, base_name, ext, source_path, chunk_number, row_count)
-
-        return chunk_number
-
-    def write_csv_chunk(self, dest_dir, base_name, ext, chunk_number, header_row, data_rows):
-        """Write a single CSV chunk with header."""
-        chunk_filename = f"{base_name}.part{chunk_number:03d}{ext}"
-        chunk_path = os.path.join(dest_dir, chunk_filename)
-
-        with open(chunk_path, 'w', newline='', encoding='utf-8') as chunk_file:
-            writer = csv.writer(chunk_file)
-            writer.writerow(header_row)
-            writer.writerows(data_rows)
-
-        chunk_size = os.path.getsize(chunk_path)
-        self.log.emit(f"   Created: {chunk_filename} ({chunk_size / 1024 / 1024:.1f}MB, {len(data_rows):,} rows)")
-
-    def create_csv_info_file(self, dest_dir, base_name, ext, source_path, total_chunks, total_rows):
-        """Create info file for CSV splits."""
-        info_filename = f"{base_name}.split_info.txt"
-        info_path = os.path.join(dest_dir, info_filename)
-
-        original_size = os.path.getsize(source_path)
-
-        with open(info_path, 'w') as info_file:
-            info_file.write("File Type: CSV (Smart Split)\n")
-            info_file.write(f"Original file: {os.path.basename(source_path)}\n")
-            info_file.write(f"Original size: {original_size} bytes ({original_size / 1024 / 1024:.1f}MB)\n")
-            info_file.write(f"Total chunks: {total_chunks}\n")
-            info_file.write(f"Total rows: {total_rows:,}\n")
-            info_file.write("Split method: Row-based (preserves data structure)\n")
-            info_file.write("Headers: Included in each chunk\n")
-            info_file.write("\nNote: Each chunk contains headers and can be processed independently.\n")
-            info_file.write("\nChunk files:\n")
-            for i in range(1, total_chunks + 1):
-                chunk_name = f"{base_name}.part{i:03d}{ext}"
-                info_file.write(f"  {chunk_name}\n")
-            info_file.write("\nTo rejoin:\n")
-            info_file.write("- Python: pd.concat([pd.read_csv(f) for f in chunk_files])\n")
-            info_file.write("- R: rbind(read.csv('part001'), read.csv('part002'), ...)\n")
-
-    def split_binary_file(self, source_path, dest_path):
-        """Split non-CSV files using byte-level splitting."""
-        dest_dir = os.path.dirname(dest_path)
-        file_name = os.path.basename(dest_path)
-        base_name, ext = os.path.splitext(file_name)
-
-        chunk_number = 1
-
-        with open(source_path, 'rb') as input_file:
-            while True:
-                chunk_data = input_file.read(self.max_size_bytes)
-                if not chunk_data:
-                    break
-
-                chunk_filename = f"{base_name}.part{chunk_number:03d}{ext}"
-                chunk_path = os.path.join(dest_dir, chunk_filename)
-
-                with open(chunk_path, 'wb') as chunk_file:
-                    chunk_file.write(chunk_data)
-
-                self.log.emit(f"   Created: {chunk_filename} ({len(chunk_data) / 1024 / 1024:.1f}MB)")
-                chunk_number += 1
-
-        # Create info file
-        total_chunks = chunk_number - 1
-        info_filename = f"{base_name}.split_info.txt"
-        info_path = os.path.join(dest_dir, info_filename)
-
-        original_size = os.path.getsize(source_path)
-
-        with open(info_path, 'w') as info_file:
-            info_file.write("File Type: Binary\n")
-            info_file.write(f"Original file: {os.path.basename(source_path)}\n")
-            info_file.write(f"Original size: {original_size} bytes ({original_size / 1024 / 1024:.1f}MB)\n")
-            info_file.write(f"Total chunks: {total_chunks}\n")
-            info_file.write(f"Chunk size: {self.max_size_bytes} bytes\n")
-            info_file.write("\nTo rejoin: concatenate all .partXXX files in order\n")
-
-        return total_chunks
 
 
 class GitHubCSVTransferWindow(QWidget):

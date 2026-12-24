@@ -162,6 +162,10 @@ def usv_batch_heterodyne(carrier_freq=40000):
 
     print("\n All files processed.")
 
-# Run the batch processor
-if __name__ == "__main__":
+
+def main():
     usv_batch_heterodyne()
+
+
+if __name__ == "__main__":
+    main()

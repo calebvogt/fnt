@@ -1901,7 +1901,7 @@ def run_inference_on_file(
     # lingers in the cache until the next rebuild, and shielding it would
     # protect a call the user has already removed. The cache is the fallback
     # only when a recording has no sidecar at all.
-    if cfg.preserve_labels and cfg.training_data_dir:
+    if cfg.preserve_labels:
         try:
             from .mad_examples import reconstruct_file_mask
             from .fnt_mask_store import store_paths_for
@@ -2055,9 +2055,18 @@ def run_inference_on_file(
         except Exception:
             pass
         # Reclaim disk from any legacy full-grid prob map for this file.
-        delete_prob(h5_path)
-    except Exception:
-        h5_path = None
+        try:
+            delete_prob(h5_path)
+        except Exception:
+            pass
+    except Exception as e:
+        # The .mad is the only place a run leaves its detections, so a file
+        # whose .mad could not be written was not analysed. This used to be
+        # reported as done, with its count: a network drop left recordings on
+        # their old detections and the run called them finished.
+        raise RuntimeError(
+            f"found {len(blobs)} call(s) but could not save them to "
+            f"{h5_path or 'the .mad file'}: {e}") from e
     t_blobs = _time.perf_counter() - _t_blob0
     if progress:
         progress('blobs', 1, 1)

@@ -62,7 +62,15 @@ def run_retracking(slp_file, args, output_suffix="_retracked"):
 
     print(f"🔁 Re-tracking: {os.path.basename(slp_file)}")
     print("CMD:", " ".join(cmd))
-    subprocess.run(cmd)
+    try:
+        ok = subprocess.run(cmd).returncode == 0
+    except FileNotFoundError:
+        print("sleap-track was not found. Is SLEAP installed in this environment?")
+        return False
+    if not ok or not os.path.isfile(output_file):
+        print(f"❌ Failed: {os.path.basename(slp_file)}")
+        return False
+    return True
 
 
 # ---------- File selector ----------
@@ -81,17 +89,27 @@ def main():
     slp_files = select_slp_files()
     if not slp_files:
         print("❌ No files selected.")
-        return
+        return 0
 
     # Launch GUI for tracking parameters
     root = tk.Tk()
     app = TrackingParamsGUI(root)
     root.mainloop()
 
-    for slp_file in slp_files:
-        run_retracking(slp_file, app.tracking_args)
+    args = getattr(app, "tracking_args", None)
+    if args is None:                    # window closed without pressing Run
+        print("Cancelled.")
+        return 0
 
+    failed = [f for f in slp_files if not run_retracking(f, args)]
+    if failed:
+        print(f"\n❌ {len(failed)} of {len(slp_files)} file(s) failed:")
+        for f in failed:
+            print("  ", f)
+        return 1
     print("\n✅ Re-tracking complete.")
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

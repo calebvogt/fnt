@@ -19,11 +19,11 @@ from PyQt5.QtGui import QFont, QKeySequence
 from PyQt5.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
                              QProgressBar, QPushButton, QShortcut, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget)
 
-from fnt.theme import BLUE_BUTTON_STYLE
+from fnt import theme
 
-_GREY = "#9a9a9a"
-_ORANGE = "#e0a040"
-_BLUE = "#4aa3ff"
+_GREY = theme.DIM
+_ORANGE = theme.WARNING
+_BLUE = theme.ACCEPTED
 _GREEN = "#6cc070"
 
 
@@ -119,7 +119,7 @@ class _Ask(QThread):
 def _fmt(text):
     """Plain text with `code` and **bold**, safe as HTML."""
     t = html.escape(text)
-    t = re.sub(r"`([^`]+)`", r"<code style='background:#1e1e1e;color:#e6e6e6'>\1</code>", t)
+    t = re.sub(r"`([^`]+)`", r"<code style='background:" + theme.CARD + r"'>\1</code>", t)
     t = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
     return t.replace("\n", "<br>")
 
@@ -143,7 +143,8 @@ class AssistantPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 10)
         setup = QFrame()
-        setup.setStyleSheet("QFrame { background:#1e1e1e; border:1px solid #3f3f3f; }"
+        setup.setStyleSheet(f"QFrame {{ background:{theme.PANEL}; border:1px solid {theme.LINE};"
+                            f" border-radius:{theme.RADIUS}px; }}"
                             "QLabel { border:none; background:transparent; }")
         s = QVBoxLayout(setup)
         self.hw_label = QLabel("FNT-AI: an offline assistant that runs FNT for you. Checking this computer...")
@@ -156,7 +157,7 @@ class AssistantPanel(QWidget):
         self.model_box.activated.connect(self._model_chosen)
         row.addWidget(self.model_box)
         self.setup_btn = QPushButton("Set up")
-        self.setup_btn.setStyleSheet(BLUE_BUTTON_STYLE)
+        theme.make_main(self.setup_btn)
         self.setup_btn.clicked.connect(self._setup_step)
         self.setup_btn.hide()
         row.addWidget(self.setup_btn)
@@ -179,11 +180,10 @@ class AssistantPanel(QWidget):
         self.chat = QTextBrowser()
         self.chat.setOpenExternalLinks(False)
         self.chat.setFont(QFont("Segoe UI" if os.name == "nt" else "Helvetica", 10))
-        self.chat.setStyleSheet("QTextBrowser { background:#1e1e1e; color:#dcdcdc; border:1px solid #3f3f3f; }")
         lay.addWidget(self.chat, 1)
 
         self.ok_bar = QFrame()
-        self.ok_bar.setStyleSheet("QFrame { background:#3a3220; border:1px solid #806020; }"
+        self.ok_bar.setStyleSheet(f"QFrame {{ background:{theme.CARD}; border:1px solid {theme.WARNING}; }}"
                                   "QLabel { border:none; background:transparent; }")
         ob = QHBoxLayout(self.ok_bar)
         self.ok_label = QLabel()
@@ -191,7 +191,7 @@ class AssistantPanel(QWidget):
         self.ok_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         ob.addWidget(self.ok_label, 1)
         self.allow_btn = QPushButton("Allow")
-        self.allow_btn.setStyleSheet(BLUE_BUTTON_STYLE)
+        theme.make_main(self.allow_btn)
         self.allow_btn.clicked.connect(lambda: self._decide(True))
         self.skip_btn = QPushButton("Skip")
         self.skip_btn.clicked.connect(lambda: self._decide(False))
@@ -222,7 +222,7 @@ class AssistantPanel(QWidget):
         self.input.installEventFilter(self)
         bottom.addWidget(self.input, 1)
         self.send_btn = QPushButton("Send")
-        self.send_btn.setStyleSheet(BLUE_BUTTON_STYLE)
+        theme.make_main(self.send_btn)
         self.send_btn.setFixedHeight(58)
         self.send_btn.clicked.connect(self.send)
         bottom.addWidget(self.send_btn)
@@ -459,7 +459,7 @@ class AssistantPanel(QWidget):
             elif kind == "refused":
                 parts.append(f"<p style='color:{_ORANGE}'>Not run: {_fmt(text)}</p>")
             elif kind == "error":
-                parts.append(f"<p style='color:#ff6060'>{_fmt(text)}</p>")
+                parts.append(f"<p style='color:{theme.ERROR}'>{_fmt(text)}</p>")
             elif kind == "note":
                 parts.append(f"<p style='color:{_GREY}'><i>{_fmt(text)}</i></p>")
         self.chat.setHtml("".join(parts))

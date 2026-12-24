@@ -1,28 +1,22 @@
 #!/usr/bin/env python3
 """
-FieldNeuroToolbox (FNT) - PyQt Main GUI Application
+FieldNeuroToolbox (FNT): the launcher.
 
-A professional GUI interface for neurobehavioral data preprocessing and analysis.
-
-ARCHITECTURE:
-- PyQt5 main interface for professional appearance and organization
-- Individual processing functions use their existing tkinter GUIs (for now)
-- This hybrid approach gives us a modern launcher while preserving familiar workflows
-- Future: Individual tools will be gradually converted to PyQt as needed
-
-Inspired by SLEAP, DeepLabCut, and other open-source neuroscience tools.
+Lists every tool by the kind of data it is for and opens each one in its own
+process (fnt.tool_launcher), so a crash in one costs that window and no other.
+The list is SECTIONS below. The look is shared by all tools (fnt.theme).
 """
 
-import sys
-import os
-from pathlib import Path
-import webbrowser
-import urllib.request
 import json
+import os
+import sys
+import urllib.request
+import webbrowser
+from pathlib import Path
 
 # Set platform-specific environment variables for better Linux/Wayland support
 if sys.platform == "linux":
-    # On GNOME/Wayland, Qt needs an explicit hint. 
+    # On GNOME/Wayland, Qt needs an explicit hint.
     # If the user hasn't forced X11, we try to use Wayland.
     if os.environ.get('XDG_SESSION_TYPE') == 'wayland' or os.environ.get('WAYLAND_DISPLAY'):
         if 'QT_QPA_PLATFORM' not in os.environ:
@@ -30,23 +24,128 @@ if sys.platform == "linux":
             # If wayland fails, Qt will usually log an error and we can advise the user.
             os.environ['QT_QPA_PLATFORM'] = 'wayland'
 
-try:
-    from PyQt5.QtWidgets import (
-            QApplication, QMainWindow, QTabWidget, QWidget, QVBoxLayout, 
-            QHBoxLayout, QGridLayout, QPushButton, QLabel, QStatusBar, 
-            QMessageBox, QGroupBox, QTextEdit, QSplitter, QFrame,
-            QScrollArea, QSizePolicy, QFileDialog, QInputDialog,
-            QComboBox, QSpinBox, QLineEdit, QCheckBox
-    )
-    from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-    from PyQt5.QtGui import QFont, QIcon, QPalette, QColor, QPixmap
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
-    print("PyQt5 not available. Please install with: pip install PyQt5")
-    sys.exit(1)
+from PyQt5.QtCore import QSize, Qt, QThread, pyqtSignal
+from PyQt5.QtGui import QIcon, QKeySequence, QPixmap
+from PyQt5.QtWidgets import (
+    QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+    QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
+    QShortcut, QSizePolicy, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
+from fnt import theme
 from fnt.tool_launcher import ToolProcessManager
+
+DOCS_URL = "https://calebvogt.github.io/fnt/"
+REPO_URL = "https://github.com/calebvogt/fnt"
+
+# What the launcher shows: tab -> groups -> (title, one line, what it opens).
+# The last item is a key of tool_launcher.TOOL_REGISTRY, or the name of a
+# method of the window, written with "()".
+SECTIONS = [
+    ("Video", [
+        ("Video processing", [
+            ("Video PreProcessing", "Downsample, re-encode and convert videos",
+             "video_processing"),
+            ("Video Trim and Crop", "Cut clips with a preview", "video_trim"),
+            ("Video Concatenation", "Join video files", "video_concatenate"),
+            ("Camera Grid", "Several synchronized cameras in one video",
+             "camera_grid"),
+        ]),
+        ("Tracking", [
+            ("Mask Tracker", "Label, train and track animals by their outline",
+             "mask_tracker"),
+            ("Simple Tracker", "Fast tracking without a graphics card",
+             "simple_tracker"),
+            ("ROI Tool", "Zones, and the time spent in them", "roi_tool"),
+        ]),
+        ("SLEAP", [
+            ("Run Inference", "Track videos with a SLEAP model",
+             "sleap_inference"),
+            ("Re-track SLP Files", "Redo the identities of existing predictions",
+             "run_sleap_retrack()"),
+            ("Create Tracked Videos", "Draw the poses of .slp files on the video",
+             "sleap_render_videos"),
+        ]),
+        ("Behavior scoring", [
+            ("Behavior Scoring Studio",
+             "Score behavior by hand: ethogram, timeline and video",
+             "behavior_scoring"),
+        ]),
+    ]),
+    ("Audio", [
+        ("Ultrasonic vocalizations", [
+            ("Mask Audio Detector (MAD)",
+             "Label calls, train a model and run it on recordings",
+             "mask_audio_detector"),
+            ("Classic Audio Detector (CAD)",
+             "Detect calls with filters and thresholds, no model",
+             "classic_audio_detector"),
+        ]),
+        ("Audio files", [
+            ("Trim Audio File", "Cut a recording on its spectrogram",
+             "audio_trim"),
+            ("Compress Audio Files", "Make WAV files smaller for storage",
+             "compress_wavs"),
+            ("USV Heterodyne Processing", "Shift ultrasound down so it can be heard",
+             "run_usv_heterodyne()"),
+        ]),
+    ]),
+    ("UWB", [
+        ("Ultra-wideband tracking", [
+            ("UWB PreProcessing", "Clean, smooth and export UWB tracking data",
+             "uwb_preprocessing"),
+        ]),
+    ]),
+    ("RFID", [
+        ("RFID tracking", [
+            ("RFID PreProcessing",
+             "Biomark downloads to reads, bouts, zone holders and co-occupancy",
+             "rfid_preprocessing"),
+        ]),
+    ]),
+    ("FED", [
+        ("Feeding devices", [
+            ("FED3", "Run FED3 experiments: protocols, devices, live data",
+             "fed3"),
+        ]),
+    ]),
+    ("Imaging", [
+        ("Microscopy", [
+            ("CZI Viewer", "View Zeiss images: channels, contrast, annotations",
+             "run_czi_viewer()"),
+            ("Image Quantification", "Count cells, colocalization, density by region",
+             "run_image_quantification()"),
+        ]),
+    ]),
+    ("Photometry", [
+        ("Fiber photometry", [
+            ("Fiber Photometry", "dF/F and z-scores in batches, aligned to video",
+             "fiber_photometry"),
+            ("Explore .doric Structure", "See what a Doric .doric file holds",
+             "run_doric_explorer()"),
+        ]),
+    ]),
+    ("Utilities", [
+        ("Files", [
+            ("Data Transfer", "Copy data files to a folder, large ones in parts",
+             "github_csv_transfer"),
+            ("File Splitter", "Split files that are too large for GitHub",
+             "run_file_splitter()"),
+            ("Generate Training Images", "Video frames for LabGym",
+             "generate_training_images"),
+        ]),
+        ("FNT", [
+            ("Open Documentation", "The user guide, in the browser",
+             "open_documentation()"),
+            ("Report Issue", "A fault, or something you miss", "report_issue()"),
+            ("Open Log Folder", "Crash and error logs of the tools",
+             "open_log_folder()"),
+            ("Check Dependencies", "Is the required software installed?",
+             "check_dependencies()"),
+            ("About FNT", "Version, authors, license and how to cite",
+             "show_about()"),
+        ]),
+    ]),
+]
 
 
 def resource_path(relative_path):
@@ -58,20 +157,20 @@ def resource_path(relative_path):
         base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_path, relative_path)
 
+
 class WorkerThread(QThread):
     """Worker thread for running functions without blocking the GUI"""
     finished = pyqtSignal(bool, str)  # success, message
     status_update = pyqtSignal(str)
-    
+
     def __init__(self, func, func_name):
         super().__init__()
         self.func = func
         self.func_name = func_name
-    
+
     def run(self):
         try:
             self.status_update.emit(f"Running {self.func_name}...")
-            # If the function returns values, we might want to capture them
             result = self.func()
             if isinstance(result, tuple) and len(result) == 2:
                 self.finished.emit(result[0], result[1])
@@ -82,647 +181,247 @@ class WorkerThread(QThread):
 
 
 class UpdateCheckerThread(QThread):
-    update_available = pyqtSignal(str, str) # version, url
+    """Asks GitHub for the newest release. Says nothing if it cannot."""
+    update_available = pyqtSignal(str, str)     # version, url
+    up_to_date = pyqtSignal()
 
     def __init__(self, current_version):
         super().__init__()
         self.current_version = current_version
 
+    @staticmethod
+    def parse_version(v):
+        import re
+        nums = [re.search(r"\d+", x) for x in str(v).lstrip("v").split(".")]
+        return [int(m.group()) if m else 0 for m in nums]
+
     def run(self):
         try:
             import ssl
-            import re
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            
+            try:                        # macOS Python has no certificates of its own
+                import certifi
+                ctx = ssl.create_default_context(cafile=certifi.where())
+            except ImportError:
+                ctx = ssl.create_default_context()
             req = urllib.request.Request(
                 "https://api.github.com/repos/calebvogt/fnt/releases/latest",
-                headers={'User-Agent': 'Mozilla/5.0'}
-            )
+                headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=5, context=ctx) as response:
                 data = json.loads(response.read().decode())
-                latest_tag = data.get("tag_name", "")
-                
-                if latest_tag.startswith("v"):
-                    latest_version = latest_tag[1:]
-                else:
-                    latest_version = latest_tag
-                
-                # Simple semver parsing
-                def parse_version(v):
-                    parts = []
-                    for x in str(v).split('.'):
-                        match = re.search(r'\d+', x)
-                        if match:
-                            parts.append(int(match.group()))
-                        else:
-                            parts.append(0)
-                    return parts
-                    
-                cur = parse_version(self.current_version)
-                latest = parse_version(latest_version)
-                
-                if latest > cur and len(latest) > 0:
-                    self.update_available.emit(latest_tag, data.get("html_url", ""))
+            tag = data.get("tag_name", "")
+            if not tag or self.current_version == "unknown":
+                return
+            if self.parse_version(tag) > self.parse_version(self.current_version):
+                url = str(data.get("html_url", ""))
+                if not url.startswith(REPO_URL):
+                    url = REPO_URL + "/releases"
+                self.update_available.emit(tag, url)
+            else:
+                self.up_to_date.emit()
         except Exception as e:
             print(f"Update check failed: {e}")
 
 
+class ToolCard(QPushButton):
+    """A tool: its name, one line about it, and a click to open it."""
+
+    def __init__(self, title, text, on_open, parent=None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(text)
+        self.setToolTip(text)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.clicked.connect(on_open)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(14, 9, 12, 10)
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        name = QLabel(title)
+        name.setFont(theme.heading_font(14))
+        about = QLabel(text)
+        about.setObjectName("dim")
+        about.setMinimumWidth(1)            # may be cut off, never widens the card
+        words.addWidget(name)
+        words.addWidget(about)
+        row.addLayout(words, 1)
+        arrow = QLabel("\u203a")
+        arrow.setObjectName("arrow")
+        row.addWidget(arrow)
+        for w in (name, about, arrow):
+            w.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def sizeHint(self):
+        return self.layout().sizeHint()
+
+    def minimumSizeHint(self):
+        return QSize(120, self.layout().sizeHint().height())
+
+
 class FNTMainWindow(QMainWindow):
-    """Main PyQt GUI window for FieldNeuroToolbox"""
-    
-    def __init__(self):
+    """The launcher window."""
+
+    STYLE = f"""
+        #card {{ background-color: {theme.CARD}; border: 1px solid {theme.LINE};
+                 border-radius: {theme.RADIUS}px; text-align: left; padding: 0; }}
+        #card:hover {{ background-color: {theme.CARD_HOVER};
+                       border-color: {theme.LINE_STRONG}; }}
+        #card:pressed {{ background-color: {theme.PANEL}; }}
+        #card:focus {{ border-color: {theme.ACCENT_HEX}; }}
+        #card QLabel {{ background: transparent; }}
+        #dim, #group {{ color: {theme.DIM}; }}
+        #arrow {{ color: {theme.DIM}; font-size: 20px; }}
+        #sections > QTabBar::tab {{ padding: 8px 12px 9px 12px; }}
+        #sections::tab-bar {{ left: 20px; }}
+        QStatusBar QLabel {{ color: {theme.DIM}; }}
+    """
+
+    def __init__(self, check_updates=True):
         super().__init__()
         self.current_worker = None
         # Every tool window runs in its own OS process, so a native crash in
         # one tool can't take down the others (see fnt.tool_host).
         self.tools = ToolProcessManager(self)
+        self.version = self.find_version()
         self.init_ui()
 
-        # Start update check
         self.update_thread = UpdateCheckerThread(self.version)
         self.update_thread.update_available.connect(self.show_update_link)
-        self.update_thread.start()
-    
-    def init_ui(self):
-        """Initialize the user interface"""
-        # Load version dynamically
-        self.version = "unknown"
-        
+        self.update_thread.up_to_date.connect(self.show_up_to_date)
+        if check_updates:
+            self.update_thread.start()
+
+    @staticmethod
+    def find_version():
+        """From pyproject.toml when run from source, else the installed package."""
         try:
-            # 1. Try reading directly from pyproject.toml (for developers running from source)
             import tomllib
-            from pathlib import Path
-            project_root = Path(__file__).resolve().parent.parent
-            toml_path = project_root / 'pyproject.toml'
-            if toml_path.exists():
-                with open(toml_path, "rb") as f:
-                    data = tomllib.load(f)
-                    self.version = data.get('project', {}).get('version', 'unknown')
+            path = Path(__file__).resolve().parent.parent / "pyproject.toml"
+            with open(path, "rb") as f:
+                return tomllib.load(f)["project"]["version"]
         except Exception:
             pass
-            
-        if self.version == "unknown":
-            # 2. Fall back to package metadata (used by PyInstaller executables)
-            try:
-                from importlib.metadata import version
-                self.version = version("fnt")
-            except Exception:
-                pass
-            
+        try:
+            from importlib.metadata import version
+            return version("fnt")
+        except Exception:
+            return "unknown"
+
+    # ------------------------------------------------------------- building
+    def init_ui(self):
+        theme.apply_dark_theme()
         self.setWindowTitle(f"FieldNeuroToolbox (FNT) v{self.version}")
-        self.setGeometry(100, 100, 1100, 780)
-        self.setMinimumSize(850, 650)
-        
-        # Set window icon
-        icon_path = resource_path(os.path.join('icons', 'fnt_icon.ico'))
+        self.resize(1100, 780)
+        self.setMinimumSize(760, 560)
+        icon_path = resource_path(os.path.join("icons", "fnt_icon.ico"))
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
-        
-        # Set dark theme style
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QTabWidget::pane {
-                border: 1px solid #3f3f3f;
-                background-color: #2b2b2b;
-            }
-            QTabBar::tab {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                padding: 8px 16px;
-                margin-right: 2px;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-            }
-            QTabBar::tab:selected {
-                background-color: #2b2b2b;
-                border-bottom: 2px solid #0078d4;
-            }
-            QTabBar::tab:hover:!selected {
-                background-color: #3f3f3f;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 6px 14px;
-                border-radius: 4px;
-                font-weight: bold;
-                font-size: 10pt;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #cccccc;
-                /* Qt sizes a styled button from the most specific rule that
-                   matches it. Without the padding restated here, a disabled
-                   button was measured for a box narrower than the label the
-                   enabled rule paints, and clipped it. */
-                padding: 6px 14px;
-                border-radius: 4px;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QStatusBar {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border-top: 1px solid #3f3f3f;
-            }
-            QFrame {
-                background-color: #2b2b2b;
-                border-color: #3f3f3f;
-            }
-            QScrollBar:vertical {
-                background-color: #2b2b2b;
-                width: 12px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #0078d4;
-                border-radius: 4px;
-                min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background-color: #106ebe;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                height: 0px;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background: none;
-            }
-            QScrollBar:horizontal {
-                background-color: #2b2b2b;
-                height: 12px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:horizontal {
-                background-color: #0078d4;
-                border-radius: 4px;
-                min-width: 20px;
-            }
-            QScrollBar::handle:horizontal:hover {
-                background-color: #106ebe;
-            }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-                width: 0px;
-            }
-            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
-                background: none;
-            }
-        """)
-        
-        # Create central widget and main layout
-        central_widget = QWidget()
-        self.setCentralWidget(central_widget)
-        
-        # Main layout
-        layout = QVBoxLayout()
-        central_widget.setLayout(layout)
-        
-        # Header
-        self.create_header(layout)
-        
-        # Tab widget
+        self.setStyleSheet(self.STYLE)
+
+        body = QWidget()
+        self.setCentralWidget(body)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._make_header())
+
         self.tabs = QTabWidget()
-        layout.addWidget(self.tabs)
-        
-        # Create tabs
-        self.create_video_tab()
-        self.create_usv_tab()
-        self.create_uwb_tab()
-        self.create_rfid_tab()
-        self.create_fed_tab()
-        self.create_imaging_tab()
-        self.create_wifp_tab()
-        self.create_utilities_tab()
+        self.tabs.setObjectName("sections")
+        font = self.tabs.tabBar().font()        # in the stylesheet, Qt would
+        font.setPixelSize(14)                   # measure the tabs without it
+        self.tabs.tabBar().setFont(font)
+        for name, groups in SECTIONS:
+            self.tabs.addTab(self._make_page(groups), name)
         self.create_assistant_tab()
 
-        # Status bar
-        self.status_bar = QStatusBar()
+        self.pages = QStackedWidget()           # the tabs, or what was found
+        self.pages.addWidget(self.tabs)
+        layout.addWidget(self.pages, 1)
+
+        self.status_bar = self.statusBar()
         self.status_bar.setSizeGripEnabled(False)
-        self.setStatusBar(self.status_bar)
-        self.status_bar.showMessage("Ready - FieldNeuroToolbox initialized")
-        
+        self.status_bar.setContentsMargins(14, 2, 14, 2)
+        self.status_bar.addWidget(QLabel("Donaldson Lab, U. Colorado Boulder"))
         self.update_label = QLabel()
         self.update_label.setOpenExternalLinks(True)
-        self.update_label.setContentsMargins(0, 0, 10, 0)
-        self.update_label.hide()
         self.status_bar.addPermanentWidget(self.update_label)
-        
-        # Center the window
         self.center_window()
-    
-    def show_update_link(self, version, url):
-        link_text = f'<a href="{url}" style="color: #ffaa00; font-weight: bold; text-decoration: none;">New update available: {version}! Click here to download.</a>'
-        self.update_label.setText(link_text)
-        self.update_label.show()
 
-    def center_window(self):
-        """Center the window on the screen"""
-        screen = QApplication.desktop().screenGeometry()
-        size = self.geometry()
-        self.move(
-            int((screen.width() - size.width()) / 2),
-            int((screen.height() - size.height()) / 2)
-        )
-    
-    def create_header(self, layout):
-        """Create the header section with title and description"""
-        header_frame = QFrame()
-        header_frame.setFrameStyle(QFrame.Box | QFrame.Raised)
-        header_frame.setStyleSheet("background-color: #1e1e1e; padding: 10px; border: 1px solid #3f3f3f;")
-        
-        header_layout = QHBoxLayout()
-        header_frame.setLayout(header_layout)
-        
-        # Logo/Icon on the left
-        logo_label = QLabel()
-        icon_path = resource_path(os.path.join('icons', 'ChatGPT Image Oct 29, 2025, 12_21_19 PM.png'))
-        
-        if os.path.exists(icon_path):
-            pixmap = QPixmap(icon_path)
-            # Scale to reasonable size while maintaining aspect ratio
-            scaled_pixmap = pixmap.scaled(120, 120, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            logo_label.setPixmap(scaled_pixmap)
-        
-        logo_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        header_layout.addWidget(logo_label)
-        
-        # Title and subtitle in the center
-        text_layout = QVBoxLayout()
-        
-        title = QLabel("FieldNeuroToolbox (FNT)")
-        title.setAlignment(Qt.AlignCenter)
-        title.setFont(QFont("Arial", 20, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; background-color: transparent;")
-        text_layout.addWidget(title)
-        
-        # Subtitle with timestamp
-        import time as _time
-        try:
-            if getattr(sys, 'frozen', False):
-                # Running as PyInstaller executable
-                ts_str = f"Release Build v{self.version}  |  "
-            else:
-                _this_file = os.path.abspath(__file__)
-                _mtime = os.path.getmtime(_this_file)
-                _ts = _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(_mtime))
-                ts_str = f"Updated: {_ts}  |  "
-        except Exception:
-            ts_str = ""
-            
-        subtitle = QLabel(f"{ts_str}Donaldson Lab, U. Colorado Boulder")
-        subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setFont(QFont("Arial", 10))
-        subtitle.setStyleSheet("color: #999999; font-style: italic; background-color: transparent;")
-        text_layout.addWidget(subtitle)
-        
-        # Add text layout to header
-        header_layout.addLayout(text_layout)
-        header_layout.addStretch()
-        
-        layout.addWidget(header_frame)
-    
-    def _make_scrollable_tab(self, name):
-        """Create a scrollable tab and return (scroll_widget, layout) for adding content.
+    def _make_header(self):
+        header = QWidget()
+        row = QHBoxLayout(header)
+        row.setContentsMargins(20, 12, 20, 6)
+        row.setSpacing(12)
+        mark = QPixmap(resource_path(os.path.join("icons", "fnt_mark.png")))
+        if not mark.isNull():
+            ratio = self.devicePixelRatioF()
+            mark = mark.scaledToHeight(int(36 * ratio), Qt.SmoothTransformation)
+            mark.setDevicePixelRatio(ratio)
+            logo = QLabel()
+            logo.setPixmap(mark)
+            row.addWidget(logo)
+        name = QLabel("FieldNeuroToolbox")
+        name.setFont(theme.heading_font(19))
+        row.addWidget(name)
+        number = QLabel(self.version)
+        number.setObjectName("dim")
+        row.addWidget(number)
+        row.addStretch()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Find a tool")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(260)
+        self.search.setMinimumHeight(30)
+        self.search.setToolTip("Ctrl+F. Enter opens the first one found, "
+                               "Esc goes back.")
+        self.search.textChanged.connect(self._find)
+        self.search.returnPressed.connect(self._open_first_found)
+        row.addWidget(self.search)
+        QShortcut(QKeySequence.Find, self, self._focus_search)
+        QShortcut(QKeySequence(Qt.Key_Escape), self.search, self.search.clear,
+                  context=Qt.WidgetShortcut)
+        return header
 
-        Usage in create_*_tab:
-            tab, layout = self._make_scrollable_tab("TabName")
-            # ... add widgets to layout ...
-            layout.addStretch()
-        """
+    def _make_page(self, groups):
+        """A scrolling page of cards in two columns under group headings."""
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-
-        content = QWidget()
-        layout = QVBoxLayout()
-        layout.setContentsMargins(10, 10, 10, 10)
-        content.setLayout(layout)
-        scroll.setWidget(content)
-
-        self.tabs.addTab(scroll, name)
-        return scroll, layout
-
-    def create_video_tab(self):
-        """Create the video tab with processing, tracking, and scoring tools"""
-        tab, layout = self._make_scrollable_tab("Video")
-
-        # Description
-        desc = QLabel("Video processing, tracking, and behavioral analysis tools")
-        desc.setFont(QFont("Arial", 10, QFont.Bold))
-        desc.setStyleSheet("color: #cccccc; margin: 10px;")
-        layout.addWidget(desc)
-
-        # Video processing group
-        group = QGroupBox("Video Processing Tools")
-        group_layout = QGridLayout()
-
-        buttons = [
-            ("Video PreProcessing", "Comprehensive preprocessing: downsampling, re-encoding, format conversion", self.run_video_processing),
-            ("Video Trim and Crop", "Interactively trim video files with preview", self.run_video_trim),
-            ("Video Concatenation", "Join multiple video files together", self.run_video_concatenate),
-            ("Camera Grid", "Combine synchronized multi-camera feeds into one grid video for scoring", self.run_camera_grid),
-        ]
-
-        self.create_button_grid(group_layout, buttons)
-        group.setLayout(group_layout)
-        layout.addWidget(group)
-
-        # FNT Tracking Tools group
-        tracking_group = QGroupBox("FNT Tracking Tools")
-        tracking_layout = QGridLayout()
-
-        tracking_buttons = [
-            ("Simple Tracker", "Fast CPU-only tracking using classical computer vision methods", self.run_simple_tracker),
-            ("Mask Tracker", "SAM2 annotation, YOLO instance segmentation training, and video tracking", self.run_sam2_annotator),
-            ("ROI Tool", "Define ROIs and analyze spatial occupancy (SLEAP, Mask Tracker, Simple Tracker)", self.run_roi_tool),
-        ]
-
-        self.create_button_grid(tracking_layout, tracking_buttons)
-        tracking_group.setLayout(tracking_layout)
-        layout.addWidget(tracking_group)
-
-        # SLEAP Utilities group
-        sleap_group = QGroupBox("SLEAP Utilities")
-        sleap_layout = QGridLayout()
-
-        sleap_buttons = [
-            ("Run Inference", "Run SLEAP inference with optional tracking", self.run_sleap_inference_only),
-            ("Re-track SLP Files", "Re-run tracking on existing predictions", self.run_sleap_retrack),
-            ("Create Tracked Videos", "Render tracked videos from existing .slp files", self.run_sleap_render_videos),
-        ]
-
-        self.create_button_grid(sleap_layout, sleap_buttons)
-        sleap_group.setLayout(sleap_layout)
-        layout.addWidget(sleap_group)
-
-        # Behavioral scoring group
-        scoring_group = QGroupBox("Behavior Scoring")
-        scoring_group_layout = QGridLayout()
-
-        scoring_buttons = [
-            ("Behavior Scoring Studio", "Manual behavioral annotation with ethogram, timeline, and video playback", self.run_behavior_scoring_studio),
-        ]
-
-        self.create_button_grid(scoring_group_layout, scoring_buttons)
-        scoring_group.setLayout(scoring_group_layout)
-        layout.addWidget(scoring_group)
-
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(8)
+        for i, (name, tools) in enumerate(groups):
+            if i:
+                layout.addSpacing(10)
+            heading = QLabel(name)
+            heading.setObjectName("group")
+            heading.setFont(theme.heading_font(13))
+            layout.addWidget(heading)
+            grid = QGridLayout()
+            grid.setSpacing(8)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+            for k, (title, text, target) in enumerate(tools):
+                grid.addWidget(ToolCard(title, text, self._opener(target)),
+                               k // 2, k % 2)
+            if len(tools) == 1:                 # or it is wider than the others
+                grid.addWidget(QWidget(), 0, 1)
+            layout.addLayout(grid)
         layout.addStretch()
+        scroll.setWidget(page)
+        return scroll
 
-    def create_usv_tab(self):
-        """Create the USV processing tab"""
-        tab, layout = self._make_scrollable_tab("Audio")
-
-        # Description
-        desc = QLabel("Ultrasonic vocalization analysis tools")
-        desc.setFont(QFont("Arial", 10, QFont.Bold))
-        desc.setStyleSheet("color: #cccccc; margin: 10px;")
-        layout.addWidget(desc)
-
-        # Audio Processing Tools group
-        audio_group = QGroupBox("Audio Processing Tools")
-        audio_layout = QGridLayout()
-
-        audio_buttons = [
-            ("Compress Audio Files", "Compress WAV files for storage", self.run_compress_wavs),
-            ("USV Heterodyne Processing", "Process ultrasonic recordings", self.run_usv_heterodyne),
-            ("Trim Audio File", "Trim audio with spectrogram visualization and frequency filtering", self.run_audio_trim),
-        ]
-
-        self.create_button_grid(audio_layout, audio_buttons)
-        audio_group.setLayout(audio_layout)
-        layout.addWidget(audio_group)
-
-        # USV Analysis Tools group
-        analysis_group = QGroupBox("USV Analysis Tools")
-        analysis_layout = QGridLayout()
-
-        analysis_buttons = [
-            ("Classic Audio Detector (CAD)", "DSP-based audio detection and labeling", self.run_classic_audio_detector),
-            ("Mask Audio Detector (MAD)", "Paint-based segmentation labeling, training, and inference", self.run_mask_audio_detector),
-        ]
-
-        self.create_button_grid(analysis_layout, analysis_buttons)
-        analysis_group.setLayout(analysis_layout)
-        layout.addWidget(analysis_group)
-
-        layout.addStretch()
-
-    def create_uwb_tab(self):
-        """Create the UWB processing tab"""
-        tab, layout = self._make_scrollable_tab("UWB")
-        
-        # Description
-        desc = QLabel("Ultra-wideband tracking and behavioral analysis")
-        desc.setFont(QFont("Arial", 10, QFont.Bold))
-        desc.setStyleSheet("color: #cccccc; margin: 10px;")
-        layout.addWidget(desc)
-        
-        # UWB PreProcessing group
-        quick_group = QGroupBox("UWB PreProcessing")
-        quick_layout = QGridLayout()
-
-        quick_buttons = [
-            ("UWB PreProcessing Tool", "Preprocess and export UWB tracking data", self.run_uwb_preprocessing),
-        ]
-
-        self.create_button_grid(quick_layout, quick_buttons)
-        quick_group.setLayout(quick_layout)
-        layout.addWidget(quick_group)
-
-        layout.addStretch()
-
-
-    def create_rfid_tab(self):
-        """Create the RFID processing tab"""
-        tab, layout = self._make_scrollable_tab("RFID")
-
-        # Description
-        desc = QLabel("RFID tracking and social behavior analysis tools")
-        desc.setFont(QFont("Arial", 10, QFont.Bold))
-        desc.setStyleSheet("color: #cccccc; margin: 10px;")
-        layout.addWidget(desc)
-
-        # RFID processing group
-        group = QGroupBox("RFID Preprocessing Pipeline")
-        group_layout = QGridLayout()
-
-        buttons = [
-            ("RFID Preprocessing Tool",
-             "Biomark downloads → cleaned reads, bouts, zone holders and co-occupancy, with QC reports",
-             self.run_rfid_preprocessing),
-        ]
-
-        self.create_button_grid(group_layout, buttons)
-        group.setLayout(group_layout)
-        layout.addWidget(group)
-
-        layout.addStretch()
-
-    def run_rfid_preprocessing(self):
-        """Launch RFID Preprocessing Tool"""
-        self.tools.launch("rfid_preprocessing")
-    
-    def create_fed_tab(self):
-        """Create the FED processing tab using modular widget"""
-        tab, layout = self._make_scrollable_tab("FED")
-        
-        # Description
-        desc = QLabel("FED tracking and processing tools")
-        desc.setFont(QFont("Arial", 10, QFont.Bold))
-        desc.setStyleSheet("color: #cccccc; margin: 10px;")
-        layout.addWidget(desc)
-
-        # FED processing group
-        group = QGroupBox("FED Tools")
-        group_layout = QGridLayout()
-
-        buttons = [
-            ("FED3",
-             "Run FED3 experiments: protocols, devices, live data",
-             self.run_fed_processing),
-        ]
-
-        self.create_button_grid(group_layout, buttons)
-        group.setLayout(group_layout)
-        layout.addWidget(group)
-
-        layout.addStretch()
-
-    def run_fed_processing(self):
-        """Open the FED3 window in its own process."""
-        self.tools.launch("fed3")
-
-    def create_wifp_tab(self):
-        """Create the Fiber Photometry tab"""
-        tab, layout = self._make_scrollable_tab("Photometry")
-        
-        # Description
-        desc = QLabel("Fiber photometry: dF/F, z-scores and video alignment")
-        desc.setFont(QFont("Arial", 10, QFont.Bold))
-        desc.setStyleSheet("color: #cccccc; margin: 10px;")
-        layout.addWidget(desc)
-        
-        fp_group = QGroupBox("Fiber Photometry")
-        fp_layout = QGridLayout()
-        
-        fp_buttons = [
-            ("Fiber Photometry", "Batch dF/F and z-score (Warden lab MATLAB, GuPPy or PhAT methods), aligned to video", self.run_fiber_photometry),
-            ("Explore .doric Structure", "View the internal HDF5 structure of a Doric .doric file", self.run_doric_explorer),
-        ]
-        
-        self.create_button_grid(fp_layout, fp_buttons)
-        fp_group.setLayout(fp_layout)
-        layout.addWidget(fp_group)
-        
-        # Info panel
-        info_group = QGroupBox("About")
-        info_layout = QVBoxLayout()
-        
-        info_label = QLabel(
-            "<b>Workflow:</b><br>"
-            "1. Record photometry and behaviour video (supported so far: Doric wireless, .doric)<br>"
-            "2. 'Fiber Photometry': pick a pipeline, preview the first recording, process the batch<br>"
-            "3. Outputs: per-sample and per-video-frame CSVs (dF/F, z-score), the video with the traces "
-            "scrolling underneath, and a settings record<br><br>"
-            "<b>Pipelines:</b> Warden lab MATLAB (default), GuPPy (Sherathiya et al. 2021) and PhAT "
-            "(Murphy et al. 2023), with wireless dropouts removed.<br>"
-            "See docs/tools/fiber-photometry.md for the methods and their citations."
-        )
-        info_label.setTextFormat(Qt.RichText)
-        info_label.setStyleSheet("color: #cccccc; background-color: #1e1e1e; padding: 15px; border: 1px solid #3f3f3f; border-radius: 4px;")
-        info_label.setWordWrap(True)
-        info_layout.addWidget(info_label)
-        
-        info_group.setLayout(info_layout)
-        layout.addWidget(info_group)
-        
-        layout.addStretch()
-
-    def create_imaging_tab(self):
-        """Create the Imaging tab for microscopy analysis"""
-        tab, layout = self._make_scrollable_tab("Imaging")
-
-        # Description
-        desc = QLabel("Microscopy image viewing and processing tools")
-        desc.setFont(QFont("Arial", 10, QFont.Bold))
-        desc.setStyleSheet("color: #cccccc; margin: 10px;")
-        layout.addWidget(desc)
-
-        # Imaging tools group
-        group = QGroupBox("Imaging Tools")
-        group_layout = QGridLayout()
-
-        buttons = [
-            ("CZI Viewer", "View and process Zeiss CZI microscopy images with false coloring", self.run_czi_viewer),
-            ("Image Quantification", "Cell counting and analysis for CZI microscopy images", self.run_image_quantification),
-        ]
-
-        self.create_button_grid(group_layout, buttons)
-        group.setLayout(group_layout)
-        layout.addWidget(group)
-
-        # Info panel
-        info_group = QGroupBox("About Imaging Tools")
-        info_layout = QVBoxLayout()
-
-        info_label = QLabel(
-            "<b>CZI Viewer:</b><br>"
-            "• Load and view multi-channel Zeiss CZI microscopy files<br>"
-            "• False color channels (GFP green, Cy3 magenta, etc.)<br>"
-            "• Adjust brightness, contrast, gamma, and sharpness<br>"
-            "• Background subtraction (Rolling Ball, Gaussian)<br>"
-            "• Add text and shape annotations to images<br>"
-            "• Export processed images to PNG or TIFF<br><br>"
-            "<b>Image Quantification:</b><br>"
-            "• Multi-channel cell/particle counting with watershed separation<br>"
-            "• Colocalization analysis (centroid overlap, Dice coefficient)<br>"
-            "• ROI-based density measurement (cells/mm\u00b2)<br>"
-            "• Export results to CSV<br><br>"
-            "<b>Requirements:</b><br>"
-            "pip install aicspylibczi fsspec Pillow scikit-image"
-        )
-        info_label.setTextFormat(Qt.RichText)
-        info_label.setStyleSheet("color: #cccccc; background-color: #1e1e1e; padding: 15px; border: 1px solid #3f3f3f; border-radius: 4px;")
-        info_label.setWordWrap(True)
-        info_layout.addWidget(info_label)
-
-        info_group.setLayout(info_layout)
-        layout.addWidget(info_group)
-
-        layout.addStretch()
+    def _opener(self, target):
+        """What a card does when clicked."""
+        def open_it(_checked=False):
+            if target.endswith("()"):
+                getattr(self, target[:-2])()
+            else:
+                self.tools.launch(target)
+        return open_it
 
     def create_assistant_tab(self):
         """FNT-AI, the offline assistant (fnt/assistant): set-up and chat. Nothing is checked or loaded until the
@@ -732,226 +431,134 @@ class FNTMainWindow(QMainWindow):
             from fnt.assistant.window import AssistantPanel
             self.assistant_panel = AssistantPanel(self)
             self.tabs.addTab(self.assistant_panel, "FNT-AI")
-        except Exception as e:  # noqa: BLE001 — the launcher must open without it
+        except Exception as e:  # noqa: BLE001 - the launcher must open without it
             print(f"[FNT] FNT-AI tab not available: {e}")
 
-    def create_utilities_tab(self):
-        """Create the utilities tab"""
-        tab, layout = self._make_scrollable_tab("Utilities")
+    def center_window(self):
+        area = QApplication.primaryScreen().availableGeometry()
+        frame = self.frameGeometry()
+        frame.moveCenter(area.center())
+        self.move(max(area.left(), frame.left()), max(area.top(), frame.top()))
 
-        # Description
-        desc = QLabel("General utilities, external tool integrations, and information")
-        desc.setFont(QFont("Arial", 10, QFont.Bold))
-        desc.setStyleSheet("color: #cccccc; margin: 10px;")
-        layout.addWidget(desc)
+    def show_update_link(self, version, url):
+        self.update_label.setText(
+            f'<a href="{url}" style="color: {theme.WARNING}">'
+            f"Version {version} is out: download</a>")
 
-        # General Utilities group
-        general_group = QGroupBox("General Utilities")
-        general_layout = QGridLayout()
+    def show_up_to_date(self):
+        self.update_label.setText("Up to date")
 
-        general_buttons = [
-            ("File Splitter", "Split large files to meet GitHub's 50MB limit", self.run_file_splitter),
-            ("Data Transfer", "Copy data files to a destination folder, auto-split large files", self.run_github_csv_transfer),
-        ]
+    # -------------------------------------------------------------- finding
+    def _focus_search(self):
+        self.search.setFocus()
+        self.search.selectAll()
 
-        self.create_button_grid(general_layout, general_buttons)
-        general_group.setLayout(general_layout)
-        layout.addWidget(general_group)
+    @staticmethod
+    def find_tools(text):
+        """Tools whose tab, group, name or line holds every word of ``text``;
+        those with it in the name come first."""
+        words = text.lower().split()
+        found = []
+        for tab, groups in SECTIONS:
+            for group, tools in groups:
+                for tool in tools:
+                    title = tool[0].lower()
+                    where = " ".join((tab, group, tool[0], tool[1])).lower()
+                    if words and all(w in where for w in words):
+                        found.append((not all(w in title for w in words), tool))
+        return [tool for _rank, tool in sorted(found, key=lambda x: x[0])]
 
-        # LabGym Utilities group
-        labgym_group = QGroupBox("LabGym Utilities")
-        labgym_layout = QGridLayout()
-
-        labgym_buttons = [
-            ("Generate Training Images", "Extract frames from videos for LabGym training datasets", self.run_generate_training_images),
-        ]
-
-        self.create_button_grid(labgym_layout, labgym_buttons)
-        labgym_group.setLayout(labgym_layout)
-        layout.addWidget(labgym_group)
-
-        # Information group
-        info_group = QGroupBox("Information")
-        info_layout = QGridLayout()
-
-        info_buttons = [
-            ("About FNT", "About FieldNeuroToolbox", self.show_about),
-            ("Check Dependencies", "Verify required software is installed", self.check_dependencies),
-            ("Open Documentation", "Open FNT documentation", self.open_documentation),
-            ("Report Issue", "Report a bug or request a feature", self.report_issue),
-        ]
-
-        self.create_button_grid(info_layout, info_buttons)
-        info_group.setLayout(info_layout)
-        layout.addWidget(info_group)
-
-        layout.addStretch()
-
-    def create_button_grid(self, layout, buttons):
-        """Create a grid of buttons with descriptions"""
-        layout.setSpacing(8)
-        layout.setContentsMargins(10, 10, 10, 10)
-        # Keep both columns equal width so a lone button occupies half the row
-        # (matching the two-column layout used on the other tabs) instead of
-        # stretching to fill the whole width.
-        layout.setColumnStretch(0, 1)
-        layout.setColumnStretch(1, 1)
-        row, col = 0, 0
-
-        for title, description, callback in buttons:
-            # Create button container
-            button_widget = QWidget()
-            button_layout = QVBoxLayout()
-            button_layout.setSpacing(2)
-            button_layout.setContentsMargins(4, 4, 4, 4)
-            button_widget.setLayout(button_layout)
-
-            # Main button
-            btn = QPushButton(title)
-            btn.clicked.connect(callback)
-            btn.setMinimumHeight(32)
-            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            button_layout.addWidget(btn)
-
-            # Description label
-            desc_label = QLabel(description)
-            desc_label.setFont(QFont("Arial", 8))
-            desc_label.setStyleSheet("color: #aaaaaa; margin: 2px 4px;")
-            desc_label.setWordWrap(True)
-            desc_label.setAlignment(Qt.AlignCenter)
-            button_layout.addWidget(desc_label)
-
-            # Add to grid
-            layout.addWidget(button_widget, row, col)
-
-            col += 1
-            if col > 1:  # 2 columns
-                col = 0
-                row += 1
-    
-    def run_function_safely(self, func, func_name):
-        """Run a function safely with error handling and status updates"""
-        if self.current_worker and self.current_worker.isRunning():
-            QMessageBox.information(self, "Please Wait", "Another operation is currently running. Please wait for it to complete.")
+    def _find(self, text):
+        while self.pages.count() > 1:
+            old = self.pages.widget(1)
+            self.pages.removeWidget(old)
+            old.deleteLater()
+        if not text.strip():
+            self.pages.setCurrentIndex(0)
             return
-        
+        found = self.find_tools(text)
+        name = (f"{len(found)} tool{'s' if len(found) != 1 else ''} found"
+                if found else f"No tool found for \u201c{text.strip()}\u201d")
+        self.pages.addWidget(self._make_page([(name, found)]))
+        self.pages.setCurrentIndex(1)
+
+    def _open_first_found(self):
+        found = self.find_tools(self.search.text())
+        if found:
+            self._opener(found[0][2])()
+
+    # ------------------------------------------ work outside this thread
+    def run_function_safely(self, func, func_name):
+        """Run a function in a thread, with its outcome in the status bar."""
+        if self.current_worker and self.current_worker.isRunning():
+            QMessageBox.information(
+                self, "Please wait",
+                "Another operation is still running. Please wait for it to finish.")
+            return
         self.current_worker = WorkerThread(func, func_name)
         self.current_worker.status_update.connect(self.status_bar.showMessage)
         self.current_worker.finished.connect(self.on_function_finished)
         self.current_worker.start()
-    
+
     def on_function_finished(self, success, message):
-        """Handle function completion"""
+        self.status_bar.clearMessage()
         if success:
-            self.status_bar.showMessage(message, 5000)  # Show for 5 seconds
+            self.status_bar.showMessage(message, 8000)
         else:
             QMessageBox.critical(self, "Error", message)
-            self.status_bar.showMessage("Ready")
-        
-        self.current_worker = None
-    
-    # Video Processing Methods
-    def run_video_trim(self):
-        """Launch video trimming tool"""
-        self.tools.launch("video_trim")
-    
-    def run_video_concatenate(self):
-        """Launch video concatenation tool with PyQt interface"""
-        self.tools.launch("video_concatenate")
 
-    def run_video_processing(self):
-        """Launch combined video processing tool with PyQt interface"""
-        self.tools.launch("video_processing")
+    def _in_console(self, args, name, stay=False):
+        """Run a Python script in a console window of its own. The window
+        stays when the script fails, or always with ``stay``."""
+        import subprocess
+        try:
+            if os.name == "nt":
+                exe = os.path.join(os.path.dirname(sys.executable), "python.exe")
+                line = subprocess.list2cmdline([exe, *args])
+                subprocess.Popen(
+                    f'cmd /k "{line}"' if stay else f'cmd /c "{line} || pause"',
+                    creationflags=subprocess.CREATE_NEW_CONSOLE)
+            else:
+                subprocess.Popen([sys.executable, *args])
+            self.status_bar.showMessage(f"{name} opened in its own window", 8000)
+        except OSError as e:
+            QMessageBox.critical(self, "Error", f"Could not start {name}: {e}")
 
-    def run_camera_grid(self):
-        """Launch the Camera Grid tool"""
-        self.tools.launch("camera_grid")
+    def _run_tk_script(self, module, name):
+        """Run a tool that is a script with Tk dialogs.
 
-    def run_behavior_scoring_studio(self):
-        """Launch Behavior Scoring Studio"""
-        self.tools.launch("behavior_scoring")
+        Tk has to own the main thread of its process: from a thread of the
+        launcher it crashes on macOS, and what it prints was seen by nobody.
+        """
+        if getattr(sys, "frozen", False):       # no Python to start it with
+            import importlib
+            self.run_function_safely(importlib.import_module(module).main, name)
+        else:
+            self._in_console(["-m", module], name)
 
-    # SLEAP Processing Methods
-    def run_sleap_inference_only(self):
-        """Launch SLEAP inference tool with PyQt interface"""
-        self.tools.launch("sleap_inference")
-    
+    # ------------------------------------- tools that need more than a launch
     def run_sleap_retrack(self):
-        """Launch SLEAP re-tracking"""
-        def func():
-            from fnt.sleapProcessing.batch_slp_retrack import main
-            main()
-        self.run_function_safely(func, "SLEAP Re-tracking")
-    
-    def run_sleap_render_videos(self):
-        """Launch SLEAP video rendering from existing .slp files"""
-        self.tools.launch("sleap_render_videos")
-
-    def run_roi_tool(self):
-        """Launch ROI Analysis Tool (supports SLEAP, Mask Tracker, and Simple Tracker data)"""
-        self.tools.launch("roi_tool")
-
-    def run_sam2_annotator(self):
-        """Launch Mask Tracker Tool"""
-        self.tools.launch("mask_tracker")
-
-    # LabGym Methods
-    def run_generate_training_images(self):
-        """Launch Generate Training Images tool"""
-        self.tools.launch("generate_training_images")
-
-    # USV Processing Methods
-    def run_classic_audio_detector(self):
-        """Launch Classic Audio Detector - DSP-based detection and labeling"""
-        self.tools.launch("classic_audio_detector")
-
-    def run_mask_audio_detector(self):
-        """Launch Mask Audio Detector - segmentation-based labeling, training, inference"""
-        self.tools.launch("mask_audio_detector")
+        self._run_tk_script("fnt.sleapProcessing.batch_slp_retrack",
+                            "SLEAP re-tracking")
 
     def run_usv_heterodyne(self):
-        """Launch USV heterodyne processing"""
-        def func():
-            from fnt.usv.usv_heterodyne import usv_batch_heterodyne
-            usv_batch_heterodyne()
-        self.run_function_safely(func, "USV Heterodyne Processing")
-    
-    def run_audio_trim(self):
-        """Launch audio trimming with spectrogram visualization"""
-        self.tools.launch("audio_trim")
+        self._run_tk_script("fnt.usv.usv_heterodyne", "USV heterodyne processing")
 
-    def run_compress_wavs(self):
-        """Launch WAV compression"""
-        self.tools.launch("compress_wavs")
-    
-    # UWB Processing Methods
-    def run_uwb_preprocessing(self):
-        """Launch UWB PreProcessing Tool (its own process, like every tool)."""
-        self.tools.launch("uwb_preprocessing")
-
-    # Imaging Methods
     def run_czi_viewer(self):
-        """Launch CZI Viewer for microscopy images"""
         if self._require_modules(
                 ("aicspylibczi", "fsspec", "PIL"), "CZI Viewer",
                 "pip install aicspylibczi fsspec Pillow"):
             self.tools.launch("czi_viewer")
 
     def run_image_quantification(self):
-        """Launch Image Quantification tool for CZI microscopy images"""
         if self._require_modules(
                 ("aicspylibczi", "fsspec", "PIL", "skimage"), "Image Quantification",
                 "pip install aicspylibczi fsspec Pillow scikit-image"):
             self.tools.launch("image_quantification")
 
     def _require_modules(self, modules, tool_name, install_hint):
-        """True if every module is importable; otherwise warn and return False.
-
-        Uses find_spec so the check doesn't drag heavy optional dependencies
-        into the launcher process — the tool itself imports them in its own.
-        """
-        import importlib.util
-        missing = [m for m in modules if importlib.util.find_spec(m) is None]
+        """True if every module is importable; otherwise warn and return False."""
+        missing = [m for m in modules if not self._installed(m)]
         if missing:
             QMessageBox.warning(
                 self, "Missing Dependencies",
@@ -961,495 +568,212 @@ class FNTMainWindow(QMainWindow):
             return False
         return True
 
-    # Video Tracking Methods
-    def run_simple_tracker(self):
-        """Launch Simple Tracker (CPU-only, no SAM)"""
-        self.tools.launch("simple_tracker")
+    @staticmethod
+    def _installed(module):
+        """Without importing it: that would drag a heavy optional package into
+        the launcher, and the tool imports it in its own process."""
+        import importlib.util
+        return importlib.util.find_spec(module) is not None
 
-
-    # GitHub Processing Methods - Pure PyQt implementations
-    def run_file_splitter(self):
-        """Launch file splitter for GitHub preparation"""
-        # Run file selection in main thread to avoid Qt threading issues
-        try:
-            self.split_large_files()
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"File splitter failed: {str(e)}")
-    
-    def run_github_csv_transfer(self):
-        """Launch Data Transfer tool for copying data files to a destination folder"""
-        self.tools.launch("github_csv_transfer")
-
-    # Fiber photometry
-    def run_fiber_photometry(self):
-        """Launch the Fiber Photometry tool"""
-        self.tools.launch("fiber_photometry")
-    
     def run_doric_explorer(self):
-        """Run the .doric file structure explorer"""
-        try:
-            import subprocess
-            import sys
-            
-            # Select a .doric file
-            file_path, _ = QFileDialog.getOpenFileName(
-                self, "Select .doric File", "",
-                "Doric Files (*.doric);;All Files (*.*)"
-            )
-            
-            if not file_path:
-                return
-            
-            # Run the explorer script in a terminal to see output
-            python_exe = sys.executable
-            script_path = Path(__file__).parent / "fiberPhotometry" / "explore_doric_structure.py"
-            
-            # Run in new terminal window
-            if sys.platform == 'win32':
-                subprocess.Popen(
-                    ['start', 'cmd', '/k', python_exe, str(script_path), file_path],
-                    shell=True
-                )
-            else:
-                subprocess.Popen([python_exe, str(script_path), file_path])
-            
-            self.status_bar.showMessage(f"Exploring: {Path(file_path).name}")
-            
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to explore .doric file: {str(e)}")
+        """List what a .doric file holds, in a terminal window."""
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Select .doric File", "",
+            "Doric Files (*.doric);;All Files (*.*)")
+        if file_path:
+            script = (Path(__file__).parent / "fiberPhotometry"
+                      / "explore_doric_structure.py")
+            self._in_console([str(script), file_path], Path(file_path).name,
+                             stay=True)
 
-    def split_large_files(self):
-        """Split large files into smaller chunks for GitHub"""
-        self.status_bar.showMessage("Opening file selection dialog...")
-        
-        # Select files to split - improved dialog with more options
+    def run_file_splitter(self):
+        """Split files into parts small enough for GitHub."""
+        from fnt.gitProcessing.split_files import existing_parts, split_file
         files, _ = QFileDialog.getOpenFileNames(
-            self,
-            "Select files to split for GitHub (Use Ctrl+Click for multiple files)",
-            "",
-            "All Files (*.*);;"
-            "CSV Files (*.csv);;"
-            "Excel Files (*.xlsx *.xls);;"
-            "Data Files (*.dat *.txt);;"
-            "Archive Files (*.zip *.rar *.7z);;"
-            "Video Files (*.mp4 *.avi *.mov);;"
-            "Image Files (*.jpg *.png *.tiff)"
-        )
-        
+            self, "Select files to split (Ctrl+click for several)", "",
+            "All Files (*.*);;Tables (*.csv *.tsv)")
         if not files:
-            QMessageBox.information(self, "No Files Selected", "No files were selected for splitting.")
-            self.status_bar.showMessage("Ready")
             return
-        
-        # Get max file size from user
-        max_size_mb, ok = QInputDialog.getInt(
-            self,
-            "Maximum File Size",
-            "Enter maximum file size in MB:\n\n" +
-            "• GitHub limit: 50MB\n" +
-            "• Recommended: 45MB (for safety)\n" +
-            "• Minimum: 1MB",
-            value=45,
-            min=1,
-            max=100
-        )
-        
+        max_mb, ok = QInputDialog.getInt(
+            self, "Largest part",
+            "Largest size of a part, in MB.\nGitHub warns above 50 MB; "
+            "45 is safe.", value=45, min=1, max=2000)
         if not ok:
-            self.status_bar.showMessage("Ready")
             return
-        
-        # Process files in worker thread to avoid blocking GUI
-        def process_files():
-            self.process_file_splitting(files, max_size_mb)
-        
-        self.run_function_safely(process_files, "File Splitting")
-    
-    def process_file_splitting(self, files, max_size_mb):
-        """Process the actual file splitting (runs in worker thread)"""
-        max_size_bytes = max_size_mb * 1024 * 1024
-        
-        # Process each file
-        total_files = len(files)
-        files_split = 0
-        files_skipped = 0
-        
-        for i, file_path in enumerate(files, 1):
-            print(f"Processing file {i}/{total_files}: {os.path.basename(file_path)}")
-            
-            try:
-                file_size = os.path.getsize(file_path)
-                
-                if file_size <= max_size_bytes:
-                    print(f"Skipping {file_path}: already under size limit ({file_size/1024/1024:.1f}MB)")
-                    files_skipped += 1
-                    continue
-                
-                # Split the file
-                self.split_file(file_path, max_size_bytes)
-                files_split += 1
-                
-            except Exception as e:
-                print(f"Error processing {os.path.basename(file_path)}: {str(e)}")
-        
-        # Print summary to console (will be shown in status)
-        print("\nFile splitting completed!")
-        print(f"Files split: {files_split}")
-        print(f"Files skipped (already small enough): {files_skipped}")
-        print(f"Total files processed: {total_files}")
-        
-        return f"Split {files_split} files, skipped {files_skipped}"
-    
-    def split_file(self, file_path, max_size_bytes):
-        """Split a single file into chunks - smart splitting for CSV files"""
-        file_name = os.path.basename(file_path)
-        base_name, ext = os.path.splitext(file_name)
-        
-        # Check if it's a CSV file for smart splitting
-        if ext.lower() in ['.csv', '.tsv']:
-            return self.split_csv_file(file_path, max_size_bytes)
-        else:
-            return self.split_binary_file(file_path, max_size_bytes)
-    
-    def split_csv_file(self, file_path, max_size_bytes):
-        """Split CSV file by rows to preserve data structure"""
-        import csv
-        file_dir = os.path.dirname(file_path)
-        file_name = os.path.basename(file_path)
-        base_name, ext = os.path.splitext(file_name)
-        
-        chunk_number = 1
-        current_size = 0
-        current_rows = []
-        header_row = None
-        
-        print(f"Smart CSV splitting: {file_name}")
-        
-        # Detect CSV dialect and read file
-        with open(file_path, 'r', newline='', encoding='utf-8') as input_file:
-            # Read first few lines to detect dialect
-            sample = input_file.read(8192)
-            input_file.seek(0)
-            
-            try:
-                dialect = csv.Sniffer().sniff(sample)
-            except csv.Error:
-                # Fallback to excel dialect
-                dialect = csv.excel
-            
-            reader = csv.reader(input_file, dialect)
-            
-            # Read header
-            try:
-                header_row = next(reader)
-                header_size = len(','.join(header_row).encode('utf-8'))
-                print(f"  Header: {len(header_row)} columns")
-            except StopIteration:
-                print("  Warning: Empty file")
-                return 0
-            
-            # Process data rows
-            row_count = 0
-            for row in reader:
-                row_count += 1
-                row_text = ','.join(row)
-                row_size = len(row_text.encode('utf-8'))
-                
-                # Check if adding this row would exceed size limit
-                if (current_size + row_size + header_size) > max_size_bytes and current_rows:
-                    # Write current chunk
-                    self.write_csv_chunk(file_dir, base_name, ext, chunk_number, header_row, current_rows)
-                    chunk_number += 1
-                    current_rows = []
-                    current_size = header_size  # Reset with header size
-                
-                current_rows.append(row)
-                current_size += row_size
-                
-                if row_count % 10000 == 0:
-                    print(f"  Processed {row_count:,} rows...")
-        
-        # Write final chunk if there are remaining rows
-        if current_rows:
-            self.write_csv_chunk(file_dir, base_name, ext, chunk_number, header_row, current_rows)
-        
-        # Create info file
-        self.create_csv_info_file(file_path, chunk_number, row_count)
-        
-        print(f"✅ CSV split complete: {chunk_number} parts, {row_count:,} total rows")
-        return chunk_number
-    
-    def write_csv_chunk(self, file_dir, base_name, ext, chunk_number, header_row, data_rows):
-        """Write a single CSV chunk with header"""
-        import csv
-        
-        chunk_filename = f"{base_name}.part{chunk_number:03d}{ext}"
-        chunk_path = os.path.join(file_dir, chunk_filename)
-        
-        with open(chunk_path, 'w', newline='', encoding='utf-8') as chunk_file:
-            writer = csv.writer(chunk_file)
-            
-            # Write header
-            writer.writerow(header_row)
-            
-            # Write data rows
-            writer.writerows(data_rows)
-        
-        chunk_size = os.path.getsize(chunk_path)
-        print(f"  Created: {chunk_filename} ({chunk_size/1024/1024:.1f}MB, {len(data_rows):,} rows)")
-    
-    def create_csv_info_file(self, file_path, total_chunks, total_rows):
-        """Create info file for CSV splits"""
-        file_dir = os.path.dirname(file_path)
-        file_name = os.path.basename(file_path)
-        base_name, ext = os.path.splitext(file_name)
-        
-        info_filename = f"{base_name}.split_info.txt"
-        info_path = os.path.join(file_dir, info_filename)
-        
-        original_size = os.path.getsize(file_path)
-        
-        with open(info_path, 'w') as info_file:
-            info_file.write("File Type: CSV (Smart Split)\n")
-            info_file.write(f"Original file: {file_name}\n")
-            info_file.write(f"Original size: {original_size} bytes ({original_size/1024/1024:.1f}MB)\n")
-            info_file.write(f"Total chunks: {total_chunks}\n")
-            info_file.write(f"Total rows: {total_rows:,}\n")
-            info_file.write("Split method: Row-based (preserves data structure)\n")
-            info_file.write("Headers: Included in each chunk\n")
-            info_file.write(f"Split date: {os.path.getctime(file_path)}\n")
-            info_file.write("\nNote: Each chunk contains headers and can be processed independently. Use pandas.concat() in Python or rbind() in R to recombine if needed.\n")
-            info_file.write("\nChunk files:\n")
-            for i in range(1, total_chunks + 1):
-                chunk_name = f"{base_name}.part{i:03d}{ext}"
-                info_file.write(f"  {chunk_name}\n")
-            info_file.write("\nTo rejoin CSV files:\n")
-            info_file.write("1. Use FNT GUI: GitHub Preprocessing -> File Joiner\n")
-            info_file.write("2. Python: pd.concat([pd.read_csv(f) for f in chunk_files])\n")
-            info_file.write("3. R: rbind(read.csv('part001'), read.csv('part002'), ...)\n")
-    
-    def split_binary_file(self, file_path, max_size_bytes):
-        """Split non-CSV files using byte-level splitting (original method)"""
-        file_dir = os.path.dirname(file_path)
-        file_name = os.path.basename(file_path)
-        base_name, ext = os.path.splitext(file_name)
-        
-        chunk_number = 1
-        
-        print(f"Binary splitting: {file_name}")
-        
-        with open(file_path, 'rb') as input_file:
-            while True:
-                chunk_data = input_file.read(max_size_bytes)
-                if not chunk_data:
-                    break
-                
-                # Create chunk filename
-                chunk_filename = f"{base_name}.part{chunk_number:03d}{ext}"
-                chunk_path = os.path.join(file_dir, chunk_filename)
-                
-                # Write chunk
-                with open(chunk_path, 'wb') as chunk_file:
-                    chunk_file.write(chunk_data)
-                
-                print(f"  Created: {chunk_filename} ({len(chunk_data)/1024/1024:.1f}MB)")
-                chunk_number += 1
-        
-        # Create info file for binary splits
-        info_filename = f"{base_name}.split_info.txt"
-        info_path = os.path.join(file_dir, info_filename)
-        
-        total_chunks = chunk_number - 1
-        original_size = os.path.getsize(file_path)
-        
-        with open(info_path, 'w') as info_file:
-            info_file.write("File Type: Binary\n")
-            info_file.write(f"Original file: {file_name}\n")
-            info_file.write(f"Original size: {original_size} bytes ({original_size/1024/1024:.1f}MB)\n")
-            info_file.write(f"Total chunks: {total_chunks}\n")
-            info_file.write(f"Chunk size: {max_size_bytes} bytes\n")
-            info_file.write(f"Split date: {os.path.getctime(file_path)}\n")
-            info_file.write("\nNote: These chunks can be processed individually or recombined using standard tools like pandas (for CSV) or file concatenation commands.\n")
-        
-        print(f"✅ Binary split complete: {total_chunks} chunks")
-        return total_chunks
-    
+        limit = max_mb * 1024 * 1024
+        todo = [f for f in files if os.path.getsize(f) > limit]
+        again = [f for f in todo if existing_parts(f)]
+        if again and QMessageBox.question(
+                self, "Already split",
+                "Parts of these files are there already:\n\n"
+                + "\n".join(f"  \u2022 {os.path.basename(f)}" for f in again[:10])
+                + "\n\nReplace them?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            todo = [f for f in todo if f not in again]
 
-    
-    # Utility Methods
+        def work():
+            failed = []
+            for f in todo:
+                try:
+                    split_file(f, limit, overwrite=True)
+                except Exception as e:  # noqa: BLE001 - the others still get done
+                    failed.append(f"{os.path.basename(f)}: {e}")
+            done = (f"Split {len(todo) - len(failed)} file(s); "
+                    f"{len(files) - len(todo)} left as they are")
+            if failed:
+                return False, done + ".\n\nFailed:\n" + "\n".join(failed)
+            return True, done
+
+        self.run_function_safely(work, "File Splitting")
+
+    # ------------------------------------------------------------ about FNT
     def show_about(self):
-        """Show about dialog"""
-        about_text = f"""<h2>FieldNeuroToolbox (FNT) v{self.version}</h2>
+        box = QMessageBox(self)
+        box.setWindowTitle("About FieldNeuroToolbox")
+        box.setTextFormat(Qt.RichText)
+        box.setText(
+            f"<h2>FieldNeuroToolbox (FNT) {self.version}</h2>"
+            "<p>Preprocessing and analysis of field and laboratory "
+            "neurobehavioral data: video, audio, UWB, RFID, feeding devices, "
+            "microscopy and fiber photometry.</p>"
+            "<p>By Caleb C. Vogt, Samuel Garmany and contributors.<br>"
+            "Free software under the GNU AGPL, version 3 or later.</p>"
+            "<p>If FNT helped your work, please cite it: see CITATION.cff.</p>"
+            f'<p><a href="{DOCS_URL}">Documentation</a> \u00b7 '
+            f'<a href="{REPO_URL}">Source code</a></p>')
+        box.exec_()
 
-        <p>A comprehensive preprocessing and analysis toolbox for neurobehavioral data.</p>
-        
-        <h3>Features:</h3>
-        <ul>
-        <li>Video processing and manipulation</li>
-        <li>SLEAP pose estimation pipeline</li>
-        <li>Ultrasonic vocalization analysis</li>
-        <li>Ultra-wideband tracking analysis</li>
-        <li>Behavioral classification tools</li>
-        </ul>
-        
-        <p><b>Interface:</b> Professional PyQt5-based GUI calling existing tkinter tools</p>
-        
-        <p>Developed for the neuroscience research community.</p>
-        
-        <p>For more information, visit: <a href='https://github.com/calebvogt/fnt'>github.com/calebvogt/fnt</a></p>
-        """
-        
-        msg = QMessageBox()
-        msg.setWindowTitle("About FieldNeuroToolbox")
-        msg.setTextFormat(Qt.RichText)
-        msg.setText(about_text)
-        msg.exec_()
-    
     def check_dependencies(self):
-        """Check if required dependencies are available"""
-        deps = {
-            "FFmpeg": self.check_ffmpeg(),
-            "OpenCV": self.check_opencv(),
-            "NumPy": self.check_numpy(),
-            "Pandas": self.check_pandas(),
-            "Matplotlib": self.check_matplotlib(),
-            "PyQt5": True,  # We know this is available since we're running
-        }
-        
-        missing = [name for name, available in deps.items() if not available]
-        available = [name for name, available in deps.items() if available]
-        
-        if missing:
-            msg = "<h3>Dependency Check Results</h3>"
-            msg += f"<p><b style='color: green;'>Available:</b> {', '.join(available)}</p>"
-            msg += f"<p><b style='color: red;'>Missing:</b> {', '.join(missing)}</p>"
-            msg += "<p>Please install missing dependencies for full functionality.</p>"
-        else:
-            msg = "<h3>Dependency Check Results</h3><p style='color: green;'><b>All required dependencies are available!</b></p>"
-        
-        msgbox = QMessageBox()
-        msgbox.setWindowTitle("Dependencies Check")
-        msgbox.setTextFormat(Qt.RichText)
-        msgbox.setText(msg)
-        msgbox.exec_()
-    
-    def check_ffmpeg(self):
-        """Check if FFmpeg is available"""
-        try:
-            import subprocess
-            subprocess.run(["ffmpeg", "-version"], capture_output=True, check=True)
-            return True
-        except:
-            return False
-    
-    def check_opencv(self):
-        """Check if OpenCV is available"""
-        try:
-            import cv2
-            return True
-        except ImportError:
-            return False
-    
-    def check_numpy(self):
-        """Check if NumPy is available"""
-        try:
-            import numpy
-            return True
-        except ImportError:
-            return False
-    
-    def check_pandas(self):
-        """Check if Pandas is available"""
-        try:
-            import pandas
-            return True
-        except ImportError:
-            return False
-    
-    def check_matplotlib(self):
-        """Check if Matplotlib is available"""
-        try:
-            import matplotlib
-            return True
-        except ImportError:
-            return False
-    
+        """Is the software most tools count on installed?"""
+        import shutil
+        found = {"FFmpeg": shutil.which("ffmpeg") is not None}
+        for name, module in (("OpenCV", "cv2"), ("NumPy", "numpy"),
+                             ("Pandas", "pandas"), ("Matplotlib", "matplotlib"),
+                             ("SciPy", "scipy"), ("PyTorch", "torch")):
+            found[name] = self._installed(module)
+        missing = [n for n, ok in found.items() if not ok]
+        lines = "<br>".join(
+            f"{n}: {'installed' if ok else '<b>missing</b>'}"
+            for n, ok in found.items())
+        box = QMessageBox(self)
+        box.setWindowTitle("Dependencies")
+        box.setTextFormat(Qt.RichText)
+        box.setText((f"<h3>Missing: {', '.join(missing)}</h3>" if missing
+                     else "<h3>Everything is installed</h3>")
+                    + f"<p>{lines}</p>")
+        box.exec_()
+
     def open_documentation(self):
-        """Open documentation in web browser"""
-        webbrowser.open("https://github.com/calebvogt/fnt")
-    
+        webbrowser.open(DOCS_URL)
+
     def report_issue(self):
-        """Open GitHub issues page"""
-        webbrowser.open("https://github.com/calebvogt/fnt/issues")
-    
-    def closeEvent(self, event):
-        """Handle window close event"""
-        # Tool windows run in their own processes and get hard-terminated on
-        # quit, with no chance to save in-progress work. We can't see inside
-        # another process to know whether it's mid-export, so list what's still
-        # open and let the user cancel the quit.
+        webbrowser.open(REPO_URL + "/issues")
+
+    def open_log_folder(self):
+        from PyQt5.QtCore import QUrl
+        from PyQt5.QtGui import QDesktopServices
+
+        from fnt.tool_host import crash_log_path
+        folder = os.path.dirname(crash_log_path())
+        os.makedirs(folder, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    # -------------------------------------------------------------- closing
+    def _may_close(self):
+        """Ask about what is still going on, before anything is stopped.
+
+        Tool windows run in their own processes and are ended hard, with no
+        chance to save. We can't see from here whether one is in the middle of
+        something, so what is open is listed and the user decides.
+        """
         open_tools = self.tools.running_tools()
+        busy = self.current_worker is not None and self.current_worker.isRunning()
+        if not open_tools and not busy:
+            return True
+        text = ""
         if open_tools:
             n = len(open_tools)
-            listed = "\n".join(f"  • {t}" for t in sorted(set(open_tools)))
-            reply = QMessageBox.question(
-                self, 'Close Application',
-                f"{n} FNT tool window{'s are' if n > 1 else ' is'} still open:\n\n"
-                f"{listed}\n\n"
-                f"Quitting FNT will close {'them' if n > 1 else 'it'} and cancel "
-                f"any processing still in progress.\n\nQuit anyway?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
-            )
-            if reply != QMessageBox.Yes:
-                event.ignore()
-                return
+            listed = "\n".join(f"  \u2022 {t}" for t in sorted(set(open_tools)))
+            text = (f"{n} FNT tool window{'s are' if n > 1 else ' is'} still open:"
+                    f"\n\n{listed}\n\nQuitting FNT closes "
+                    f"{'them' if n > 1 else 'it'} and cancels any processing "
+                    "still in progress.\n\n")
+        if busy:
+            text += f"{self.current_worker.func_name} is still running.\n\n"
+        return QMessageBox.question(
+            self, "Close FNT", text + "Quit anyway?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No) == QMessageBox.Yes
 
+    def closeEvent(self, event):
+        if not self._may_close():
+            event.ignore()
+            return
         self.tools.terminate_all()
-        if getattr(self, "assistant_panel", None) is not None:
+        if self.assistant_panel is not None:
             self.assistant_panel.shutdown()       # its background jobs keep running
-
         if self.current_worker and self.current_worker.isRunning():
-            reply = QMessageBox.question(
-                self, 'Close Application',
-                "An operation is currently running. Are you sure you want to quit?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
-            )
-            
-            if reply == QMessageBox.Yes:
-                if self.current_worker:
-                    self.current_worker.terminate()
-                    self.current_worker.wait()
-                event.accept()
-            else:
-                event.ignore()
-        else:
-            event.accept()
+            self.current_worker.terminate()
+            self.current_worker.wait()
+        self.update_thread.wait(6000)
+        event.accept()
+
+
+def command_line_help():
+    """What `fnt` can be called with."""
+    from fnt.assistant.clis import CLIS
+    width = max(len(c.name) for c in CLIS)
+    lines = ["usage: fnt                  open the FNT window",
+             "       fnt <command> ...    run a command "
+             "(fnt <command> --help: its options)",
+             "       fnt assistant ...    FNT-AI, the offline assistant",
+             "       fnt --version", "", "commands:"]
+    lines += [f"  {c.name:<{width}}  {c.summary}" for c in CLIS]
+    return "\n".join(lines) + f"\n\nDocumentation: {DOCS_URL}"
+
+
+def _command_line(argv):
+    """Handle `fnt <something>` from a terminal. Returns an exit code, or None
+    to open the launcher."""
+    if not argv:
+        return None
+    first = argv[0]
+    if first in ("-h", "--help", "help"):
+        print(command_line_help())
+        return 0
+    if first in ("-V", "--version"):
+        print(f"fnt {FNTMainWindow.find_version()}")
+        return 0
+    if first == "assistant":
+        from fnt.assistant.cli import main as assistant_main
+        return assistant_main(argv[1:]) or 0
+    if first.startswith("-"):           # Qt's own options
+        return None
+    from fnt.assistant.clis import BY_NAME, dispatch
+    code = dispatch(argv)
+    if code is None:
+        import difflib
+        near = difflib.get_close_matches(first, BY_NAME, n=1)
+        print(f"fnt: no command called '{first}'."
+              + (f" Did you mean '{near[0]}'?" if near else "")
+              + " `fnt --help` lists them.", file=sys.stderr)
+        code = 2
+    return code
 
 
 def main():
     """Main entry point for the FNT PyQt GUI application"""
     # `fnt assistant ...` (FNT-AI) and `fnt <command line> ...` (e.g. `fnt mad analyze ...`, the commands FNT-AI
     # writes) run from a terminal; plain `fnt` opens the launcher.
-    if len(sys.argv) > 1 and sys.argv[1] == "assistant":
-        from fnt.assistant.cli import main as assistant_main
-        sys.exit(assistant_main(sys.argv[2:]))
-    if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
-        from fnt.assistant.clis import dispatch
-        code = dispatch(sys.argv[1:])
-        if code is not None:
-            sys.exit(code)
+    code = _command_line(sys.argv[1:])
+    if code is not None:
+        sys.exit(code)
 
-    if not PYQT_AVAILABLE:
-        print("Error: PyQt5 is not available. Please install it with: pip install PyQt5")
-        return
-
-    # Dump a native-crash traceback to ~/.fnt/faulthandler_crash.log. This is
-    # the ACTUAL entry point (the `fnt` console script), so the crash logger
-    # must be installed here — not only in the standalone UWB main().
+    # Dump a native-crash traceback to ~/.fnt/faulthandler_crash.log, as every
+    # tool window does.
     try:
-        from fnt.uwb.uwb_preprocessing_pyqt import _install_faulthandler
-        _install_faulthandler()
+        from fnt.tool_host import install_faulthandler
+        install_faulthandler("launcher")
     except Exception as _e:
         print(f"[FNT] faulthandler not installed: {_e}")
 
@@ -1463,53 +787,28 @@ def main():
     except Exception as _e:
         print(f"[FNT] slot excepthook not installed: {_e}")
 
-    # Windows taskbar icon fix - must be set before creating QApplication
-    try:
-        import ctypes
-        myappid = 'fnt.fieldneurotoolbox.gui.01'  # arbitrary string
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
-    except:
-        pass
-
-    # HiDPI scaling — also must be set before QApplication is constructed.
-    # Without these, widgets on Windows at 125%/150% display scaling end up
-    # with fonts that grow but layouts that don't, clipping control-panel
-    # content that fits fine at 100% on macOS.
-    try:
-        import os
-        os.environ["QT_AUTO_SCREEN_SCALE_FACTOR"] = "1"
-        from PyQt5.QtCore import Qt as _Qt
-        QApplication.setAttribute(_Qt.AA_EnableHighDpiScaling, True)
-        QApplication.setAttribute(_Qt.AA_UseHighDpiPixmaps, True)
-        if hasattr(_Qt, 'HighDpiScaleFactorRoundingPolicy'):
-            try:
-                QApplication.setHighDpiScaleFactorRoundingPolicy(_Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
-            except Exception:
-                pass
-    except Exception:
-        pass
+    # Taskbar identity and HiDPI scaling, the same as every tool window; both
+    # have to be set before QApplication is constructed.
+    from fnt.tool_host import _enable_hidpi, _prepare_windows_taskbar
+    _prepare_windows_taskbar()
+    _enable_hidpi()
 
     app = QApplication(sys.argv)
-    
+
     # Set application properties
     app.setApplicationName("FieldNeuroToolbox")
-    try:
-        from importlib.metadata import version
-        app_version = version("fnt")
-    except Exception:
-        app_version = "unknown"
-    app.setApplicationVersion(app_version)
+    app.setApplicationVersion(FNTMainWindow.find_version())
     app.setOrganizationName("FNT")
-    
+
     # Set application icon
     icon_path = resource_path(os.path.join('icons', 'fnt_icon.ico'))
     if os.path.exists(icon_path):
         app.setWindowIcon(QIcon(icon_path))
-    
+
     # Create and show main window
     window = FNTMainWindow()
     window.show()
-    
+
     # Start the event loop
     sys.exit(app.exec_())
 

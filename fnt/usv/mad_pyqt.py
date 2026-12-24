@@ -9522,6 +9522,22 @@ class MADMainWindow(QMainWindow):
         if ex is not None:
             store[key] = ex
 
+    def _remember_undo_kind(self, h5_path: str, example_id: str) -> None:
+        """Note what kind (label, rejected) a stored example is, just before it
+        is changed, so undo can set it back. Reject keeps the example and only
+        changes its kind; undo used to restore the screen alone, so the call
+        looked accepted while the store still held it as rejected."""
+        if getattr(self, '_in_undo', False) or not self._undo_stack:
+            return
+        kinds = self._undo_stack[-1].setdefault('kinds', {})
+        key = (str(h5_path), str(example_id))
+        if key in kinds:
+            return
+        from fnt.usv.usv_detector.fnt_mask_store import td_get_kind
+        kind = td_get_kind(h5_path, example_id)
+        if kind is not None:
+            kinds[key] = kind
+
     def _restore_undo_examples(self, snap: dict, current_anns):
         """Reverse an operation's effect on the training-example store.
 
@@ -9565,7 +9581,8 @@ class MADMainWindow(QMainWindow):
                 continue
             prev = before.get((a.get('f0'), a.get('f1'),
                                a.get('t0'), a.get('t1')))
-            if prev is None or prev.get('status') != 'prediction':
+            if prev is None or prev.get('status') not in ('prediction',
+                                                          'rejected'):
                 continue
             aid = a.get('id')
             if aid is not None and aid != prev.get('id'):
@@ -9607,6 +9624,14 @@ class MADMainWindow(QMainWindow):
                 n_add += 1
             except Exception:
                 continue
+        # Examples it kept but changed the kind of (Reject, and Accept on a
+        # rejected call).
+        from fnt.usv.usv_detector.fnt_mask_store import td_set_kind
+        for (path, ex_id), kind in (snap.get('kinds') or {}).items():
+            try:
+                td_set_kind(path, ex_id, kind)
+            except Exception as e:
+                self._log(f"Undo: could not set {ex_id} back to {kind}: {e}")
         return (n_del, n_add)
 
     def _undo_review_action(self):
@@ -9619,6 +9644,8 @@ class MADMainWindow(QMainWindow):
             self.status_bar.showMessage(
                 "Finish the shape edit (Enter) or cancel it (Esc) first — "
                 "U takes back the last stroke")
+            return
+        if not self._file_ready():
             return
         if not self._undo_stack:
             self.status_bar.showMessage("Nothing to undo")
@@ -10833,6 +10860,8 @@ class MADMainWindow(QMainWindow):
             self._accept_current_pred(fragment=True)
 
     def _accept_current_pred(self, _checked=False, fragment: bool = False):
+        if not self._file_ready():
+            return
         if not fragment and self._apply_to_box_selection('accept'):
             return
         sel = self._current_review_ann_idx()
@@ -10889,6 +10918,8 @@ class MADMainWindow(QMainWindow):
             mark("advance")
 
     def _reject_current_pred(self):
+        if not self._file_ready():
+            return
         if self._apply_to_box_selection('reject'):
             return
         sel = self._current_review_ann_idx()
@@ -10911,6 +10942,7 @@ class MADMainWindow(QMainWindow):
         # example so it trains as a hard negative instead of a call, keeping the
         # mask so the decision stays reversible.
         demoted = False
+        errors = len(self._store_write_errors)
         if st in (None, 'accepted'):
             demoted = self._demote_training_example(ann)
         # Reject is a *recorded* decision: keep the mask visible (red, labeled
@@ -10918,6 +10950,13 @@ class MADMainWindow(QMainWindow):
         self._write_pred_csv_status(ann, 'rejected')
         if not demoted:
             self._save_rejection_negative(ann)
+        if len(self._store_write_errors) > errors:
+            # Not saved (the reason is already on screen): leave the call as
+            # it was rather than show a decision the file does not hold.
+            why = self._store_write_errors[-1][2]
+            self._undo_review_action()
+            self.status_bar.showMessage(f"Reject was not saved: {why}", 15000)
+            return
         ann['status'] = 'rejected'
         self.spectrogram._rebuild_confirmed_mask()
         self.spectrogram.update()
@@ -10974,6 +11013,7 @@ class MADMainWindow(QMainWindow):
         for path in self._example_store_paths():
             for aid in ids:
                 try:
+                    self._remember_undo_kind(path, aid)
                     hit = td_set_kind(path, aid, kind) or hit
                 except Exception:
                     pass
@@ -11648,6 +11688,8 @@ class MADMainWindow(QMainWindow):
         self.status_bar.showMessage(f"Accepted prediction as '{cls_name}'")
 
     def _accept_all_preds(self):
+        if not self._file_ready():
+            return
         preds = self._pred_indices()
         if not preds:
             return
@@ -11668,7 +11710,10 @@ class MADMainWindow(QMainWindow):
             comp = (ann['f0'], ann['f1'], ann['t0'], ann['t1'], ann['mask'])
             try:
                 ex_id = self._save_component_example(
-                    cls_name, comp, blob_id=ann.get('blob_id'))
+                    cls_name, comp, blob_id=ann.get('blob_id'),
+                    score=ann.get('score'),
+                    provenance=ann.get('provenance'))
+                self._keep_harmonic(ann, ex_id)
                 ann['status'] = 'accepted'
                 ann['id'] = ex_id
                 done.append(ann)
@@ -11694,7 +11739,13 @@ class MADMainWindow(QMainWindow):
         from a keyboard one afterward.
         """
         sg = self.spectrogram
-        if not marks:
+        if not marks or not self._file_ready():
+            return 0
+        if self.audio_data is None:
+            # A decision is saved with the piece of spectrogram it is about,
+            # so there is nothing to save it to without the audio.
+            self.status_bar.showMessage(
+                "The recording is not open, so these decisions cannot be saved")
             return 0
         by_id = {a.get('id'): a for a in sg.annotations}
         to_accept = [by_id[i] for i, v in marks.items()
@@ -11714,31 +11765,25 @@ class MADMainWindow(QMainWindow):
 
         n_acc = 0
         if to_accept:
-            if self.audio_data is None:
-                # No audio loaded, so there is no spectrogram to carve a patch
-                # out of — record the decision now; the label is minted the next
-                # time the file is opened and accepted from the reviewer.
-                self._batch_write_pred_csv_status(to_accept, 'accepted')
-                for ann in to_accept:
-                    ann['status'] = 'accepted'
-                n_acc = len(to_accept)
-            else:
-                cls_name = ((self._project.last_class if self._project
-                             else self._session_last_class) or 'USV')
-                done = []
-                for ann in to_accept:
-                    comp = (ann['f0'], ann['f1'], ann['t0'], ann['t1'],
-                            ann['mask'])
-                    try:
-                        ex_id = self._save_component_example(
-                            cls_name, comp, blob_id=ann.get('blob_id'))
-                    except Exception:
-                        continue
-                    ann['status'] = 'accepted'
-                    ann['id'] = ex_id
-                    done.append(ann)
-                self._batch_write_pred_csv_status(done, 'accepted')
-                n_acc = len(done)
+            cls_name = ((self._project.last_class if self._project
+                         else self._session_last_class) or 'USV')
+            done = []
+            for ann in to_accept:
+                comp = (ann['f0'], ann['f1'], ann['t0'], ann['t1'],
+                        ann['mask'])
+                try:
+                    ex_id = self._save_component_example(
+                        cls_name, comp, blob_id=ann.get('blob_id'),
+                        score=ann.get('score'),
+                        provenance=ann.get('provenance'))
+                except Exception:
+                    continue
+                self._keep_harmonic(ann, ex_id)
+                ann['status'] = 'accepted'
+                ann['id'] = ex_id
+                done.append(ann)
+            self._batch_write_pred_csv_status(done, 'accepted')
+            n_acc = len(done)
 
         sg._rebuild_confirmed_mask()
         sg.update()
@@ -12739,10 +12784,25 @@ class MADMainWindow(QMainWindow):
         """
         if self._project is None:
             return True
-        from fnt.usv.usv_detector.mad_examples import rebuild_training_store
+        from fnt.usv.usv_detector.mad_examples import (
+            MissingRecordings, rebuild_training_store)
+        wavs = self._training_source_paths()
         try:
-            n = rebuild_training_store(self._project.training_data_dir,
-                                       self._training_source_paths())
+            try:
+                n = rebuild_training_store(
+                    self._project.training_data_dir, wavs)
+            except MissingRecordings as e:
+                self._log(f"Training: {e}")
+                if QMessageBox.question(
+                        self, "Recordings not found",
+                        f"{e}\n\nIf they are on a network or external drive, "
+                        "choose No, connect it and train again.\n\n"
+                        "Train without them?",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.No) != QMessageBox.Yes:
+                    return False
+                n = rebuild_training_store(
+                    self._project.training_data_dir, wavs, allow_missing=True)
         except Exception as e:
             self._log(f"Training store rebuild FAILED — {e}")
             QMessageBox.critical(
@@ -17001,6 +17061,28 @@ class MADMainWindow(QMainWindow):
             + (f"\n\n{still} still missing — run this again and point at "
                "another location." if still else ""))
 
+    def _pack_destination(self, rdir: str, path: str, taken: set) -> str:
+        """Where Pack Project puts a recording: ``recordings/<name>``, or in a
+        sub-folder named after its own folder when that name is taken.
+
+        Recorders give files of different days or channels the same name, and
+        the second one used to overwrite the first, labels included. The file
+        name itself has to stay: the labels in the .mad are tied to it.
+        """
+        from fnt.usv.usv_detector.mad_registry import file_fingerprint
+        name = os.path.basename(path)
+        folder = os.path.basename(os.path.dirname(path)) or "recordings"
+        tries = [rdir, os.path.join(rdir, folder)]
+        tries += [os.path.join(rdir, f"{folder}_{n}") for n in range(2, 1000)]
+        for d in tries:
+            dest = os.path.join(d, name)
+            if self._path_key(dest) in taken:
+                continue
+            if (not os.path.exists(dest)
+                    or file_fingerprint(dest) == file_fingerprint(path)):
+                return dest
+        raise RuntimeError(f"no free name for {name} in {rdir}")
+
     def _pack_project(self):
         """Copy every referenced recording into the project (recordings/).
 
@@ -17035,11 +17117,15 @@ class MADMainWindow(QMainWindow):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         packed = 0
         try:
+            taken = {self._path_key(e.path) for e in entries
+                     if e.embedded}
             for e in outside:
-                dest = os.path.join(rdir, e.basename)
+                dest = self._pack_destination(rdir, e.path, taken)
+                taken.add(self._path_key(dest))
                 try:
                     if os.path.normcase(os.path.abspath(dest)) != \
                             os.path.normcase(os.path.abspath(e.path)):
+                        os.makedirs(os.path.dirname(dest), exist_ok=True)
                         shutil.copy2(e.path, dest)
                         for src_side, dst_side in (
                             (pred_csv_sibling_path(e.path),
@@ -18321,22 +18407,30 @@ class MADMainWindow(QMainWindow):
             self._update_file_list_counts()
 
     def _load_confirmed_annotations(self, wav_path, grid):
-        """Confirmed (human-labeled) annotations for ``wav_path`` — from the
-        project store (by source wav) plus the per-wav h5 sibling — de-duped by
-        id."""
+        """Confirmed (human-labeled) annotations for ``wav_path``.
+
+        From the recording's own ``.mad``, plus any the project's store holds
+        that the ``.mad`` has never heard of. The project's store is a copy
+        rebuilt at training time: read first, it brought back a call's shape
+        from before an edit, and calls since rejected."""
         from fnt.usv.usv_detector.mad_examples import iter_file_annotations
         wav_name = os.path.basename(wav_path)
-        anns = []
+        from fnt.usv.usv_detector.fnt_mask_store import (
+            masks_sibling_path, td_list_ids)
+        anns, known = [], set()
+        try:
+            known = set(td_list_ids(masks_sibling_path(wav_path)))
+            anns = self._load_sibling_h5_annotations(wav_path, grid)
+        except Exception as e:
+            self._log(f"Could not read the labels of {wav_name}: {e}")
         if self._project is not None:
             try:
-                anns = list(iter_file_annotations(
-                    self._project.training_data_dir, wav_name, grid))
+                anns.extend(
+                    a for a in iter_file_annotations(
+                        self._project.training_data_dir, wav_name, grid)
+                    if str(a.get('id')) not in known)
             except Exception:
-                anns = []
-        try:
-            anns.extend(self._load_sibling_h5_annotations(wav_path, grid))
-        except Exception:
-            pass
+                pass
         seen, uniq = set(), []
         for a in anns:
             aid = a.get('id')
@@ -18708,6 +18802,8 @@ class MADMainWindow(QMainWindow):
         """Enter — confirm the pending mask (manual or SAM): ask for a class,
         save it as a self-contained training example, then merge it into the
         confirmed buffer."""
+        if not self._file_ready():
+            return
         sg = self.spectrogram
         if sg.is_joint_editing():
             # A stroke that reaches none of the calls is a bridge that fell
@@ -18919,12 +19015,16 @@ class MADMainWindow(QMainWindow):
             return None
         comp = (ann['f0'], ann['f1'], ann['t0'], ann['t1'], mask)
         try:
-            return self._save_component_example(
+            ex_id = self._save_component_example(
                 ann.get('category') or 'USV', comp, blob_id=blob_id,
                 kind='negative')
         except Exception as e:
             self._log(f"Could not store hard negative: {e}")
             return None
+        if ex_id and self._undo_stack and not getattr(self, '_in_undo', False):
+            # New with this rejection, so undoing it removes it.
+            self._undo_stack[-1].setdefault('minted_ids', set()).add(str(ex_id))
+        return ex_id
 
     def _drop_rejection_negative(self, ann_or_blob_id) -> None:
         """Remove the hard negative harvested from a detection's rejection.
@@ -19241,22 +19341,11 @@ class MADMainWindow(QMainWindow):
             self._refresh_pending_status()
             self._log("Undo: removed last pending mask")
             return
-        if sg.is_editing():
-            # Nothing painted left to take back. Falling through removed the
-            # last call in the list -- one not being edited (2026-11-09).
-            self.status_bar.showMessage("No stroke to take back")
-            return
-        if sg.annotations:
-            ann = sg.remove_annotation(len(sg.annotations) - 1)
-            if ann and self._project is not None:
-                from fnt.usv.usv_detector.mad_examples import delete_example
-                try:
-                    delete_example(self._project.training_data_dir, ann['id'])
-                except Exception:
-                    pass
-            self._refresh_annotation_list()
-            self.status_bar.showMessage("Removed last annotation")
-            self._log("Undo: removed last accepted detection")
+        # Nothing painted left to take back. U used to go on and remove the
+        # last call in the list: from the screen only, so it was back when the
+        # recording was opened again.
+        self.status_bar.showMessage(
+            "No stroke to take back — Ctrl+Z undoes the last decision")
 
     # ------------------------------------------------------------------
     # Harmonics
@@ -19584,6 +19673,8 @@ class MADMainWindow(QMainWindow):
         eid = (ann or {}).get('id')
         if not eid or not self._is_notable(ann):
             return False
+        if not self._file_ready():
+            return False
         updates = {}
         if note is not None:
             updates['note'] = str(note)
@@ -19594,14 +19685,18 @@ class MADMainWindow(QMainWindow):
         if not updates:
             return False
         wav = self._active_review_wav_path()
-        wrote = False
+        # Every store that holds the call, the recording's own .mad last: it
+        # is the record, and the project's store only a copy rebuilt from it.
+        # Stopping at the first one that took the note left it in the copy
+        # alone, and the next training run wiped it.
+        wrote = failed = False
         for store in self._example_store_paths(wav):
             try:
-                if td_update_meta(store, str(eid), updates):
-                    wrote = True
-                    break
+                wrote = td_update_meta(store, str(eid), updates) or wrote
+                failed = False
             except Exception:
-                continue
+                failed = True
+        wrote = wrote and not failed
         if wrote:
             if note is not None:
                 ann['note'] = str(note)
@@ -19956,13 +20051,18 @@ class MADMainWindow(QMainWindow):
                 "⚠ Save failed — see the status bar")
         except Exception:
             pass
-        # One dialog per run of failures, not one per call: a locked file fails
-        # every write until it is released, and 200 modal dialogs help nobody.
-        if locked and len(self._store_write_errors) == 1:
+        # One dialog a minute, not one per call: a locked file fails every write
+        # until it is released, and 200 modal dialogs help nobody. Not one per
+        # session either: the next failure, an hour later, went unseen.
+        now = time.time()
+        first = now - getattr(self, '_store_warned_at', 0.0) > 60.0
+        if first:
+            self._store_warned_at = now
             try:
                 QMessageBox.warning(self, "Could not save", msg)
             except Exception:
                 pass
+            self._store_warned_at = time.time()
 
     def _wait_for_audio_load(self, timeout_ms: int = 15000) -> bool:
         """Block until the loaded file is USABLE (tests, and shutdown).
@@ -20253,6 +20353,8 @@ class MADMainWindow(QMainWindow):
         advances (there's no review cursor on it)."""
         if self._focus_is_edit():
             return
+        if not self._file_ready():
+            return
         if self._apply_to_box_selection('delete'):
             return
         sel = self.spectrogram._selected_ann_idx
@@ -20315,6 +20417,25 @@ class MADMainWindow(QMainWindow):
             if not self._pred_indices():
                 self._maybe_prompt_next_file()
 
+    def _file_ready(self) -> bool:
+        """False while the recording picked in the list is still opening.
+
+        The list moves to the new recording at once, but the calls on the
+        canvas stay the old one's until the new audio, spectrogram and labels
+        are in. A decision made in between was written into the new
+        recording's .mad: the old file's call, under the wrong name.
+        """
+        cur = self._active_wav_path()
+        loaded = getattr(self, '_loaded_wav_path', None)
+        if (getattr(self, '_loading_path', None) is None
+                and (loaded is None or cur is None
+                     or self._path_key(loaded) == self._path_key(cur))):
+            return True
+        self.status_bar.showMessage(
+            "Still opening the recording — nothing was changed. "
+            "Try again in a moment.", 4000)
+        return False
+
     def _active_review_wav_path(self) -> Optional[str]:
         """The wav whose sibling stores hold the currently-reviewed detections —
         the file owning the preview."""
@@ -20367,6 +20488,32 @@ class MADMainWindow(QMainWindow):
         if refresh:  # bulk callers refresh once at the end instead
             self._refresh_annotation_list()
 
+    @staticmethod
+    def _carried_meta(*anns) -> dict:
+        """What the store says about a call besides its shape: where it came
+        from, its note and its tags. A new shape is saved as a new record, so
+        these have to be handed on or they were lost from the file while still
+        showing on screen. Several calls (a merge) join their notes and tags;
+        the merged call is whole, so the fragment tag goes."""
+        out = {}
+        notes, tags = [], set()
+        for a in anns:
+            for k, v in (a.get('provenance') or {}).items():
+                out.setdefault(k, v)
+            note = str(a.get('note') or '').strip()
+            if note and note not in notes:
+                notes.append(note)
+            tags |= set(a.get('tags') or [])
+        if len(anns) > 1:
+            tags.discard(FRAGMENT_TAG)
+        elif anns and anns[0].get('fragment_group'):
+            out['fragment_group'] = str(anns[0]['fragment_group'])
+        if notes:
+            out['note'] = '; '.join(notes)
+        if tags:
+            out['tags'] = sorted(tags)
+        return out
+
     def _on_annotation_edit_finished(self, ann_idx):
         sg = self.spectrogram
         if (self.audio_data is None or self._active_wav_path() is None or
@@ -20388,7 +20535,8 @@ class MADMainWindow(QMainWindow):
             new_id = self._save_component_example(
                 ann.get('category') or 'USV', comp,
                 blob_id=bid if is_detection else None,
-                score=ann.get('score'), provenance=ann.get('provenance'))
+                score=ann.get('score'), provenance=self._carried_meta(ann))
+            self._keep_harmonic(ann, new_id)
         except Exception:
             return
         if old_id and old_id != new_id:
@@ -20534,6 +20682,8 @@ class MADMainWindow(QMainWindow):
         back. The new shapes are all in the list before any save too, so each
         saved patch records the final layout as its neighbours.
         """
+        if not self._file_ready():
+            return None
         sg = self.spectrogram
         default = ((self._project.last_class if self._project
                     else self._session_last_class) or 'USV')
@@ -20632,7 +20782,8 @@ class MADMainWindow(QMainWindow):
                 new_id = self._save_component_example(
                     a.get('category') or 'USV', e['shape'],
                     blob_id=e['bid'] if e['is_det'] else None,
-                    score=a.get('score'), provenance=a.get('provenance'))
+                    score=a.get('score'), provenance=self._carried_meta(a))
+                self._keep_harmonic(a, new_id)
                 if snap is not None:
                     snap.setdefault('minted_ids', set()).add(str(new_id))
                 a['id'] = new_id
@@ -20642,11 +20793,19 @@ class MADMainWindow(QMainWindow):
                 done[e['old_id']] = new_id
             for p in plans:
                 ann, keep = p['ann'], p['keep']
+                meta = self._carried_meta(
+                    *([keep] if keep else []),
+                    *(a for a in p['members'] if a is not keep))
+                for k in ('note', 'tags'):
+                    if meta.get(k):
+                        ann[k] = meta[k]
                 new_id = self._save_component_example(
                     p['category'], p['shape'],
                     blob_id=keep.get('blob_id') if keep else None,
                     score=keep.get('score') if keep else None,
-                    provenance=keep.get('provenance') if keep else None)
+                    provenance=meta)
+                if keep is not None:
+                    self._keep_harmonic(keep, new_id)
                 if snap is not None:
                     snap.setdefault('minted_ids', set()).add(str(new_id))
                 ann['id'] = new_id
@@ -21922,7 +22081,8 @@ class MADMainWindow(QMainWindow):
                 "No trained model selected — train or load a model first")
             return
         self._log_model_info_for_q(model, threshold=0.5, min_blob=8)
-        if self._active_wav_path() is None:
+        wav_path = self._active_wav_path()
+        if wav_path is None or not self._file_ready():
             return
         sg = self.spectrogram
         if sg.audio_data is None or sg.sample_rate is None:
@@ -21936,6 +22096,8 @@ class MADMainWindow(QMainWindow):
             return
         audio_seg = sg.audio_data[s0:s1].copy()
 
+        from fnt.usv.usv_detector.mad_inference import model_label
+        label = model_label(model)
         sg._infer_loading = True
         sg._infer_progress = 0.0
         sg.update()
@@ -21966,7 +22128,13 @@ class MADMainWindow(QMainWindow):
             self.btn_quick_infer.setEnabled(True)
             prob = worker.prob_mask
             frame_off = worker.frame_offset
-            self._apply_view_inference_results(rows, vs, ve, prob, frame_off)
+            if (self._active_wav_path() != wav_path
+                    or not self._file_ready()):
+                self._log("Quick inference: another recording was opened "
+                          "meanwhile, so its result was dropped")
+                return
+            self._apply_view_inference_results(
+                rows, vs, ve, prob, frame_off, model_name=label)
 
         def on_error(msg):
             sg._infer_loading = False
@@ -21982,7 +22150,8 @@ class MADMainWindow(QMainWindow):
         worker.start()
 
     def _apply_view_inference_results(self, rows, view_start, view_end,
-                                      prob_mask=None, frame_offset=0):
+                                      prob_mask=None, frame_offset=0,
+                                      model_name=None):
         """Turn view-inference blob rows into prediction annotations with
         pixel-level masks extracted from the probability map."""
         sg = self.spectrogram
@@ -22005,12 +22174,24 @@ class MADMainWindow(QMainWindow):
         t_org = self._frame_time_origin_s()
         t0_view = int(round((view_start - t_org) / dt))
         t1_view = int(round((view_end - t_org) / dt))
-        sg.annotations = [
-            a for a in sg.annotations
-            if a.get('status') != 'prediction'
-            or a['t1'] <= t0_view or a['t0'] >= t1_view
-        ]
+        replaced = [a for a in sg.annotations
+                    if a.get('status') == 'prediction'
+                    and a['t1'] > t0_view and a['t0'] < t1_view]
+        gone = {id(a) for a in replaced}
+        sg.annotations = [a for a in sg.annotations if id(a) not in gone]
 
+        # Number the new detections above every id the recording's store uses,
+        # crops and past decisions alike (as a full run does).
+        from fnt.usv.usv_detector.fnt_mask_store import (
+            list_pred_ids, masks_sibling_path)
+        from fnt.usv.usv_detector.mad_inference import stored_decision_ids
+        h5 = masks_sibling_path(wav_path)
+        next_id = 1 + max(
+            [int(k) for k in list_pred_ids(h5) if str(k).isdigit()]
+            + list(stored_decision_ids(wav_path))
+            + [a['blob_id'] for a in sg.annotations
+               if isinstance(a.get('blob_id'), int)], default=-1)
+        model_name = str(model_name or '')
         n_added = 0
         new_crops = []  # small per-blob masks to persist (NOT the full grid)
         # Detections whose real per-pixel mask could not be recovered.
@@ -22055,41 +22236,38 @@ class MADMainWindow(QMainWindow):
                 'status': 'prediction',
                 'source_wav': wav_name,
                 'score': r.get('score', 0),
+                'blob_id': next_id,
+                'provenance': {'model_name': model_name,
+                               'threshold': threshold,
+                               'min_blob_pixels': 8},
             })
-            new_crops.append({'mask': blob_region, 'f_off': f0, 't_off': t0})
+            new_crops.append({'blob_id': next_id, 'mask': blob_region,
+                              'f_off': f0, 't_off': t0,
+                              'score': r.get('score'),
+                              'class': sg.annotations[-1]['category'],
+                              'model_name': model_name,
+                              'threshold': threshold, 'min_blob_pixels': 8})
+            next_id += 1
             n_added += 1
 
-        # Persist the small per-blob crops (merging with any outside this view),
-        # not the multi-GB probability grid. A legacy /prob grid, if present, is
-        # dropped here so the file is fully on the fast crop path.
+        # Save the new crops, and drop the ones they replace. Only those: this
+        # used to rewrite every crop of the recording from its mask alone, which
+        # took the score, model, harmonics and join record off all the rest.
         try:
             from fnt.usv.usv_detector.fnt_mask_store import (
-                masks_sibling_path, read_all_pred_masks, write_pred_masks,
-                set_grid_attrs, delete_prob,
-            )
-            h5 = masks_sibling_path(wav_path)
-            kept = []
-            for bid, c in read_all_pred_masks(h5).items():
-                cw = c['mask'].shape[1]
-                if c['t_off'] + cw <= t0_view or c['t_off'] >= t1_view:
-                    kept.append({'blob_id': bid, 'mask': c['mask'],
-                                 'f_off': c['f_off'], 't_off': c['t_off']})
-            next_id = 1 + max(
-                [int(k['blob_id']) for k in kept
-                 if str(k['blob_id']).isdigit()] or [-1])
-            for nc in new_crops:
-                kept.append({'blob_id': next_id, **nc})
-                next_id += 1
-            n_freq = sp['nfft'] // 2 + 1
-            n_time = sg.n_time_frames or 0
+                delete_pred_masks, delete_prob, set_grid_attrs,
+                write_pred_mask_subset)
             set_grid_attrs(h5, sample_rate=self.sample_rate,
                            nperseg=sp['nperseg'], noverlap=sp['noverlap'],
-                           nfft=sp['nfft'], n_freq_bins=n_freq,
-                           n_time_frames=n_time)
-            write_pred_masks(h5, kept)
+                           nfft=sp['nfft'], n_freq_bins=sp['nfft'] // 2 + 1,
+                           n_time_frames=sg.n_time_frames or 0)
+            delete_pred_masks(h5, [a['blob_id'] for a in replaced
+                                   if a.get('blob_id') is not None])
+            write_pred_mask_subset(h5, new_crops)
             delete_prob(h5)
-        except Exception:
-            pass
+        except Exception as e:
+            self._log(f"Quick inference: detections are on screen but could "
+                      f"not be saved: {e}")
         if n_unmasked:
             # Said out loud, because the alternative used to be a silent
             # fabricated rectangle. Re-running inference over the view
@@ -22885,7 +23063,40 @@ class MADMainWindow(QMainWindow):
     # ==================================================================
     # Close
     # ==================================================================
+    def _finish_inference_before_close(self) -> bool:
+        """Let a running inference finish the recording it is on.
+
+        Closing used to give it three seconds and then kill the thread, which
+        could be in the middle of writing a .mad. Returns False if the user
+        would rather keep the window open.
+        """
+        worker = getattr(self, '_infer_worker', None)
+        try:
+            running = worker is not None and worker.isRunning()
+        except RuntimeError:                  # already deleted by Qt
+            running = False
+        if not running:
+            return True
+        if QMessageBox.question(
+                self, "Inference is running",
+                "Stop the run and close?\n\nThe recording it is on is "
+                "finished first. The same run started again later picks up "
+                "where this one stopped.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No) != QMessageBox.Yes:
+            return False
+        worker.request_stop()
+        self.status_bar.showMessage(
+            "Closing once the current recording is saved…")
+        while worker.isRunning():
+            QApplication.processEvents()
+            worker.wait(50)
+        return True
+
     def closeEvent(self, event):
+        if not self._finish_inference_before_close():
+            event.ignore()
+            return
         try:
             self._settings.setValue(
                 SPLITTER_STATE_KEY, self.splitter.saveState())

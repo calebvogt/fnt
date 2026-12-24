@@ -174,6 +174,19 @@ class RunSettings:
         return True
 
 
+def _run_attrs_match(run: Dict, settings: RunSettings,
+                     merge_only: bool = False) -> bool:
+    """Does the run stamped on a store have these settings? False when the
+    stamp does not say."""
+    merged = run.get("last_infer_merge")
+    if merged is None or bool(int(merged)) != bool(settings.merge_consecutive):
+        return False
+    return merge_only or settings.matches_row({
+        "model_name": run.get("last_infer_model", ""),
+        "threshold": run.get("last_infer_threshold", -1),
+        "min_blob_pixels": run.get("last_infer_min_blob", -1)})
+
+
 def file_already_done(wav_path: str, settings: RunSettings) -> bool:
     """True when ``wav_path``'s store already holds predictions from this model
     at these settings.
@@ -184,12 +197,11 @@ def file_already_done(wav_path: str, settings: RunSettings) -> bool:
     decompressed — so answering this for a few thousand previously-analysed
     recordings stays a metadata scan.
 
-    A file with *no* prediction crops is treated as done when the store exists
-    and its grid was written by a run: a recording containing zero calls is a
+    A file with *no* prediction crops is done when the run that wrote the store
+    says it was run with these settings: a recording containing zero calls is a
     legitimate result, and re-running it every time would defeat resuming on
-    exactly the quiet files that dominate 24/7 recordings. That empty case
-    falls back to the run manifest, which records zero-detection files
-    explicitly.
+    exactly the quiet files that dominate 24/7 recordings. A store too old to
+    say falls back to the run manifest, which records zero-detection files.
 
     A legacy CSV is still honoured for recordings analysed before the store
     carried provenance, so resuming an old run does not redo everything.
@@ -210,12 +222,9 @@ def file_already_done(wav_path: str, settings: RunSettings) -> bool:
             # of the first 10 mad_v5_VC recordings) and split nothing. A store
             # that cannot say is redone: skipping work never done is the worse
             # failure.
-            merged = get_infer_run_attrs(h5_path).get("last_infer_merge")
-            if merged is None:
-                return False
-            return bool(int(merged)) == bool(settings.merge_consecutive)
-        # No crops at all: nothing to attest, leave it to the manifest.
-        return False
+            return _run_attrs_match(get_infer_run_attrs(h5_path), settings,
+                                    merge_only=True)
+        return _run_attrs_match(get_infer_run_attrs(h5_path), settings)
 
     # --- legacy: recordings whose predictions predate provenance in the store
     csv_path = pred_csv_sibling_path(wav_path)
@@ -252,10 +261,13 @@ def completed_by_settings(roots, settings: RunSettings) -> set:
     Runs whose ``run_info`` does not attest to these exact settings are ignored
     (see :meth:`RunSettings.matches_info`), so an unverifiable manifest can only
     ever cost a redo, never a wrongly skipped file.
+
+    The *last* run over a file decides. A file finished with model A and then
+    run again with model B holds B's detections, so it is not done for A.
     """
     if isinstance(roots, (str, bytes)):
         roots = [roots]
-    out: set = set()
+    last: Dict[str, tuple] = {}         # path -> (run name, these settings?)
     seen_dirs: set = set()
     for root in roots:
         if not root or not os.path.isdir(root):
@@ -266,11 +278,13 @@ def completed_by_settings(roots, settings: RunSettings) -> set:
                 continue
             seen_dirs.add(key)
             m = RunManifest(run_dir)
-            if not settings.matches_info(m.read_info()):
-                continue
+            ours = settings.matches_info(m.read_info())
+            stamp = os.path.basename(run_dir)       # starts with date_time
             for path in m.completed_paths():
-                out.add(os.path.normcase(os.path.abspath(path)))
-    return out
+                p = os.path.normcase(os.path.abspath(path))
+                if p not in last or stamp >= last[p][0]:
+                    last[p] = (stamp, ours)
+    return {p for p, (_stamp, ours) in last.items() if ours}
 
 
 def partition_done(wav_paths: Iterable[str], settings: RunSettings,

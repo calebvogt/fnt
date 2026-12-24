@@ -1234,14 +1234,11 @@ def delete_pred_mask(h5_path: str, blob_id) -> None:
     _require_h5()
     if not os.path.isfile(h5_path):
         return
-    try:
-        with h5py.File(h5_path, "a") as f:
-            for g in (PRED_GROUP, PRED_SPEC_GROUP, PRED_RIDGE_GROUP):
-                grp = f.get(g)
-                if grp is not None and str(blob_id) in grp:
-                    del grp[str(blob_id)]
-    except Exception:
-        pass
+    with h5py.File(h5_path, "a") as f:
+        for g in (PRED_GROUP, PRED_SPEC_GROUP, PRED_RIDGE_GROUP):
+            grp = f.get(g)
+            if grp is not None and str(blob_id) in grp:
+                del grp[str(blob_id)]
 
 
 @_reporting_write
@@ -1254,23 +1251,20 @@ def delete_pred_masks(h5_path: str, blob_ids) -> None:
     want = {str(b) for b in blob_ids}
     if not want:
         return
-    try:
-        with h5py.File(h5_path, "a") as f:
-            grp = f.get(PRED_GROUP)
-            if grp is None:
-                return
-            for key in list(grp.keys()):
-                if key in want:
-                    del grp[key]
-            for g in (PRED_SPEC_GROUP, PRED_RIDGE_GROUP):
-                sgrp = f.get(g)
-                if sgrp is not None:
-                    for key in list(sgrp.keys()):
-                        if key in want:
-                            del sgrp[key]
-            f.attrs["n_pred_blobs"] = int(len(grp))
-    except Exception:
-        pass
+    with h5py.File(h5_path, "a") as f:
+        grp = f.get(PRED_GROUP)
+        if grp is None:
+            return
+        for key in list(grp.keys()):
+            if key in want:
+                del grp[key]
+        for g in (PRED_SPEC_GROUP, PRED_RIDGE_GROUP):
+            sgrp = f.get(g)
+            if sgrp is not None:
+                for key in list(sgrp.keys()):
+                    if key in want:
+                        del sgrp[key]
+        f.attrs["n_pred_blobs"] = int(len(grp))
 
 
 @_reporting_write
@@ -1815,18 +1809,32 @@ def td_set_kind(h5_path: str, example_id: str, kind: str) -> bool:
     _require_h5()
     if not os.path.isfile(h5_path) or not example_id:
         return False
+    with h5py.File(h5_path, "a") as f:
+        ex = f.get("examples")
+        if ex is None or str(example_id) not in ex:
+            return False
+        g = ex[str(example_id)]
+        meta = json.loads(g.attrs.get("meta_json", "{}"))
+        meta["kind"] = str(kind)
+        g.attrs["meta_json"] = json.dumps(meta)
+        return True
+
+
+def td_get_kind(h5_path: str, example_id: str) -> Optional[str]:
+    """One stored example's kind (see :func:`example_kind`), or None if this
+    store does not hold it."""
+    _require_h5()
+    if not os.path.isfile(h5_path) or not example_id:
+        return None
     try:
-        with h5py.File(h5_path, "a") as f:
+        with h5py.File(h5_path, "r") as f:
             ex = f.get("examples")
             if ex is None or str(example_id) not in ex:
-                return False
-            g = ex[str(example_id)]
-            meta = json.loads(g.attrs.get("meta_json", "{}"))
-            meta["kind"] = str(kind)
-            g.attrs["meta_json"] = json.dumps(meta)
-            return True
+                return None
+            return example_kind(json.loads(
+                ex[str(example_id)].attrs.get("meta_json", "{}")))
     except Exception:
-        return False
+        return None
 
 
 @_reporting_write
