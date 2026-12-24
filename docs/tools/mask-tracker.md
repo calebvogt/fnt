@@ -40,9 +40,12 @@ A project lives next to the video it is for:
     focus_*.txt                frame lists for --focus sessions
 ```
 
-Labels save on every action; there is no Save step to forget. Two windows open on
-the same project do not see each other's changes: close one before working in
-the other, and reopen a window after a training run has written predictions.
+Labels save on every action; there is no Save step to forget. Work on a project
+in one window at a time. If another window or a command (`predict-frames`,
+`unpack-session`) has changed `annotations.json` meanwhile, the next save asks
+whether to load that version or keep this window's; the other is kept in a copy
+beside it. **Edit Classes** renames a class without touching its masks. Removing
+a class, and **Import COCO JSON**, ask first and keep a copy of the labels.
 
 ## Labelling
 
@@ -182,7 +185,9 @@ Flat-field and CLAHE compared:
 
 **Train Model** (bottom of the Mask tab) trains on the approved frames: those
 with labelled masks or empty. Pending predictions and skipped frames are
-left out. The run opens a training window with the loss, validation mAP and
+left out. A frame with some masks accepted and some still pending trains with
+the accepted ones only, so its other animals count as background; Train Model
+says how many such frames there are. The run opens a training window with the loss, validation mAP and
 live predictions on a few validation frames.
 
 The same run from a terminal (useful for overnight runs):
@@ -289,7 +294,9 @@ Auto** takes as many as the machine allows (the smallest of physical CPU cores
 On the lab PC (RTX 4070 Ti SUPER, i9-14900K), 1080p open-field videos with
 yolo11l-seg masks ran at 23 frames/s one at a time and 88 frames/s seven at once,
 with the GPU then fully busy. **Stop** ends every worker after its current frame
-and removes the unfinished videos' output folders.
+and removes what tracking wrote for the unfinished videos; finished videos and
+the ROI Tool's drawings stay. A run that broke off (power cut, crash) is marked
+as not complete, and its video is tracked again next time.
 
 From the command line, the same run in the same window:
 
@@ -1109,7 +1116,7 @@ FNT's **ROI Tool** (`python -m fnt.sleapProcessing.sleap_roi_tool_pyqt`, or the 
 measures time, entries and distance in zones drawn on each video: for an open field, the
 tracking area, a scale bar (e.g. one floor edge, 39.5 cm) and the floor's four corners;
 the centre zone is the floor shrunk to half its area. It reads a Mask Tracker track
-(`<video>_MaskTracker/<video>_trajectories.csv`, or an older `trajectories.csv`), a SLEAP
+(`<video>_MaskTracker/trajectories.csv`), a SLEAP
 analysis CSV or a SimpleTracker CSV. Folders or videos named on the command line open
 already loaded.
 

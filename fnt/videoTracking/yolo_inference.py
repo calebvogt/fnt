@@ -44,7 +44,8 @@ class YOLOInference:
             with open(config_path) as f:
                 config = json.load(f)
             self.num_classes = config.get("num_classes", 2)
-            self.categories = config.get("categories", {})
+            from .mtt_runs import model_classes
+            self.categories = model_classes(config)
             if self._inference_size == 0:
                 self._inference_size = config.get("imgsz", 640)
             from .mtt_roi import ROI

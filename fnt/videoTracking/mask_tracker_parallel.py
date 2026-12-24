@@ -348,13 +348,14 @@ def infer_one_video(video_path: str, model_dir: str, config, cls_info=None, *,
     result["video_path"] = video_path
 
     if stop_requested is not None and stop_requested():
-        out_dir = result.get("output_dir", "")
-        if out_dir and os.path.isdir(out_dir):
-            import shutil
-            shutil.rmtree(out_dir, ignore_errors=True)
-            print(f"[MTT Inference] Removed incomplete output: {out_dir}")
-        result["stopped"] = True
-        return result
+        if not result.get("complete"):          # Stop can land just after the last frame
+            out_dir = result.get("output_dir", "")
+            if out_dir and os.path.isdir(out_dir):
+                from .mtt_runs import remove_tracking_files
+                remove_tracking_files(out_dir)
+                print(f"[MTT Inference] Removed the unfinished track: {out_dir}")
+            result["stopped"] = True
+            return result
 
     if behavior_rows:
         per_obj_first = {}

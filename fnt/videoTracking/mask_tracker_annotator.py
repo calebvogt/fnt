@@ -9,6 +9,8 @@ module is safe to import from the GUI even when those packages aren't installed.
 from __future__ import annotations
 
 import json
+import shutil
+import hashlib
 import os
 import time
 from pathlib import Path
@@ -286,10 +288,94 @@ class COCOAnnotationManager:
         self._image_id_map: Dict[str, int] = {}
         self._category_name_map: Dict[str, int] = {}
         self.auto_save_path: Optional[str] = None
+        #: Called when annotations.json was changed by another program since this
+        #: one read or wrote it. True: save over it. False: do not save (now).
+        self.on_changed_on_disk = None
+        self._on_disk: Optional[Tuple[str, Tuple[int, int], str]] = None   # path, (mtime, size), digest
 
     def _auto_save(self):
-        if self.auto_save_path:
-            self.export(self.auto_save_path)
+        if not self.auto_save_path:
+            return
+        if self._changed_on_disk():
+            kept = self._keep_copy(self.auto_save_path)
+            if self.on_changed_on_disk is not None:
+                if not self.on_changed_on_disk():
+                    return
+            else:
+                print(f"[MTT] {self.auto_save_path} was changed by another program; "
+                      f"its version is kept as {kept}", flush=True)
+        self.export(self.auto_save_path)
+
+    @staticmethod
+    def _keep_copy(path: str) -> str:
+        stem, ext = os.path.splitext(path)
+        kept = f"{stem}_before_{time.strftime('%Y%m%d_%H%M%S')}{ext}"
+        shutil.copy2(path, kept)
+        return kept
+
+    def _remember(self, path: str):
+        """``path`` on disk is what this object holds."""
+        try:
+            st = os.stat(path)
+            with open(path, "rb") as f:
+                digest = hashlib.md5(f.read()).hexdigest()
+            self._on_disk = (os.path.abspath(path), (st.st_mtime_ns, st.st_size), digest)
+        except OSError:
+            self._on_disk = None
+
+    def _changed_on_disk(self) -> bool:
+        """The file was written by something else since the last load or save here
+        (an open window, predict-frames, unpack-session). A new time stamp with
+        the same content, as network drives give, does not count."""
+        if self._on_disk is None or self._on_disk[0] != os.path.abspath(self.auto_save_path):
+            return False
+        path, stamp, digest = self._on_disk
+        try:
+            st = os.stat(path)
+            if (st.st_mtime_ns, st.st_size) == stamp:
+                return False
+            with open(path, "rb") as f:
+                same = hashlib.md5(f.read()).hexdigest() == digest
+        except OSError:
+            return False
+        if same:
+            self._on_disk = (path, (st.st_mtime_ns, st.st_size), digest)
+        return not same
+
+    def reset(self):
+        """Empty, as for a new project; nothing is saved."""
+        self.auto_save_path = None
+        self._on_disk = None
+        self.images, self.annotations, self.categories = [], [], []
+        self._image_id_map, self._category_name_map = {}, {}
+        self._next_ann_id = self._next_img_id = self._next_cat_id = 1
+
+    def category_count(self, name: str) -> int:
+        """Masks labelled as class ``name``."""
+        cid = self._category_name_map.get(name)
+        return sum(1 for a in self.annotations if a["category_id"] == cid) if cid is not None else 0
+
+    def rename_category(self, old: str, new: str) -> bool:
+        """Give a class a new name; its masks stay. False when that name is taken."""
+        if old not in self._category_name_map or new in self._category_name_map:
+            return False
+        cid = self._category_name_map.pop(old)
+        self._category_name_map[new] = cid
+        for c in self.categories:
+            if c["id"] == cid:
+                c["name"] = new
+        self._auto_save()
+        return True
+
+    def frames_part_reviewed(self) -> int:
+        """Frames with an accepted mask and predictions still to review: they
+        train, and what is not accepted yet trains as background."""
+        accepted, waiting = set(), set()
+        for a in self.annotations:
+            if a.get("rejected"):
+                continue
+            (waiting if a.get("inferred") else accepted).add(a["image_id"])
+        return len(accepted & waiting)
 
     def add_category(self, name: str) -> int:
         if name in self._category_name_map:
@@ -693,6 +779,8 @@ class COCOAnnotationManager:
                 if attempt == 9:
                     raise
                 time.sleep(0.1)
+        if self.auto_save_path and os.path.abspath(output_path) == os.path.abspath(self.auto_save_path):
+            self._remember(output_path)
 
     def load(self, json_path: str):
         with open(json_path) as f:
@@ -708,6 +796,7 @@ class COCOAnnotationManager:
         self._next_img_id = max((img["id"] for img in self.images), default=0) + 1
         self._next_ann_id = max((a["id"] for a in self.annotations), default=0) + 1
         self._next_cat_id = max((c["id"] for c in self.categories), default=0) + 1
+        self._remember(json_path)
 
     def get_stats(self) -> Dict:
         return {

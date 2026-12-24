@@ -1455,6 +1455,10 @@ def run_inference_on_video(
         if writer:
             print(f"[MTT Inference] Annotated video: {annotated_path}")
         rec.update(complete=not stopped, tracks=n_tracks)
+        if not stopped and frame_idx < 0.98 * total_frames:
+            rec["short"] = True          # the rest of the file could not be read
+            print(f"[MTT Inference] WARNING: only {frame_idx} of {total_frames} frames could be read; "
+                  "the track ends there. Video PreProcessing can repair the file.")
 
         return {
             "output_dir": output_dir,
@@ -1463,6 +1467,7 @@ def run_inference_on_video(
             "annotated_video": annotated_path if writer else None,
             "num_tracks": n_tracks,
             "total_frames": frame_idx,
+            "complete": not stopped,
         }
 
     finally:

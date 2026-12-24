@@ -29,11 +29,45 @@ def is_tracking_file(name: str) -> bool:
     return "_roi" not in name
 
 
+def model_classes(config: Dict) -> Dict[str, str]:
+    """{label number: class name} of a model's training_config.json. YOLO numbers classes by their place in the
+    project's list; models trained before 2026-12-24 stored the project's own ids, which skip a number after a class
+    was removed and then gave every later class the wrong name."""
+    cats = config.get("categories") or {}
+    if not isinstance(cats, dict) or not str(config.get("architecture", "")).startswith("yolo"):
+        return cats
+    return {str(i): name for i, name in enumerate(cats.values(), 1)}
+
+
+def remove_tracking_files(out: str) -> None:
+    """Delete what tracking wrote in an output folder (a run that was stopped); other tools' files stay, and the
+    folder with them."""
+    import shutil
+    for n in os.listdir(out):
+        if is_tracking_file(n):
+            p = os.path.join(out, n)
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+    if not os.listdir(out):
+        os.rmdir(out)
+
+
 def has_tracking_output(video: str) -> bool:
-    """The video's output folder holds a track (its trajectories, mask store or run record)."""
+    """The video's output folder holds a track (its trajectories, mask store or run record). One whose run broke
+    off (its record says it is not complete) does not count: the video is tracked again."""
     out = output_dir_for(video)
     if not os.path.isdir(out):
         return False
+    try:
+        if read_run_settings(out).get("complete") is False:
+            return False
+    except (OSError, ValueError):
+        pass                                  # no record: runs before 2026-10, or one under way
     return any(n == SETTINGS_FILE or n.endswith("trajectories.csv") or n.endswith("_tracks.h5")
                or n == "trajectories_detailed.csv" for n in os.listdir(out))
 

@@ -61,12 +61,13 @@ def _store_in(folder: str) -> Optional[str]:
 def _categories(rec: Dict, folder_csv: Optional[str]) -> Dict:
     """The model's classes ({"1": "vole"}), from its training_config.json, else read
     back from the old trajectories' object names."""
+    from .mtt_runs import model_classes
     model_dir = rec.get("model_dir") or ""
     cfg = os.path.join(model_dir, "training_config.json")
     if model_dir and os.path.isfile(cfg):
         try:
             with open(cfg, encoding="utf-8") as f:
-                cats = json.load(f).get("categories") or {}
+                cats = model_classes(json.load(f))
             if cats:
                 return cats
         except Exception:
@@ -233,7 +234,7 @@ def relink_folder(folder: str, overrides: Optional[Dict] = None, tracked_video: 
     from dataclasses import asdict
     new_rec = dict(rec)
     new_rec.update(settings=asdict(config), linker_resolved=resolved, tracks=n_tracks,
-                   create_tracked_video=bool(video_out), complete=True,
+                   create_tracked_video=bool(video_out), complete=rec.get("complete") is not False,
                    relinked={"at": datetime.now().isoformat(timespec="seconds"), "aside": aside,
                              "seconds": round(time.time() - t0, 1),
                              "previous_settings": rec.get("settings")})

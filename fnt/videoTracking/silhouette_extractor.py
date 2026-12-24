@@ -34,8 +34,8 @@ def _load_categories(model_dir: str) -> Dict[int, str]:
     if os.path.exists(config_path):
         with open(config_path) as f:
             cfg = json.load(f)
-        cats = cfg.get("categories", {})
-        return {int(k): v for k, v in cats.items()}
+        from .mtt_runs import model_classes
+        return {int(k): v for k, v in model_classes(cfg).items()}
     return {}
 
 

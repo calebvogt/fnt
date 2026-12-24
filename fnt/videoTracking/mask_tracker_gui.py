@@ -20,6 +20,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -257,8 +258,10 @@ class CategorySelectDialog(QDialog):
 # Edit Object Classes dialog
 # ======================================================================
 class EditClassesDialog(QDialog):
-    def __init__(self, categories: List[str], parent=None):
+    def __init__(self, categories: List[str], parent=None, count=None):
         super().__init__(parent)
+        self._count = count or (lambda name: 0)      # masks labelled as a class
+        self._renamed: Dict[str, str] = {}           # old name -> new name
         self.setWindowTitle("Edit Object Classes")
         self.setMinimumWidth(300)
         self.setStyleSheet(
@@ -288,9 +291,16 @@ class EditClassesDialog(QDialog):
         add_row.addWidget(btn_add)
         layout.addLayout(add_row)
 
-        btn_remove = QPushButton("Remove Selected")
+        row = QHBoxLayout()
+        btn_rename = QPushButton("Rename Selected...")
+        btn_rename.setToolTip("Give the class another name; its masks stay.")
+        btn_rename.clicked.connect(self._rename_class)
+        row.addWidget(btn_rename)
+        btn_remove = QPushButton("Remove Selected...")
+        btn_remove.setToolTip("Remove the class and every mask labelled with it.")
         btn_remove.clicked.connect(self._remove_class)
-        layout.addWidget(btn_remove)
+        row.addWidget(btn_remove)
+        layout.addLayout(row)
 
         btn_close = QPushButton("Done")
         btn_close.clicked.connect(self.accept)
@@ -313,14 +323,43 @@ class EditClassesDialog(QDialog):
         if row < 0:
             return
         name = self.class_list.item(row).text()
-        self._removed.append(name)
+        before = next((o for o, n in self._renamed.items() if n == name), name)
+        n = self._count(before)
+        if n and QMessageBox.warning(
+                self, "Remove Class",
+                f"Remove the class '{name}' and its {n} mask(s) from the project?\n\n"
+                "To give it another name, use Rename. The masks are kept in a copy of "
+                "annotations.json beside it.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self._renamed.pop(before, None)
+        self._removed.append(before)
         self.class_list.takeItem(row)
+
+    def _rename_class(self):
+        row = self.class_list.currentRow()
+        if row < 0:
+            return
+        name = self.class_list.item(row).text()
+        new, ok = QInputDialog.getText(self, "Rename Class", f"New name for '{name}':", text=name)
+        new = new.strip()
+        if not ok or not new or new == name:
+            return
+        if new in self.get_categories():
+            QMessageBox.information(self, "Rename Class", f"There is already a class '{new}'.")
+            return
+        before = next((o for o, n in self._renamed.items() if n == name), name)
+        self._renamed[before] = new
+        self.class_list.item(row).setText(new)
 
     def get_categories(self) -> List[str]:
         return [self.class_list.item(i).text() for i in range(self.class_list.count())]
 
     def get_removed(self) -> List[str]:
         return list(self._removed)
+
+    def get_renamed(self) -> Dict[str, str]:
+        return dict(self._renamed)
 
 
 # ======================================================================
@@ -466,6 +505,14 @@ class AnnotationPreviewWidget(QWidget):
         self.update()
         if restore:
             self.edit_cancelled_restore.emit(restore)
+
+    def leave_frame(self):
+        """Before another frame, tab or project is shown: pending objects are
+        dropped, and a saved mask being edited goes back as it was."""
+        if any(o.get("origin") for o in self._ai_objects):
+            self.cancel_pending()
+        else:
+            self._clear_drawing()
 
     def _clear_drawing(self):
         self._drawing_active = False
@@ -3740,6 +3787,7 @@ class MaskTrackerWindow(QMainWindow):
 
         from .mask_tracker_annotator import COCOAnnotationManager
         self._coco = COCOAnnotationManager()
+        self._coco.on_changed_on_disk = self._labels_changed_on_disk
         self._categories: List[str] = []
         self._last_used_category: str = ""
 
@@ -6672,6 +6720,7 @@ class MaskTrackerWindow(QMainWindow):
             )
             return
         os.makedirs(d, exist_ok=True)
+        self._forget_project()
         self._project_dir = d
         if hasattr(self, "btn_guide"):
             self.btn_guide.set_project(d)
@@ -6686,8 +6735,6 @@ class MaskTrackerWindow(QMainWindow):
         self._output_dir = os.path.join(d, "training_frames")
         self.lbl_output_dir.setText(self._output_dir)
         self.lbl_output_dir.setStyleSheet("color: #e9eaec; font-size: 10px;")
-        self.video_paths = []
-        self._source_videos = []
         self._project_config = {
             "project_dir": d,
             "video_paths": [],
@@ -6696,10 +6743,85 @@ class MaskTrackerWindow(QMainWindow):
             "sam2_model_path": None,
         }
         self._coco.auto_save_path = os.path.join(d, "annotations", "annotations.json")
+        self._project_config["video_paths"] = list(self.video_paths)
         self._save_project_config()
         self._add_recent_project(os.path.join(d, "project_config.json"))
         self.setWindowTitle(f"{self.BASE_TITLE} — {os.path.basename(d)}")
         self.status_bar.showMessage(f"Created project: {d}")
+
+    def _labels_changed_on_disk(self) -> bool:
+        """annotations.json was written by another window or a command (predict-
+        frames, unpack-session) since this window read it. The file's version is
+        already kept in a copy. True: save this window's labels over it."""
+        if getattr(self, "_reload_waiting", False):
+            return False
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Labels Changed on Disk")
+        box.setText("Another window or command has changed this project's annotations.json since "
+                    "this window read it.\n\nReload takes the file's labels and drops the last "
+                    "action here. Keep Mine saves this window's labels over them. Either way the "
+                    "other version stays beside it as a copy.")
+        reload_btn = box.addButton("Reload", QMessageBox.AcceptRole)
+        box.addButton("Keep Mine", QMessageBox.DestructiveRole)
+        box.setDefaultButton(reload_btn)
+        box.exec_()
+        if box.clickedButton() is not reload_btn:
+            return True
+        path = self._coco.auto_save_path
+        stem, ext = os.path.splitext(path)
+        self._coco.export(f"{stem}_this_window_{time.strftime('%Y%m%d_%H%M%S')}{ext}")
+        self._reload_waiting = True         # after the action that is saving now
+        QTimer.singleShot(0, self._reload_labels)
+        return False
+
+    def _reload_labels(self):
+        self._reload_waiting = False
+        self.preview._clear_drawing()
+        self._coco.load(self._coco.auto_save_path)
+        self._categories = [c["name"] for c in self._coco.categories]
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._refresh_active_class_combo()
+        path = self._current_frame_path()
+        if path:
+            self._load_frame_annotations(path)
+            self.preview.update()
+        self._rebuild_frame_confidence()
+        self._refresh_frame_list()
+        self._update_ann_stats()
+        self.status_bar.showMessage("Labels read again from the project.", 5000)
+
+    def _forget_project(self):
+        """Drop everything that belongs to the open project before another one
+        takes its place: its labels would otherwise be written into the new
+        project, and Delete would reach the old project's files. Videos added
+        before any project was open stay, for the project made for them."""
+        self.preview.leave_frame()
+        had_project = self._project_dir is not None
+        self._stop_clip_playback()
+        if not had_project and self._coco.annotations:
+            return                          # labelled first, project made after: keep it all
+        self._coco.reset()
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._categories = []
+        self._last_used_category = ""
+        self._focus_names = None
+        self.current_frame_idx = -1
+        self._annot_in_video_mode = False
+        self._batch_clips = []
+        self.list_clip_queue.clear()
+        self._cls_in_queue_mode = False
+        self._refresh_active_class_combo()
+        if had_project:
+            self._extracted_frames = []
+            self.video_paths = []
+            self._source_videos = []
+            self._refresh_video_list(auto_select=False)
+            self.preview.clear()
+            self._refresh_frame_list()
+        self._update_ann_stats()
 
     def _open_project(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -6943,6 +7065,7 @@ class MaskTrackerWindow(QMainWindow):
     def _load_project(self, config_path: str):
         with open(config_path) as f:
             cfg = json.load(f)
+        self._forget_project()
         self._project_dir = os.path.dirname(config_path)
         if hasattr(self, "btn_guide"):
             self.btn_guide.set_project(self._project_dir)
@@ -7040,8 +7163,9 @@ class MaskTrackerWindow(QMainWindow):
         ann_dir = os.path.join(self._project_dir, "annotations")
         os.makedirs(ann_dir, exist_ok=True)
         ann_path = os.path.join(ann_dir, "annotations.json")
+        self._coco.auto_save_path = ann_path
         if self._coco.annotations:
-            self._coco.export(ann_path)
+            self._coco._auto_save()
         self.status_bar.showMessage(f"Project saved: {self._project_dir}")
 
     def _refresh_roi(self):
@@ -7134,8 +7258,9 @@ class MaskTrackerWindow(QMainWindow):
                     if (base.get(k, missing) != v
                             and self._project_config.get(k, missing) == base.get(k, missing)):
                         self._project_config[k] = v
-        with open(path, "w") as f:
+        with open(path + ".tmp", "w") as f:
             json.dump(self._project_config, f, indent=2)
+        os.replace(path + ".tmp", path)
         self._project_config_saved = copy.deepcopy(self._project_config)
 
     def _autosave_project_config(self):
@@ -7579,6 +7704,7 @@ class MaskTrackerWindow(QMainWindow):
             self._refresh_video_list(auto_select=False)
             self._autosave_project_config()
         vrow = self.video_paths.index(vpath)
+        self.preview.leave_frame()
         self._annot_in_video_mode = True
         self.frame_list.blockSignals(True)
         self.frame_list.clearSelection()
@@ -7795,7 +7921,7 @@ class MaskTrackerWindow(QMainWindow):
         to label, as Skip does in MAD. Unsaved SAM objects are dropped. The skip
         is recorded on the frame (shown in the queue): skipped frames are the
         ones the model got too wrong to fix by hand."""
-        self.preview._clear_drawing()
+        self.preview.leave_frame()
         before = self.current_frame_idx
         done = ""
         if not self._annot_in_video_mode and 0 <= before < len(self._extracted_frames):
@@ -8296,6 +8422,7 @@ class MaskTrackerWindow(QMainWindow):
         if row is None or row < 0 or row >= len(self._extracted_frames):
             return
         self._dismiss_training_viz()
+        self.preview.leave_frame()          # while the old frame is still the current one
         self.current_frame_idx = row
         self._annot_in_video_mode = False
 
@@ -8479,18 +8606,21 @@ class MaskTrackerWindow(QMainWindow):
         self.status_bar.showMessage(f"Deleted frame: {filename}")
 
     def _delete_unlabeled_frames(self):
-        """Delete all frames that have no annotations (manual or inferred)."""
+        """Delete all frames that nobody has decided about: no masks, and not
+        marked empty. An empty frame, or one whose predictions were all
+        rejected, is a label ("no animal here") and stays."""
         to_delete = []
         for idx, (_, _, fp) in enumerate(self._extracted_frames):
             filename = os.path.basename(fp)
             total, _ = self._count_annotations_for_file(filename)
-            if total == 0:
+            if (total == 0 and not self._coco.is_image_empty(filename)
+                    and not self._coco.rejected_count(filename)):
                 to_delete.append((idx, fp, filename))
 
         if not to_delete:
             QMessageBox.information(
                 self, "No Unlabeled Frames",
-                "All frames in the queue have at least one annotation.",
+                "Every frame in the queue has a mask or is marked empty.",
             )
             return
 
@@ -8773,7 +8903,7 @@ class MaskTrackerWindow(QMainWindow):
             self.preview.mode_changed.emit("AI-Assisted Mask")
         else:
             # Cancel any in-progress AI drawing
-            self.preview._clear_drawing()
+            self.preview.leave_frame()
             self.preview.drawing_mode = "navigate"
             self.lbl_mode.setText("Navigate")
             self._ai_enabled = False
@@ -9121,6 +9251,16 @@ class MaskTrackerWindow(QMainWindow):
     def _pick_class_for_pending(self) -> bool:
         """Before Enter saves pending masks: with several classes, ask which (the keypad;
         Enter keeps the active class). False leaves the masks pending."""
+        if self._annot_in_video_mode or not 0 <= self.current_frame_idx < len(self._extracted_frames):
+            self.status_bar.showMessage(
+                "This frame is not in the Training Frames Queue: press E to add it, then label it. "
+                "Nothing was saved.", 6000)
+            return False
+        if self.preview._ai_queue:
+            self.status_bar.showMessage(
+                f"SAM is still working on {len(self.preview._ai_queue)} object(s): press Enter again "
+                "when their masks show.", 5000)
+            return False
         if len(self._categories) <= 1:
             return True
         dlg = ClassPickerDialog(self._categories, self._active_category() or "", parent=self)
@@ -9255,12 +9395,22 @@ class MaskTrackerWindow(QMainWindow):
         self.status_bar.showMessage(f"Redid {op.get('label', op['type'])}", 3000)
 
     def _edit_classes(self):
-        dialog = EditClassesDialog(list(self._categories), parent=self)
+        dialog = EditClassesDialog(list(self._categories), parent=self, count=self._coco.category_count)
         if dialog.exec_() == QDialog.Accepted:
+            path = self._coco.auto_save_path
+            if path and os.path.exists(path) and any(map(self._coco.category_count, dialog.get_removed())):
+                self._coco._keep_copy(path)
             for removed in dialog.get_removed():
                 if removed in self._categories:
                     self._coco.remove_category(removed)
                     self._categories.remove(removed)
+            for old, new in dialog.get_renamed().items():
+                if old in self._categories:
+                    self._coco.rename_category(old, new)
+                    self._categories[self._categories.index(old)] = new
+            if dialog.get_renamed() or dialog.get_removed():
+                self._undo_stack.clear()        # its steps name the old classes
+                self._redo_stack.clear()
             new_cats = dialog.get_categories()
             for cat in new_cats:
                 if cat not in self._categories:
@@ -9310,7 +9460,10 @@ class MaskTrackerWindow(QMainWindow):
         self._refresh_active_class_combo()
         self.combo_active_class.setCurrentText(cat)
 
-        if self.current_frame_idx < 0:
+        if self._annot_in_video_mode or self.current_frame_idx < 0:
+            self.preview._clear_drawing()
+            self.status_bar.showMessage(
+                "Not saved: this frame is not in the Training Frames Queue (press E to add it).", 6000)
             return
 
         _, _, path = self._extracted_frames[self.current_frame_idx]
@@ -9598,7 +9751,20 @@ class MaskTrackerWindow(QMainWindow):
         )
         if not path:
             return
+        n = len(self._coco.annotations)
+        kept = ""
+        if n:
+            if QMessageBox.warning(
+                    self, "Import COCO JSON",
+                    f"Replace this project's {n} mask(s) with those of {os.path.basename(path)}?\n\n"
+                    "The present ones are kept in a copy of annotations.json beside it.",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+            own = self._coco.auto_save_path
+            if own and os.path.exists(own):
+                kept = self._coco._keep_copy(own)
         self._coco.load(path)
+        self._coco._auto_save()
         self._categories = [c["name"] for c in self._coco.categories]
         self._refresh_active_class_combo()
         self._undo_stack.clear()
@@ -9607,7 +9773,8 @@ class MaskTrackerWindow(QMainWindow):
             _, _, img_path = self._extracted_frames[self.current_frame_idx]
             self._load_frame_annotations(img_path)
         self._update_ann_stats()
-        self.status_bar.showMessage(f"Imported annotations from {path}")
+        self.status_bar.showMessage(f"Imported annotations from {path}"
+                                    + (f"; the old ones are in {os.path.basename(kept)}" if kept else ""))
 
     # ==================================================================
     # Training
@@ -9780,6 +9947,16 @@ class MaskTrackerWindow(QMainWindow):
                 "Approve some annotations first, then retrain.",
             )
             return
+
+        half = self._coco.frames_part_reviewed()
+        if half:
+            text = (f"{half} frame(s) have accepted masks and predictions still to review. They train, and "
+                    "the model learns the animals not accepted yet as background.")
+            print(f"[MTT] {text}", flush=True)
+            if not self._launched and QMessageBox.question(
+                    self, "Frames Partly Reviewed", text + "\n\nTrain anyway?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
 
         images_dir = self._output_dir or os.path.join(self._project_dir, "training_frames")
 
@@ -11000,8 +11177,8 @@ class MaskTrackerWindow(QMainWindow):
             if os.path.exists(config_path):
                 with open(config_path) as f:
                     cfg = json.load(f)
-                cats = cfg.get("categories", {})
-                self._cls_mask_categories = {int(k): v for k, v in cats.items()}
+                from .mtt_runs import model_classes
+                self._cls_mask_categories = {int(k): v for k, v in model_classes(cfg).items()}
         except Exception:
             pass
 
@@ -12297,12 +12474,16 @@ class MaskTrackerWindow(QMainWindow):
         if not positions:
             return
 
-        # Delete old clip directories
-        import shutil
-        for clip in existing:
-            clip_dir = clip.get("clip_dir")
-            if clip_dir and os.path.isdir(clip_dir):
-                shutil.rmtree(clip_dir)
+        # The old clips (and their labels) stay on disk until every new one is
+        # there: a bad model or a closed window would otherwise lose them.
+        aside = os.path.join(os.path.dirname(self._clips_base_dir()),
+                             f"clips_before_{time.strftime('%Y%m%d_%H%M%S')}")
+        os.rename(self._clips_base_dir(), aside)
+        self._reextract_aside = aside
+        self._reextract_old_clips = [dict(c, clip_dir=os.path.join(aside, os.path.basename(c["clip_dir"])))
+                                     for c in existing
+                                     if c.get("source_video") and c.get("start_frame") is not None]
+        self._reextract_unplaced = len(existing) - len(positions)
 
         # Clear queue
         self._batch_clips.clear()
@@ -12349,8 +12530,54 @@ class MaskTrackerWindow(QMainWindow):
         )
         self._batch_worker.clip_ready.connect(self._on_batch_clip_ready)
         self._batch_worker.all_done.connect(self._on_reextract_done)
-        self._batch_worker.error.connect(self._on_batch_error)
+        self._batch_worker.error.connect(self._on_reextract_error)
         self._batch_worker.start()
+
+    @staticmethod
+    def _match_clip_animals(old_dir: str, new_dir: str, old_ids: List[str]) -> Dict[str, str]:
+        """{old animal: new animal} of a clip extracted again: the pair whose masks
+        overlap most over the clip, each animal used once; under 0.3 is no match."""
+        def masks(d):
+            p = os.path.join(d, "masks.npz")
+            if not os.path.exists(p):
+                return {}
+            with np.load(p) as z:
+                return {k.replace("obj_", ""): z[k].astype(bool) for k in z.files}
+        old, new = masks(old_dir), masks(new_dir)
+        scores = []
+        for o in old_ids:
+            for n, b in new.items():
+                a = old.get(o)
+                if a is None or a.shape[1:] != b.shape[1:]:
+                    continue
+                k = min(len(a), len(b))
+                both = np.logical_and(a[:k], b[:k]).sum()
+                either = np.logical_or(a[:k], b[:k]).sum()
+                if either and both / either >= 0.3:
+                    scores.append((both / either, o, n))
+        out: Dict[str, str] = {}
+        for _s, o, n in sorted(scores, reverse=True):
+            if o not in out and n not in out.values():
+                out[o] = n
+        return out
+
+    def _on_reextract_error(self, msg):
+        """The old clips come back."""
+        base = self._clips_base_dir()
+        if os.path.isdir(base):
+            shutil.rmtree(base, ignore_errors=True)       # the half-made new ones
+        os.rename(self._reextract_aside, base)
+        self._batch_clips = [dict(c, clip_dir=os.path.join(base, os.path.basename(c["clip_dir"])))
+                             for c in self._reextract_old_clips]
+        self.list_clip_queue.clear()
+        self.list_clip_queue.setSortingEnabled(False)
+        for idx, clip in enumerate(self._batch_clips):
+            item = self._make_clip_queue_item(clip, idx)
+            self.list_clip_queue.addTopLevelItem(item)
+            self._update_clip_queue_item(item, clip)
+        self.list_clip_queue.setSortingEnabled(True)
+        self._refresh_cls_annotation_stats()
+        self._on_batch_error(f"{msg}\n\nThe clips and their labels are as they were.")
 
     def _on_reextract_done(self):
         """Called when re-extraction finishes — re-apply labels if requested."""
@@ -12359,53 +12586,47 @@ class MaskTrackerWindow(QMainWindow):
 
         old_labels = getattr(self, "_reextract_old_labels", [])
         keep = getattr(self, "_reextract_keep_labels", False)
+        aside = self._reextract_aside
+        empty = [c for c in self._batch_clips
+                 if not c.get("clip_dir") or (not c.get("objects") and c.get("clip_length", 0) == 0)]
+        applied = lost = 0
 
         if keep and old_labels:
-            applied = 0
             for idx, clip in enumerate(self._batch_clips):
-                if idx >= len(old_labels):
-                    break
-                saved_objs = old_labels[idx]
-                if not saved_objs:
+                saved = {k: v for k, v in (old_labels[idx] if idx < len(old_labels) else {}).items()
+                         if v.get("behavior")}
+                if not saved:
                     continue
                 clip_dir = clip.get("clip_dir")
-                if not clip_dir:
-                    continue
-
-                new_objects = clip.get("objects", {})
-                # Map old labels to new objects by position
-                old_items = [
-                    (k, v) for k, v in saved_objs.items()
-                    if v.get("behavior")
-                ]
-                new_keys = list(new_objects.keys())
-                for i, (old_key, old_val) in enumerate(old_items):
-                    if i < len(new_keys):
-                        target_key = new_keys[i]
-                        behavior = old_val["behavior"]
-                        color = old_val.get("color")
-                        self._save_clip_label(
-                            clip_dir, target_key, behavior, color,
-                        )
-                        clip["objects"][target_key] = {
-                            "behavior": behavior, "color": color,
-                        }
-                        clip["status"] = "labeled"
-                        applied += 1
-
-                # Update queue item display
+                pairs = (self._match_clip_animals(self._reextract_old_clips[idx]["clip_dir"], clip_dir, list(saved))
+                         if clip_dir else {})
+                for old_key, val in saved.items():
+                    new_key = pairs.get(old_key)
+                    if new_key is None:
+                        lost += 1
+                        continue
+                    self._save_clip_label(clip_dir, new_key, val["behavior"], val.get("color"))
+                    clip["objects"][new_key] = {"behavior": val["behavior"], "color": val.get("color")}
+                    clip["status"] = "labeled"
+                    applied += 1
                 item = self._clip_queue_item_by_idx(idx)
                 if item:
                     self._update_clip_queue_item(item, clip)
 
-            self.status_bar.showMessage(
-                f"Re-extraction complete. Restored {applied} label(s).", 5000
-            )
+        if empty or lost or self._reextract_unplaced:
+            what = [f"{self._reextract_unplaced} clip(s) don't say which video and frame they are from "
+                    "and were not made again"] if self._reextract_unplaced else []
+            what += [f"{len(empty)} clip(s) came out empty (is the source video there?)"] if empty else []
+            what += [f"{lost} label(s) belong to an animal the new model did not find there"] if lost else []
+            QMessageBox.warning(
+                self, "Re-extract Clips",
+                f"{applied} label(s) carried over. " + "; ".join(what)
+                + f".\n\nThe old clips with their labels are kept in\n{aside}")
         else:
+            shutil.rmtree(aside, ignore_errors=True)
             self.status_bar.showMessage(
-                f"Re-extraction complete. {len(self._batch_clips)} clips ready for labeling.",
-                5000,
-            )
+                f"Re-extraction complete: {len(self._batch_clips)} clip(s)"
+                + (f", {applied} label(s) carried over." if keep else ", ready for labeling."), 5000)
 
         self._reextract_old_labels = []
         self._reextract_keep_labels = False
@@ -13029,9 +13250,10 @@ class MaskTrackerWindow(QMainWindow):
             if reply != QMessageBox.Yes:
                 return
 
-            for vp in video_paths:
-                move_tracking_aside(vp)
+        for vp in video_paths:           # also what a run that broke off left
+            move_tracking_aside(vp)
 
+        if existing:
             roi_existing = []
             for vp in video_paths:
                 stem = Path(vp).stem
@@ -13198,8 +13420,11 @@ class MaskTrackerWindow(QMainWindow):
                 videos += find_track_videos([item])
             else:
                 print(f"[MTT] --infer: no such video or folder: {item}", flush=True)
-        from .mtt_runs import has_tracking_output
+        from .mtt_runs import has_tracking_output, move_tracking_aside
         todo = [v for v in videos if not has_tracking_output(v)]
+        for v in todo:
+            if move_tracking_aside(v):
+                print(f"[MTT] --infer: {os.path.basename(v)}: the last run broke off; tracked again", flush=True)
         if len(todo) < len(videos):
             print(f"[MTT] --infer: {len(videos) - len(todo)} video(s) already have "
                   f"output, left out", flush=True)
@@ -13679,7 +13904,7 @@ class MaskTrackerWindow(QMainWindow):
 
         self.preview.annotation_keys_enabled = is_annotation
         if not is_annotation:
-            self.preview._clear_drawing()
+            self.preview.leave_frame()
             self.preview.drawing_mode = "navigate"
             self.preview._editing_obj_idx = None
 
@@ -13888,6 +14113,7 @@ class MaskTrackerWindow(QMainWindow):
         self._schedule_scrubber_refresh()
 
     def closeEvent(self, event):
+        self.preview.leave_frame()
         self._close_video()
         win = getattr(self, "_seg_train_window", None)
         if win is not None and not getattr(self, "_window_only", False):

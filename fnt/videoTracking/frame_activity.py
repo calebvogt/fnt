@@ -185,7 +185,7 @@ def activity_ratios(videos: Sequence[str], baseline_s: float = DEFAULT_GATE["bas
         if whole_camera:
             ext = {os.path.splitext(v)[1].lower() for v in given}
             vs |= {os.path.join(folder, f) for f in os.listdir(folder)
-                   if f.split("_")[0] == cam and os.path.splitext(f)[1].lower() in ext}
+                   if camera_key(os.path.join(folder, f))[1] == cam and os.path.splitext(f)[1].lower() in ext}
         keep = {os.path.normcase(os.path.abspath(v)): v for v in given}
         vs = sorted({os.path.normcase(os.path.abspath(v)): v for v in vs}.items(),
                     key=lambda kv: os.path.basename(kv[1]))

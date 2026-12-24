@@ -627,9 +627,9 @@ def train_yolo_seg(
 
     with open(cfg.coco_json_path) as f:
         coco_data = json.load(f)
-    cat_info = {}
-    for cat in coco_data.get("categories", []):
-        cat_info[str(cat["id"])] = cat["name"]
+    # By place in the list, as the YOLO labels are numbered; the ids have holes
+    # once a class has been removed from the project.
+    cat_info = {str(i): cat["name"] for i, cat in enumerate(coco_data.get("categories", []), 1)}
     num_classes = len(cat_info) + 1
 
     training_config = {
