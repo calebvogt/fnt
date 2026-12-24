@@ -267,14 +267,6 @@ def _resolve_device(pref: str) -> str:
     return "cpu"
 
 
-def _mask_iou(mask_a: np.ndarray, mask_b: np.ndarray) -> float:
-    intersection = np.logical_and(mask_a, mask_b).sum()
-    union = np.logical_or(mask_a, mask_b).sum()
-    if union == 0:
-        return 0.0
-    return float(intersection / union)
-
-
 # Shape descriptors written for every detection, in output column order.
 # Defined once here because three places have to agree on them: the CSV
 # inference writes, the HDF5 track store, and the CSV the proofreader

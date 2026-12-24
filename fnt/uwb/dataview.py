@@ -77,47 +77,6 @@ def human_duration(seconds, width=5):
     return out.rjust(width)
 
 
-def bouts_from_labels(labels, times, seconds, n_labels):
-    """Group consecutively-labelled fixes into bouts, per label.
-
-    ``labels`` is the per-fix region index (-1 for outside, as assign_zones
-    returns), ``times`` the fix times as float epoch seconds, and ``seconds``
-    the interval each fix is credited with (spatial_metrics.zone_intervals).
-
-    Returns {label_index: [(t0, t1, secs), ...]}. A bout's ``secs`` is the SUM
-    of its fixes' credited intervals, so summing a label's bouts reproduces the
-    occupancy total exactly - the CSV's number, by the same route.
-    """
-    labels = np.asarray(labels)
-    times = np.asarray(times, dtype=float)
-    secs = np.asarray(seconds, dtype=float)
-    out = {i: [] for i in range(int(n_labels))}
-    if labels.size == 0:
-        return out
-
-    # Boundaries wherever the label changes; one pass, no Python loop per fix.
-    change = np.flatnonzero(labels[1:] != labels[:-1]) + 1
-    starts = np.concatenate([[0], change])
-    ends = np.concatenate([change, [labels.size]])       # exclusive
-    csum = np.concatenate([[0.0], np.cumsum(secs)])
-
-    for s, e in zip(starts, ends):
-        lab = int(labels[s])
-        if lab < 0 or lab >= n_labels:
-            continue                                      # outside every region
-        total = float(csum[e] - csum[s])
-        t0 = float(times[s])
-        # The run's last fix is credited with an interval that extends BEYOND
-        # its timestamp, so the bout ends where that credit ends. Using the
-        # last timestamp instead would leave the curve short by one interval
-        # and the final total would not match the CSV.
-        t1 = float(times[e - 1]) + float(secs[e - 1])
-        if t1 < t0:
-            t1 = t0
-        out[lab].append((t0, t1, total))
-    return out
-
-
 class CumulativeSeries:
     """A cumulative-seconds curve, read at any instant.
 
@@ -165,11 +124,6 @@ class CumulativeSeries:
         return np.interp(np.asarray(when, dtype=float), self.t, self.c)
 
 
-def series_from_bouts(mapping):
-    """{key: [(t0, t1, secs), ...]} -> {key: CumulativeSeries}."""
-    return {k: CumulativeSeries.from_bouts(v) for k, v in (mapping or {}).items()}
-
-
 def natural_key(name):
     """Sort key that orders embedded numbers numerically, not lexically.
 
@@ -195,24 +149,6 @@ def natural_key(name):
 def pair_key(a, b):
     """A dyad's canonical key, so (A, B) and (B, A) are the same cell."""
     return (a, b) if str(a) <= str(b) else (b, a)
-
-
-def overlap_bouts_by_pair(rows):
-    """Group social-overlap bout rows into {(a, b): [(t0, t1, secs), ...]}.
-
-    ``rows`` is an iterable of (animal_a, animal_b, start_s, end_s) with times
-    as float epoch seconds. Taking the exported bouts as the input - rather
-    than recomputing proximity here - is deliberate: the panel and
-    ``_SocialOverlapBouts.csv`` then cannot disagree, because there is only one
-    computation.
-    """
-    out = {}
-    for a, b, t0, t1 in rows or ():
-        t0, t1 = float(t0), float(t1)
-        if t1 < t0:
-            t0, t1 = t1, t0
-        out.setdefault(pair_key(a, b), []).append((t0, t1, t1 - t0))
-    return out
 
 
 def epoch_seconds(values, tz=None):
@@ -246,39 +182,6 @@ def epoch_seconds(values, tz=None):
     # NaT is int64-min, a perfectly finite float; make it NaN so callers'
     # isfinite() guards actually drop an unparseable time.
     out[s.isna().to_numpy()] = np.nan
-    return out
-
-
-def overlap_bouts_from_frame(bouts, tz=None):
-    """{pair: [(t0, t1, secs)]} from an exported proximity-bouts table.
-
-    Takes the table's OWN ``duration_s`` rather than recomputing it from the
-    two timestamps. That column is what a person summing the CSV would add up,
-    so using it makes the panel's dyad totals identical to the file's by
-    construction instead of merely close - two bout boundaries can round
-    differently from the duration recorded between them.
-    """
-    if bouts is None or len(bouts) == 0:
-        return {}
-    cols = set(getattr(bouts, 'columns', ()))
-    need = {'animal1', 'animal2', 'bout_start', 'bout_stop'}
-    if not need <= cols:
-        raise ValueError(f"bouts table missing {sorted(need - cols)}")
-
-    t0 = epoch_seconds(bouts['bout_start'], tz)
-    t1 = epoch_seconds(bouts['bout_stop'], tz)
-    if 'duration_s' in cols:
-        secs = np.asarray(bouts['duration_s'], dtype=float)
-    else:
-        secs = t1 - t0
-
-    out = {}
-    for a, b, s0, s1, d in zip(bouts['animal1'], bouts['animal2'], t0, t1, secs):
-        if not (np.isfinite(s0) and np.isfinite(s1) and np.isfinite(d)):
-            continue
-        if s1 < s0:
-            s0, s1 = s1, s0
-        out.setdefault(pair_key(a, b), []).append((float(s0), float(s1), float(d)))
     return out
 
 

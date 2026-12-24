@@ -33,13 +33,12 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QFileDialog, QProgressBar, QMessageBox,
     QGroupBox, QSpinBox, QDoubleSpinBox, QListWidget, QListWidgetItem,
-    QSlider, QScrollArea, QCheckBox, QTableWidget, QTableWidgetItem,
-    QInputDialog, QFrame, QComboBox, QShortcut
+    QSlider, QScrollArea, QCheckBox, QComboBox, QShortcut
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QRect, QPointF
 from PyQt5.QtGui import (
-    QImage, QPixmap, QFont, QPainter, QColor, QPen, QBrush,
-    QPainterPath, QKeySequence, QPolygonF
+    QImage, QPixmap, QPainter, QColor, QPen, QBrush,
+    QKeySequence, QPolygonF
 )
 
 # Check for required dependencies
@@ -592,60 +591,6 @@ class BackgroundSubtractionTracker:
 
         return matched
 
-    def get_standard_view_frame(self, frame: np.ndarray, mask: np.ndarray,
-                                objects: Dict, tracking_area=None) -> np.ndarray:
-        """Render camera view: raw video + tracking area outline + centroids."""
-        display = frame.copy()
-
-        # Black out everything outside tracking area
-        if tracking_area and len(tracking_area) >= 3:
-            h, w = display.shape[:2]
-            ta_mask = np.zeros((h, w), dtype=np.uint8)
-            pts = np.array(tracking_area, dtype=np.int32)
-            cv2.fillPoly(ta_mask, [pts], 255)
-            display[ta_mask == 0] = [0, 0, 0]
-            cv2.polylines(display, [pts], True, (0, 255, 0), 2)
-
-        # Draw object center dots + IDs
-        colors = [(255, 0, 0), (0, 255, 255), (255, 0, 255), (255, 255, 0), (0, 255, 0)]
-        for obj_id, (cx, cy, area) in objects.items():
-            color = colors[obj_id % len(colors)]
-            cv2.circle(display, (int(cx), int(cy)), 8, color, -1)
-            cv2.circle(display, (int(cx), int(cy)), 11, color, 2)
-            cv2.putText(display, f"ID{obj_id}", (int(cx) + 14, int(cy)),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
-
-        return display
-
-    def get_mask_view_frame(self, frame: np.ndarray, mask: np.ndarray,
-                            objects: Dict, tracking_area=None) -> np.ndarray:
-        """Render white background with black blobs (inside tracking area only)."""
-        h, w = frame.shape[:2]
-
-        # White background with black blobs
-        display = np.ones((h, w, 3), dtype=np.uint8) * 255
-        if mask is not None:
-            blob_pixels = mask > 127
-            display[blob_pixels] = [0, 0, 0]
-
-        # Grey out area outside tracking area
-        if tracking_area and len(tracking_area) >= 3:
-            ta_mask = np.zeros((h, w), dtype=np.uint8)
-            pts = np.array(tracking_area, dtype=np.int32)
-            cv2.fillPoly(ta_mask, [pts], 255)
-            outside = ta_mask == 0
-            display[outside] = [40, 40, 40]
-            cv2.polylines(display, [pts], True, (0, 180, 0), 2)
-
-        # Draw object centers with red dots for visibility on white bg
-        for obj_id, (cx, cy, area) in objects.items():
-            cv2.circle(display, (int(cx), int(cy)), 8, (220, 40, 40), -1)
-            cv2.circle(display, (int(cx), int(cy)), 11, (220, 40, 40), 2)
-            cv2.putText(display, f"ID{obj_id}", (int(cx) + 14, int(cy)),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, (220, 40, 40), 2)
-
-        return display
-
     def get_detection_view_frame(self, frame: np.ndarray, mask: np.ndarray,
                                  objects: Dict, tracking_area=None) -> np.ndarray:
         """Render detection overlay: white blobs on black background."""
@@ -932,13 +877,13 @@ class BatchTrackingWorker(QThread):
                 if config.save_position_coords:
                     path = self.get_output_path(config.video_path, '_positionCoordinates.csv')
                     pos_df.to_csv(path, index=False)
-                    self.status.emit(f"\u2713 Saved position coordinates")
+                    self.status.emit("\u2713 Saved position coordinates")
                 # 4d: Config JSON
                 if config.save_config:
                     path = self.get_output_path(config.video_path, '_trackerConfig.json')
                     with open(path, 'w') as f:
                         json.dump(config.to_config_dict(), f, indent=2)
-                    self.status.emit(f"\u2713 Saved configuration")
+                    self.status.emit("\u2713 Saved configuration")
 
                 # 4e: Tracking plots
                 if config.save_tracking_plots:
@@ -1057,7 +1002,7 @@ class BatchTrackingWorker(QThread):
             path = self.get_output_path(config.video_path, '_heatmap.png')
             fig.savefig(path, dpi=150, bbox_inches='tight')
             plt.close(fig)
-            self.status.emit(f"\u2713 Saved heatmap")
+            self.status.emit("\u2713 Saved heatmap")
 
         except Exception as e:
             self.status.emit(f"Warning: Heatmap error: {e}")
@@ -1801,26 +1746,6 @@ class SimpleTrackerGUI(QMainWindow):
         setattr(self, attr_slider, slider)
         setattr(self, attr_label, val_lbl)
         setattr(self, attr_toggle, toggle)
-
-    def _add_compact_spin_row(self, layout, label_text, tooltip,
-                              attr, min_val, max_val, default,
-                              step=1, suffix=""):
-        """Add a compact label + spinbox row for refinement controls."""
-        row = QHBoxLayout()
-        row.setSpacing(4)
-        row.addWidget(self._make_label(label_text, tooltip, min_width=52))
-        spin = QSpinBox()
-        spin.setRange(min_val, max_val)
-        spin.setValue(default)
-        spin.setSingleStep(step)
-        if suffix:
-            spin.setSuffix(suffix)
-        spin.setToolTip(tooltip)
-        spin.valueChanged.connect(self._on_refinement_changed)
-        row.addWidget(spin)
-        row.addStretch()
-        layout.addLayout(row)
-        setattr(self, attr, spin)
 
     # ── Keyboard Shortcuts ────────────────────────────────────────────────
 

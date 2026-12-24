@@ -7,14 +7,12 @@ the control fit, dF/F, z-scores, video alignment -- is system-independent and li
 ``processing.py`` and ``sync.py``.
 """
 
-import os
 import re
 from pathlib import Path
 from dataclasses import dataclass, field
-from typing import Optional, Tuple, List, Dict, Any
+from typing import Optional, Tuple, List, Dict
 
 import numpy as np
-import pandas as pd
 import h5py
 
 

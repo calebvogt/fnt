@@ -9,17 +9,16 @@ import os
 from pathlib import Path
 
 import cv2
-import numpy as np
 import pandas as pd
 from PyQt5.QtCore import (
     Qt, QEvent, QTimer, QRectF, pyqtSignal
 )
 from PyQt5.QtGui import (
-    QColor, QFont, QImage, QPainter, QPen, QPixmap, QBrush, QFontMetrics
+    QColor, QImage, QPainter, QPen, QPixmap, QBrush
 )
 from PyQt5.QtWidgets import (
-    QApplication, QDialogButtonBox, QCheckBox, QColorDialog, QComboBox, QDialog,
-    QDoubleSpinBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout,
+    QApplication, QDialogButtonBox, QCheckBox, QComboBox, QDialog,
+    QDoubleSpinBox, QFileDialog, QGroupBox, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider,
     QSpinBox, QStatusBar, QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -28,8 +27,7 @@ from PyQt5.QtWidgets import (
 
 from fnt.theme import BLUE_BUTTON_STYLE, apply_dark_theme
 from fnt.videoProcessing.ethogram import (
-    POINT, STATE, BehaviorDefinition, ScoringEvent, ScoringSession, Subject,
-    format_time,
+    POINT, BehaviorDefinition, ScoringSession, format_time,
 )
 from fnt.videoProcessing.ethogram_dialogs import (
     BehaviorEditDialog, ModifierPromptDialog, SubjectEditDialog,
@@ -292,7 +290,6 @@ class TimelineWidget(QWidget):
 
             # Row label
             painter.setPen(QColor(beh.color))
-            fm = QFontMetrics(painter.font())
             label_rect = QRectF(4, y, self.MARGIN_LEFT - 8, self.ROW_HEIGHT)
             painter.drawText(label_rect, Qt.AlignVCenter | Qt.AlignRight, beh.name)
 

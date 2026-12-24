@@ -46,8 +46,6 @@ except ImportError:
     print("PyQt5 not available. Please install with: pip install PyQt5")
     sys.exit(1)
 
-import threading
-from datetime import datetime
 from fnt.tool_launcher import ToolProcessManager
 
 
@@ -481,7 +479,6 @@ class FNTMainWindow(QMainWindow):
 
         sleap_buttons = [
             ("Run Inference", "Run SLEAP inference with optional tracking", self.run_sleap_inference_only),
-            ("Convert SLP to CSV/H5", "Convert SLEAP files to analysis formats", self.run_sleap_convert),
             ("Re-track SLP Files", "Re-run tracking on existing predictions", self.run_sleap_retrack),
             ("Create Tracked Videos", "Render tracked videos from existing .slp files", self.run_sleap_render_videos),
         ]
@@ -879,13 +876,6 @@ class FNTMainWindow(QMainWindow):
         """Launch SLEAP inference tool with PyQt interface"""
         self.tools.launch("sleap_inference")
     
-    def run_sleap_convert(self):
-        """Launch SLEAP file conversion"""
-        def func():
-            from fnt.sleapProcessing.batch_convert_slp_to_csv_h5 import main
-            main()
-        self.run_function_safely(func, "SLEAP File Conversion")
-    
     def run_sleap_retrack(self):
         """Launch SLEAP re-tracking"""
         def func():
@@ -972,10 +962,6 @@ class FNTMainWindow(QMainWindow):
         return True
 
     # Video Tracking Methods
-    def run_mask_pose_tracker(self):
-        """Launch Mask Pose Tracker with SAM"""
-        self.tools.launch("mask_pose_tracker")
-
     def run_simple_tracker(self):
         """Launch Simple Tracker (CPU-only, no SAM)"""
         self.tools.launch("simple_tracker")
@@ -1002,7 +988,6 @@ class FNTMainWindow(QMainWindow):
     def run_doric_explorer(self):
         """Run the .doric file structure explorer"""
         try:
-            from fnt.fiberPhotometry.explore_doric_structure import main as explore_main
             import subprocess
             import sys
             
@@ -1081,9 +1066,6 @@ class FNTMainWindow(QMainWindow):
     
     def process_file_splitting(self, files, max_size_mb):
         """Process the actual file splitting (runs in worker thread)"""
-        
-    def process_file_splitting(self, files, max_size_mb):
-        """Process the actual file splitting (runs in worker thread)"""
         max_size_bytes = max_size_mb * 1024 * 1024
         
         # Process each file
@@ -1110,7 +1092,7 @@ class FNTMainWindow(QMainWindow):
                 print(f"Error processing {os.path.basename(file_path)}: {str(e)}")
         
         # Print summary to console (will be shown in status)
-        print(f"\nFile splitting completed!")
+        print("\nFile splitting completed!")
         print(f"Files split: {files_split}")
         print(f"Files skipped (already small enough): {files_skipped}")
         print(f"Total files processed: {total_files}")
@@ -1119,7 +1101,6 @@ class FNTMainWindow(QMainWindow):
     
     def split_file(self, file_path, max_size_bytes):
         """Split a single file into chunks - smart splitting for CSV files"""
-        file_dir = os.path.dirname(file_path)
         file_name = os.path.basename(file_path)
         base_name, ext = os.path.splitext(file_name)
         
@@ -1228,26 +1209,24 @@ class FNTMainWindow(QMainWindow):
         original_size = os.path.getsize(file_path)
         
         with open(info_path, 'w') as info_file:
-            info_file.write(f"File Type: CSV (Smart Split)\n")
+            info_file.write("File Type: CSV (Smart Split)\n")
             info_file.write(f"Original file: {file_name}\n")
             info_file.write(f"Original size: {original_size} bytes ({original_size/1024/1024:.1f}MB)\n")
             info_file.write(f"Total chunks: {total_chunks}\n")
             info_file.write(f"Total rows: {total_rows:,}\n")
-            info_file.write(f"Split method: Row-based (preserves data structure)\n")
-            info_file.write(f"Headers: Included in each chunk\n")
+            info_file.write("Split method: Row-based (preserves data structure)\n")
+            info_file.write("Headers: Included in each chunk\n")
             info_file.write(f"Split date: {os.path.getctime(file_path)}\n")
-            info_file.write(f"\nNote: Each chunk contains headers and can be processed independently. Use pandas.concat() in Python or rbind() in R to recombine if needed.\n")
-            info_file.write(f"\nChunk files:\n")
+            info_file.write("\nNote: Each chunk contains headers and can be processed independently. Use pandas.concat() in Python or rbind() in R to recombine if needed.\n")
+            info_file.write("\nChunk files:\n")
             for i in range(1, total_chunks + 1):
                 chunk_name = f"{base_name}.part{i:03d}{ext}"
                 info_file.write(f"  {chunk_name}\n")
-            info_file.write(f"\nTo rejoin CSV files:\n")
-            info_file.write(f"1. Use FNT GUI: GitHub Preprocessing -> File Joiner\n")
-            info_file.write(f"2. Python: pd.concat([pd.read_csv(f) for f in chunk_files])\n")
-            info_file.write(f"3. R: rbind(read.csv('part001'), read.csv('part002'), ...)\n")
+            info_file.write("\nTo rejoin CSV files:\n")
+            info_file.write("1. Use FNT GUI: GitHub Preprocessing -> File Joiner\n")
+            info_file.write("2. Python: pd.concat([pd.read_csv(f) for f in chunk_files])\n")
+            info_file.write("3. R: rbind(read.csv('part001'), read.csv('part002'), ...)\n")
     
-    def split_binary_file(self, file_path, max_size_bytes):
-        """Split non-CSV files using byte-level splitting (original method)"""
     def split_binary_file(self, file_path, max_size_bytes):
         """Split non-CSV files using byte-level splitting (original method)"""
         file_dir = os.path.dirname(file_path)
@@ -1283,13 +1262,13 @@ class FNTMainWindow(QMainWindow):
         original_size = os.path.getsize(file_path)
         
         with open(info_path, 'w') as info_file:
-            info_file.write(f"File Type: Binary\n")
+            info_file.write("File Type: Binary\n")
             info_file.write(f"Original file: {file_name}\n")
             info_file.write(f"Original size: {original_size} bytes ({original_size/1024/1024:.1f}MB)\n")
             info_file.write(f"Total chunks: {total_chunks}\n")
             info_file.write(f"Chunk size: {max_size_bytes} bytes\n")
             info_file.write(f"Split date: {os.path.getctime(file_path)}\n")
-            info_file.write(f"\nNote: These chunks can be processed individually or recombined using standard tools like pandas (for CSV) or file concatenation commands.\n")
+            info_file.write("\nNote: These chunks can be processed individually or recombined using standard tools like pandas (for CSV) or file concatenation commands.\n")
         
         print(f"✅ Binary split complete: {total_chunks} chunks")
         return total_chunks
@@ -1340,10 +1319,10 @@ class FNTMainWindow(QMainWindow):
         available = [name for name, available in deps.items() if available]
         
         if missing:
-            msg = f"<h3>Dependency Check Results</h3>"
+            msg = "<h3>Dependency Check Results</h3>"
             msg += f"<p><b style='color: green;'>Available:</b> {', '.join(available)}</p>"
             msg += f"<p><b style='color: red;'>Missing:</b> {', '.join(missing)}</p>"
-            msg += f"<p>Please install missing dependencies for full functionality.</p>"
+            msg += "<p>Please install missing dependencies for full functionality.</p>"
         else:
             msg = "<h3>Dependency Check Results</h3><p style='color: green;'><b>All required dependencies are available!</b></p>"
         

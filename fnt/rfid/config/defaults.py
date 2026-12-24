@@ -182,12 +182,6 @@ class Arena:
                 out.setdefault(r, p.paddock_id)
         return out
 
-    def paddock_ids(self) -> list[str]:
-        return [p.paddock_id for p in self.paddocks]
-
-    def paddock_names(self) -> dict[str, str]:
-        return {p.paddock_id: (p.name or p.paddock_id) for p in self.paddocks}
-
     def antenna_paddock(self, antenna: Antenna) -> str:
         return antenna.paddock_id or self.reader_paddock().get(antenna.reader, "")
 

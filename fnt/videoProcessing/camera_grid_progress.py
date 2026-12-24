@@ -240,7 +240,7 @@ def jobs_for_trial(folder, days=(), all_days=False, name=None):
 # ------------------------------------------------------------------------------------------------ window
 
 def run_window(jobs, title, watch_pid=None, interval_ms=10000):
-    from PyQt5.QtCore import Qt, QTimer
+    from PyQt5.QtCore import QTimer
     from PyQt5.QtWidgets import (QApplication, QHeaderView, QLabel, QProgressBar, QTableWidget,
                                  QTableWidgetItem, QVBoxLayout, QWidget)
     try:

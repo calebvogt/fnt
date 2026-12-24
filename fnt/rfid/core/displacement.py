@@ -123,16 +123,3 @@ def annotate_ownership(events: pd.DataFrame, ownership: pd.DataFrame,
         if col not in out.columns:
             out[col] = np.nan
     return out[DISPLACE_SCHEMA].reset_index(drop=True)
-
-
-class DisplacementDetector:
-    """Config-driven wrapper: detect, then annotate with ownership."""
-
-    def __init__(self, config=None):
-        self.config = config
-
-    def run(self, gbi: pd.DataFrame, males: list[str], ownership: pd.DataFrame,
-            progress=None) -> pd.DataFrame:
-        days = getattr(self.config, "analysis_days", None) if self.config else None
-        return annotate_ownership(detect_displacements(gbi, males, progress),
-                                  ownership, days=days)

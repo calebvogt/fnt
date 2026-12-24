@@ -28,9 +28,6 @@ from matplotlib.patches import (Polygon as MplPolygon, Patch,
 from matplotlib.lines import Line2D
 from matplotlib.colors import ListedColormap
 import matplotlib.dates as mdates
-from matplotlib.backends.backend_qt5agg import (
-    FigureCanvasQTAgg, NavigationToolbar2QT)
-from scipy.signal import savgol_filter
 from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
                              QPushButton, QLabel, QFileDialog, QMessageBox,
                              QGroupBox, QCheckBox, QScrollArea, QComboBox,
@@ -39,12 +36,12 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
                              QDialog, QDialogButtonBox, QFormLayout, QTableWidget,
                              QTableWidgetItem, QHeaderView, QTextEdit, QProgressBar,
                              QDateTimeEdit, QTreeWidget, QTreeWidgetItem,
-                             QSplitter, QSlider, QProgressDialog, QGridLayout,
+                             QSplitter, QSlider, QGridLayout,
                              QListWidget, QListWidgetItem, QAbstractItemView,
                              QColorDialog, QInputDialog, QMenu)
 from PyQt5.QtCore import (Qt, QThread, pyqtSignal, QTimer, QDateTime,
                           QByteArray, QMimeData, QSettings)
-from PyQt5.QtGui import (QFont, QTextCursor, QImage, QPixmap, QColor,
+from PyQt5.QtGui import (QTextCursor, QImage, QPixmap, QColor,
                          QCursor)
 
 from fnt.uwb.uwb_preview_canvas import (
@@ -1405,7 +1402,7 @@ def smoothed_csv_timestamps(df, tz):
 # Every smoothing method, by time (Seconds) or by reads (Samples): fnt/uwb/smoothing.py.
 # forward_backward_ewma and rolling_smooth_xy stay importable from here.
 from fnt.uwb.smoothing import (  # noqa: E402
-    forward_backward_ewma, rolling_smooth_xy, smooth_xy, resolve_window,
+    smooth_xy, resolve_window,
     has_window as smoothing_has_window, clean_method as clean_smoothing_method,
     DEFAULT_WINDOW as SMOOTHING_DEFAULT_WINDOW, describe as describe_smoothing,
     ewma_halflife_s)
@@ -4861,26 +4858,6 @@ class PlotSaverWorker(QThread):
         plt.close(fig)
         self.progress.emit(f"Saved: {db_name}_SocialBudget.png")
         return True
-
-
-class FigurePopup(QDialog):
-    """A resizable, zoom/pan-able window wrapping a matplotlib Figure.
-
-    Used for the occupancy heatmaps: the matplotlib navigation toolbar gives
-    scroll/box zoom and pan over the raster panels, and Save exports the view.
-    """
-    def __init__(self, fig, title="Figure", parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        self.setMinimumSize(820, 640)
-        # Non-modal so the user can keep working with the tool behind it.
-        self.setModal(False)
-        layout = QVBoxLayout()
-        self.canvas = FigureCanvasQTAgg(fig)
-        toolbar = NavigationToolbar2QT(self.canvas, self)
-        layout.addWidget(toolbar)
-        layout.addWidget(self.canvas, 1)
-        self.setLayout(layout)
 
 
 # ── Progress ticks ─────────────────────────────────────────────────────────
@@ -9031,32 +9008,6 @@ class UWBQuickVisualizationWindow(QWidget):
                 return True
         return super().eventFilter(obj, event)
 
-    def on_preview_enabled_toggled(self, enabled):
-        """Enable/disable the live preview when the group checkbox is toggled.
-
-        Checking it brings the preview to life if a database, table and tags are
-        already loaded; otherwise it waits and the normal tag-selection path
-        activates it later. Unchecking it tears the stream down and drops the
-        pane back to its empty placeholder.
-
-        The controls also collapse when disabled so the group folds down to just
-        its title/checkbox instead of showing a greyed-out wall of options.
-        """
-        if hasattr(self, 'preview_options_body'):
-            self.preview_options_body.setVisible(enabled)
-        if enabled:
-            if self.db_path and self.table_name and self.selected_preview_tags():
-                self.activate_preview()
-            else:
-                self.lbl_preview_status.setText("Load a database and select tags to preview")
-        else:
-            self._preview_active = False
-            self.stop_preview_playback()
-            self.preview_canvas_2d.show_placeholder()
-            if self.preview_canvas_3d is not None:
-                self.preview_canvas_3d.clear()
-            self.lbl_preview_status.setText("Preview disabled — tick 'Enable Preview and Playback' to view data")
-
     def _preview_backend(self):
         """The canvas currently on screen."""
         if (self.combo_view_mode.currentText() == self.VIEW_3D
@@ -9296,32 +9247,6 @@ class UWBQuickVisualizationWindow(QWidget):
         if self.preview_canvas_3d is not None:
             self.preview_canvas_3d.set_arena(arena)
         self.render_preview_frame()
-
-    def auto_register_arena(self):
-        """Centre the selected enclosure on the loaded data's bounding box."""
-        if self.preview_x is None or not len(self.preview_x):
-            QMessageBox.information(self, "No Preview Data",
-                                    "Load a preview window first so there is data to register against.")
-            return
-        name = self.combo_arena.currentText()
-        if name not in BUILTIN_ARENAS:
-            QMessageBox.information(self, "Auto-Fit",
-                                    "Auto-Fit applies to a named enclosure. "
-                                    "'Auto (fit to data)' already tracks the data.")
-            return
-
-        xs = self.preview_x[np.isfinite(self.preview_x)]
-        ys = self.preview_y[np.isfinite(self.preview_y)]
-        if not len(xs) or not len(ys):
-            return
-        data_cx = (float(xs.min()) + float(xs.max())) / 2.0
-        data_cy = (float(ys.min()) + float(ys.max())) / 2.0
-
-        base = BUILTIN_ARENAS[name](0.0, 0.0)
-        self.spin_arena_dx.setValue(data_cx - base.width / 2.0)
-        self.spin_arena_dy.setValue(data_cy - base.height / 2.0)
-        self.log_message(f"Arena registered: offset ({self.spin_arena_dx.value():.2f}, "
-                         f"{self.spin_arena_dy.value():.2f}) m")
 
     # -- streaming chunk engine ------------------------------------------- #
     # The timeline spans the whole recording, but memory holds at most
@@ -9994,39 +9919,6 @@ class UWBQuickVisualizationWindow(QWidget):
         box.setDefaultButton(QMessageBox.Cancel)
         return box.exec_() == QMessageBox.Yes
 
-    def clear_previous_exports(self):
-        """The standalone Clear & Re-export action (not the export path).
-
-        Exists separately because the conflict dialog only opens when a file
-        the CURRENT export produces already exists. Change which products you
-        export and the old ones become orphans that dialog never mentions - so
-        there has to be a way to ask for a clean folder directly.
-        """
-        if not self.db_path:
-            QMessageBox.warning(self, "No Database",
-                                "Load a database first.")
-            return
-        if not self.confirm_clear_analysis_folder():
-            return
-        folder = self.analysis_dir_for()
-        removed, freed, failures = clear_analysis_folder(
-            folder, log=self.log_message)
-        # The fast index survives, but the preview may hold file handles into
-        # products that no longer exist.
-        self.invalidate_preview_cache()
-        self._export_scope_key = None
-        if failures:
-            QMessageBox.warning(
-                self, "Clear & Re-export",
-                f"Removed {removed} item(s), {human_bytes(freed)} freed.\n\n"
-                f"{len(failures)} could not be removed (open in another "
-                f"program?):\n" + "\n".join(failures[:6]))
-        else:
-            QMessageBox.information(
-                self, "Clear & Re-export",
-                f"Removed {removed} item(s) and freed {human_bytes(freed)}.\n\n"
-                f"Run an export to rebuild the folder.")
-
     def export_scope_points(self):
         """(tags, points) that an export would actually process, or None.
 
@@ -10347,7 +10239,6 @@ class UWBQuickVisualizationWindow(QWidget):
         use_vel = self.chk_preview_velocity.isChecked()
         use_jump = self.chk_preview_jump.isChecked()
         use_out = self.chk_preview_outlier.isChecked()
-        do_filter = use_vel or use_jump or use_out
 
         chunks = []
         # Pre-filter step/speed for every fix in view, kept BEFORE thresholding
@@ -10948,7 +10839,6 @@ class UWBQuickVisualizationWindow(QWidget):
         every new region inherit the colour of whichever row happened to be
         highlighted, instead of taking the next free one from the palette.
         """
-        from fnt.uwb import uwb_roi as ROI
 
         roi = self.selected_roi()
         colour = (roi or {}).get("color") or self._pending_roi_color()
@@ -11068,9 +10958,6 @@ class UWBQuickVisualizationWindow(QWidget):
             self.combo_timezone.currentText(),
         )
 
-    def invalidate_data_view_cache(self):
-        self._data_view_cache = None
-
     def _data_view_tag_frames(self):
         """Yield (tag, processed frame) one tag at a time.
 
@@ -11173,7 +11060,6 @@ class UWBQuickVisualizationWindow(QWidget):
             y_col = 'smoothed_y' if 'smoothed_y' in sub.columns else 'location_y'
             sub = sub.sort_values('Timestamp')
             ts = sub['Timestamp']
-            t_s = ts.values.astype('datetime64[ns]').astype('int64') / 1e9
             zi = SM.assign_zones(sub[x_col].values, sub[y_col].values, rois)
             # ONE definition of a visit, shared with the exported bout CSV.
             # The panel exists to be checked against that file, so it must not
@@ -11225,66 +11111,6 @@ class UWBQuickVisualizationWindow(QWidget):
             f"Data View ready: {len(animals)} animals x {len(names)} regions "
             f"({time.time() - t_all:.1f}s).")
         return payload
-
-    def _data_view_overlaps(self):
-        """Dyad overlap series, taken from the exported proximity bouts.
-
-        The panel must not hold a second opinion about who was together and
-        for how long. So it does not measure proximity at all: it reads the
-        very rows that become ``_SocialOverlapBouts.csv``.
-
-        Preferred source is the exported FILE, when this trial has one - then
-        the cells are provably the file's own numbers, with no chance of a
-        parameter drifting between the two. Failing that (an interactive clip
-        rendered before anything has been exported) the same detector is run
-        on the same data, which produces the same rows.
-        """
-        from fnt.uwb import dataview as DV
-        from fnt.uwb.proximity_detection import detect_proximity_bouts
-
-        tz = self.combo_timezone.currentText()
-        folder = self.analysis_dir_for()
-        db_name = (os.path.splitext(os.path.basename(self.db_path))[0]
-                   if self.db_path else None)
-        if folder and db_name:
-            path = os.path.join(csv_output_dir(folder),
-                                f'{db_name}_SocialOverlapBouts.csv')
-            if os.path.exists(path):
-                try:
-                    bouts = pd.read_csv(path)
-                    self.log_message(
-                        f"  Data View: dyad counters read from "
-                        f"{os.path.basename(path)} ({len(bouts)} bouts).")
-                    return DV.series_from_bouts(
-                        DV.overlap_bouts_from_frame(bouts, tz))
-                except Exception as e:
-                    self.log_message(
-                        f"  Data View: could not read {os.path.basename(path)} "
-                        f"({e}); recomputing.")
-
-        if self.data is None or self.data.empty:
-            # Proximity is pairwise, so unlike occupancy it cannot be done a
-            # tag at a time - it needs every animal's track at once, which is
-            # the whole trial in memory. Not worth doing for a 10 s clip, and
-            # not worth risking the memory for. The ROI half still works.
-            self.log_message(
-                "  Data View: dyad counters need the proximity bouts, which "
-                "only an export produces — showing ROI occupancy only. Run an "
-                "export (or one with Social Overlap Bouts ticked) and the "
-                "dyad grid fills in.")
-            return {}
-
-        self.log_message(
-            "  Data View: no exported bouts yet — running the same proximity "
-            "detector the export uses.")
-        QApplication.processEvents()
-        _events, bouts = detect_proximity_bouts(
-            self.data,
-            threshold=float(self.spin_proximity_threshold.value()),
-            gap_s=5,
-            tag_identities=self.tag_identities,
-            log_callback=None)
-        return DV.series_from_bouts(DV.overlap_bouts_from_frame(bouts, tz))
 
     def _announce_roi_overlaps(self, roi):
         """Log which regions ``roi`` overlaps and who currently wins.
@@ -11792,34 +11618,6 @@ class UWBQuickVisualizationWindow(QWidget):
                 })
         return rows
 
-
-    @staticmethod
-    def _tracked_distance_m(x, y, t_ns):
-        """Path length in metres, ignoring steps that bridge a dropout.
-
-        A gap is not travel: the animal did not teleport across the minutes a
-        tag was silent, and counting the jump would add distance that never
-        happened. A step is dropped when the interval it spans exceeds ten
-        times the typical one - the same rule ``zone_intervals`` uses to stop
-        a dropout being billed as dwell time.
-
-        The test is on the RAW interval, not on the capped one: capped
-        intervals are clipped TO the threshold, so comparing against their
-        maximum marks every step in an evenly sampled track as a gap and
-        returns zero.
-        """
-        x = np.asarray(x, dtype=float)
-        y = np.asarray(y, dtype=float)
-        if len(x) < 2:
-            return 0.0
-        step = np.hypot(np.diff(x), np.diff(y))
-        good = np.isfinite(step)
-        gaps = np.diff(np.asarray(t_ns, dtype='int64')) / 1e9
-        if len(gaps) == len(step):
-            positive = gaps[gaps > 0]
-            typical = float(np.median(positive)) if positive.size else 0.0
-            good &= gaps <= max(typical * 10.0, 1.0)
-        return float(step[good].sum())
 
     def db_name(self):
         """This trial's name: the database filename without its extension."""
@@ -12508,317 +12306,6 @@ class UWBQuickVisualizationWindow(QWidget):
                 f"regions: {'on' if self.plot_layers['rois'] else 'off'}")
         return self.plot_layers
 
-    # -- quick snapshot plot ---------------------------------------------- #
-    def plot_last_known_locations(self):
-        """Save a labelled snapshot of each selected tag's most recent fix.
-
-        One cheap query per tag (MAX(timestamp)), so it is fast even on the
-        unindexed original — and faster still if the indexed copy exists. The
-        figure is drawn over the same arena the preview shows (XML zones/map
-        when available), then written to the analysis folder.
-        """
-        if not self.db_path or not self.table_name:
-            QMessageBox.warning(self, "No Database", "Select a database and table first")
-            return
-        tags = self.selected_preview_tags()
-        if not tags:
-            QMessageBox.warning(self, "No Tags", "Select at least one tag first")
-            return
-
-        # Background/zones/anchors come from the preview, as drawn.
-        self.plot_layers_from_preview()
-
-        try:
-            tz = pytz.timezone(self.combo_timezone.currentText())
-            db = self.current_indexed_db() or self.preview_db_path or self.db_path
-            conn = connect_ro(db)
-            placeholders = ",".join(["?"] * len(tags))
-            # Last fix per tag: join each tag's MAX(timestamp) back to its row.
-            rows = conn.execute(
-                f"SELECT d.shortid, d.location_x, d.location_y, d.timestamp "
-                f"FROM {self.table_name} d "
-                f"JOIN (SELECT shortid, MAX(timestamp) mt FROM {self.table_name} "
-                f"      WHERE shortid IN ({placeholders}) GROUP BY shortid) m "
-                f"ON d.shortid = m.shortid AND d.timestamp = m.mt",
-                tags).fetchall()
-            conn.close()
-        except Exception as e:
-            self.log_message(f"Last-locations query failed: {e}")
-            QMessageBox.critical(self, "Query Failed", f"Could not read last locations:\n{e}")
-            return
-
-        if not rows:
-            QMessageBox.information(self, "No Data", "No fixes found for the selected tags.")
-            return
-
-        # Deduplicate on shortid (a tie in MAX could yield two rows) and convert
-        # inches -> metres to match every other coordinate in the tool.
-        latest = {}
-        for shortid, lx, ly, ts in rows:
-            if shortid not in latest or ts > latest[shortid][2]:
-                latest[shortid] = (lx * 0.0254, ly * 0.0254, ts)
-
-        # Busy cursor for the figure build + save (all on the GUI thread).
-        # try/finally guarantees the cursor clears even if drawing/saving raises.
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            fig = Figure(figsize=(8, 8))
-            ax = fig.add_subplot(111)
-            pal_bg, pal_fg = "#1e1e1e", "#cccccc"
-            fig.patch.set_facecolor(pal_bg)
-            ax.set_facecolor(pal_bg)
-
-            # Arena context (background/zones/anchors) per the export layer choice.
-            xs = [v[0] for v in latest.values()]
-            ys = [v[1] for v in latest.values()]
-            bg_image, bg_extent = self._context_bg_source()
-            draw_context_layers(
-                ax, self.plot_layers, bg_image=bg_image, bg_extent=bg_extent,
-                zones_xml=self.xml_zones, anchors=self.anchor_positions,
-                rois=self.rois)
-
-            cmap = plt.get_cmap('tab20')
-            for i, (shortid, (x, y, ts)) in enumerate(sorted(latest.items())):
-                label = self._tag_display_label(shortid)
-                local = pd.Timestamp(int(ts), unit='ms', tz='UTC').tz_convert(tz)
-                ax.scatter([x], [y], s=140, color=cmap(i % 20),
-                           edgecolors="white", linewidths=1.0, zorder=5)
-                ax.annotate(f"{label}\n{local:%m-%d %H:%M}", (x, y),
-                            textcoords="offset points", xytext=(8, 6),
-                            color=pal_fg, fontsize=8, zorder=6)
-
-            ax.set_aspect("equal")
-            ax.set_xlabel("X (m)", color=pal_fg)
-            ax.set_ylabel("Y (m)", color=pal_fg)
-            ax.tick_params(colors=pal_fg)
-            for sp in ax.spines.values():
-                sp.set_color("#555555")
-            ax.set_title(f"Last known locations · {len(latest)} tags", color=pal_fg)
-            fig.tight_layout()
-
-            # Save into the analysis folder, matching the export naming.
-            db_dir = os.path.dirname(self.db_path)
-            db_name = os.path.splitext(os.path.basename(self.db_path))[0]
-            out_dir = os.path.join(db_dir, f"{db_name}_FNT_analysis")
-            os.makedirs(out_dir, exist_ok=True)
-            png = os.path.join(out_dir, f"{db_name}_LastKnownLocations.png")
-            try:
-                fig.savefig(png, dpi=150, facecolor=pal_bg, bbox_inches="tight")
-                saved = [os.path.basename(png)]
-                if self.chk_save_svg.isChecked():
-                    svg = os.path.splitext(png)[0] + ".svg"
-                    fig.savefig(svg, facecolor=pal_bg, bbox_inches="tight")
-                    saved.append(os.path.basename(svg))
-                self.log_message(f"✓ Saved last-known-locations plot: {', '.join(saved)}")
-                QMessageBox.information(
-                    self, "Plot Saved",
-                    f"Saved {', '.join(saved)}\n\nin {os.path.basename(out_dir)}/")
-            except Exception as e:
-                self.log_message(f"Could not save last-locations plot: {e}")
-                QMessageBox.critical(self, "Save Failed", str(e))
-        finally:
-            QApplication.restoreOverrideCursor()
-
-    def _tag_display_label(self, shortid):
-        """Identity label for a tag: 'sex-identity' if configured, else HexID."""
-        info = self.tag_identities.get(shortid)
-        if info:
-            sex, ident = info.get("sex", ""), info.get("identity", "")
-            if sex and ident:
-                return f"{sex}-{ident}"
-            if ident:
-                return str(ident)
-        return f"HexID {hex(shortid).upper().replace('0X', '')}"
-
-    # -- occupancy heatmaps ------------------------------------------------ #
-    def plot_occupancy_heatmaps(self):
-        """Build per-animal space-use heatmaps over the whole recording.
-
-        Each tag's fixes are binned into a 2-D histogram of % time per arena
-        cell, then shown faceted (one panel per animal) in a zoomable window.
-        Memory stays flat: each tag is read, filtered, histogrammed and then
-        discarded — only the small bin grids are kept.
-        """
-        if not self.db_path or not self.table_name:
-            QMessageBox.warning(self, "No Database", "Select a database and table first")
-            return
-        tags = self.selected_preview_tags()
-        if not tags:
-            QMessageBox.warning(self, "No Tags", "Select at least one tag first")
-            return
-
-        # Zones/anchors overlay the heatmap, as the preview has them.
-        self.plot_layers_from_preview()
-
-        db = self.current_indexed_db() or self.preview_db_path or self.db_path
-        tz = pytz.timezone(self.combo_timezone.currentText())
-        do_filter = self.chk_velocity_filter.isChecked() or self.chk_jump_filter.isChecked()
-
-        progress = QProgressDialog("Building occupancy heatmaps…", "Cancel",
-                                   0, len(tags) + 1, self)
-        progress.setWindowTitle("Occupancy Heatmaps")
-        progress.setMinimumDuration(0)
-        progress.setValue(0)
-        QApplication.processEvents()
-
-        try:
-            conn = connect_ro(db)
-
-            # Common spatial extent so every facet shares one grid. Prefer the
-            # anchor footprint (the true arena); UWB data carries stray fixes
-            # far outside it, so a raw data min/max would blow up the frame.
-            placeholders = ",".join(["?"] * len(tags))
-            if self.anchor_positions:
-                xs_a = [a["x"] for a in self.anchor_positions]
-                ys_a = [a["y"] for a in self.anchor_positions]
-                x0, x1 = min(xs_a), max(xs_a)
-                y0, y1 = min(ys_a), max(ys_a)
-            else:
-                # No anchors: use robust percentiles to reject outliers. Sample
-                # the data rather than pulling every row for the bounds.
-                s = pd.read_sql_query(
-                    f"SELECT location_x, location_y FROM {self.table_name} "
-                    f"WHERE shortid IN ({placeholders}) "
-                    f"ORDER BY timestamp LIMIT 200000", conn, params=tags)
-                if len(s) == 0:
-                    conn.close(); progress.close()
-                    QMessageBox.information(self, "No Data", "No fixes for the selected tags.")
-                    return
-                x0, x1 = np.percentile(s['location_x'] * 0.0254, [1, 99])
-                y0, y1 = np.percentile(s['location_y'] * 0.0254, [1, 99])
-            pad = 0.5
-            x0, x1 = x0 - pad, x1 + pad
-            y0, y1 = y0 - pad, y1 + pad
-            # histogram2d range clips out-of-arena outliers automatically
-            hist_range = [[x0, x1], [y0, y1]]
-            # ~0.15 m cells, capped so huge arenas stay a sane grid size
-            nx = int(np.clip(round((x1 - x0) / 0.15), 20, 90))
-            ny = int(np.clip(round((y1 - y0) / 0.15), 20, 90))
-            xedges = np.linspace(x0, x1, nx + 1)
-            yedges = np.linspace(y0, y1, ny + 1)
-
-            heatmaps, labels = [], []
-            for i, tag in enumerate(tags):
-                if progress.wasCanceled():
-                    conn.close(); return
-                progress.setLabelText(f"Tag {i + 1}/{len(tags)} — reading & binning…")
-                progress.setValue(i)
-                QApplication.processEvents()
-
-                td = pd.read_sql_query(
-                    f"SELECT timestamp, location_x, location_y FROM {self.table_name} "
-                    f"WHERE shortid = ? ORDER BY timestamp", conn, params=(tag,))
-                if len(td) == 0:
-                    heatmaps.append(None); labels.append(self._tag_display_label(tag))
-                    continue
-
-                td['shortid'] = tag
-                td['location_x'] *= 0.0254
-                td['location_y'] *= 0.0254
-
-                # Respect the tag's active window and the current filters, so
-                # the heatmap matches what an export would produce.
-                td['Timestamp'] = pd.to_datetime(
-                    td['timestamp'], unit='ms', origin='unix', utc=True).dt.tz_convert(tz)
-                td, _dropped = self._trim_to_tag_window(td, tag, tz)
-                if do_filter and len(td) > 0:
-                    td['Timestamp'] = pd.to_datetime(
-                        td['timestamp'], unit='ms', origin='unix', utc=True).dt.tz_convert(tz)
-                    td = self.apply_filters_to_data(td, collect_stats=False)
-
-                labels.append(self._tag_display_label(tag))
-                if len(td) == 0:
-                    heatmaps.append(None); continue
-                # range= clips fixes outside the arena frame
-                H, _, _ = np.histogram2d(td['location_x'].to_numpy(),
-                                         td['location_y'].to_numpy(),
-                                         bins=[xedges, yedges], range=hist_range)
-                total = H.sum()
-                heatmaps.append((H / total * 100.0) if total else None)
-                self.log_message(f"  {labels[-1]}: {int(total):,} fixes binned")
-                # Repaint the progress dialog after this tag's heavy read+bin.
-                QApplication.processEvents()
-
-            conn.close()
-            progress.setValue(len(tags))
-            QApplication.processEvents()
-
-            valid = [h for h in heatmaps if h is not None]
-            if not valid:
-                progress.close()
-                QMessageBox.information(self, "No Data",
-                                        "No fixes survived filtering for the selected tags.")
-                return
-
-            # Shared colour scale: 99th percentile of occupied cells, so a
-            # single hot spot doesn't wash out every panel.
-            pooled = np.concatenate([h[h > 0].ravel() for h in valid])
-            vmax = float(np.percentile(pooled, 99)) if len(pooled) else 1.0
-
-            fig = self._build_heatmap_figure(heatmaps, labels, xedges, yedges, vmax)
-            progress.close()
-
-            # Save alongside the other outputs, then show it zoomably.
-            db_name = os.path.splitext(os.path.basename(self.db_path))[0]
-            out_dir = os.path.join(os.path.dirname(self.db_path), f"{db_name}_FNT_analysis")
-            os.makedirs(out_dir, exist_ok=True)
-            png = os.path.join(out_dir, f"{db_name}_OccupancyHeatmaps.png")
-            try:
-                fig.savefig(png, dpi=150, facecolor="white", bbox_inches="tight")
-                self.log_message(f"✓ Saved occupancy heatmaps: {os.path.basename(png)}")
-            except Exception as e:
-                self.log_message(f"Could not save heatmap PNG: {e}")
-
-            self._heatmap_popup = FigurePopup(
-                fig, title=f"Occupancy Heatmaps — {db_name}", parent=self)
-            self._heatmap_popup.resize(960, 720)
-            self._heatmap_popup.show()
-
-        except Exception as e:
-            progress.close()
-            self.log_message(f"Occupancy heatmap failed: {e}")
-            QMessageBox.critical(self, "Heatmap Failed", str(e))
-
-    def _build_heatmap_figure(self, heatmaps, labels, xedges, yedges, vmax):
-        """Faceted magma raster of % time per cell, shared colour scale."""
-        n = len(heatmaps)
-        ncols = 1 if n == 1 else min(3, n)
-        nrows = int(np.ceil(n / ncols))
-        fig = Figure(figsize=(3.2 * ncols + 1.2, 3.0 * nrows), facecolor="white")
-        extent = [xedges[0], xedges[-1], yedges[0], yedges[-1]]
-        im = None
-        for i, (H, lab) in enumerate(zip(heatmaps, labels)):
-            ax = fig.add_subplot(nrows, ncols, i + 1)
-            ax.set_facecolor("black")
-            if H is not None:
-                # histogram2d is [x, y]; transpose so rows=y for imshow, and
-                # origin="lower" puts +y up.
-                im = ax.imshow(H.T, extent=extent, origin="lower", cmap="magma",
-                               vmin=0, vmax=vmax, aspect="equal",
-                               interpolation="nearest")
-            else:
-                ax.text(0.5, 0.5, "no data", transform=ax.transAxes,
-                        ha="center", va="center", color="#999")
-                ax.set_xlim(extent[0], extent[1]); ax.set_ylim(extent[2], extent[3])
-            # Overlay chosen context layers. Background is omitted here — the
-            # density raster already fills the panel and would hide it.
-            draw_context_layers(
-                ax, {'background': False,
-                     'zones': self.plot_layers.get('zones'),
-                     'anchors': self.plot_layers.get('anchors'),
-                     'rois': self.plot_layers.get('rois')},
-                zones_xml=self.xml_zones, anchors=self.anchor_positions,
-                rois=self.rois)
-            ax.set_title(lab, fontsize=10)
-            ax.set_xlabel("X Position (m)", fontsize=8)
-            ax.set_ylabel("Y Position (m)", fontsize=8)
-            ax.tick_params(labelsize=7)
-        if im is not None:
-            cbar = fig.colorbar(im, ax=fig.axes, fraction=0.025, pad=0.02)
-            cbar.set_label("% time", fontsize=9)
-        fig.suptitle("Occupancy (space use) over full recording", fontsize=12)
-        return fig
-
     # -- indexed preview copy ---------------------------------------------- #
     # The original Wiser database is treated as a read-only primary record and
     # is never written to. Fast scrubbing instead uses a derived, indexed copy
@@ -12876,38 +12363,6 @@ class UWBQuickVisualizationWindow(QWidget):
                     and meta.get("table_name") == self.table_name)
         except Exception:
             return False
-
-    def adopt_preview_index_db(self):
-        """Use an existing indexed copy if one is current, else the original.
-
-        Never builds — this runs automatically when the preview activates, and
-        writing a multi-GB copy on every database load would be a surprise. The
-        'Fast index' button (ensure_preview_index_db) is the explicit opt-in.
-        """
-        if not self.db_path or not self.table_name:
-            return
-        self.preview_db_path = self.db_path
-        _, copy_path, meta_path = self._preview_index_paths()
-
-        # Sweep any leftover .partial from a build that was interrupted (crash
-        # or hard kill) — these can be multi-GB and would otherwise linger. Only
-        # safe to remove when no build is currently running.
-        if not (self.preview_index_builder is not None
-                and self.preview_index_builder.isRunning()):
-            for junk in (copy_path + ".partial", copy_path + ".partial-journal"):
-                try:
-                    if os.path.exists(junk):
-                        os.remove(junk)
-                        self.log_message(f"Removed stale index build file: {os.path.basename(junk)}")
-                except Exception:
-                    pass
-
-        if self._indexed_copy_is_current(copy_path, meta_path):
-            self.preview_db_path = copy_path
-            self._set_index_status("Fast index: ready ✓", "#00aa00")
-            self.log_message(f"Using existing indexed copy for preview: {os.path.basename(copy_path)}")
-        else:
-            self._set_index_status("Fast index: not built (click to speed up scrubbing)", "#cccccc")
 
     def ensure_preview_index_db(self):
         """Point the preview at an indexed copy, building one if needed.
@@ -13127,22 +12582,6 @@ class UWBQuickVisualizationWindow(QWidget):
         self.log_message(
             f"Could not build indexed copy ({err}). Preview still works, "
             f"reading directly from the original database.")
-
-    def rebuild_preview_index(self):
-        """Manual rebuild, e.g. after the source database has changed."""
-        if not self.db_path or not self.table_name:
-            QMessageBox.warning(self, "No Database", "Select a database and table first")
-            return
-        _, copy_path, meta_path = self._preview_index_paths()
-        for p in (copy_path, meta_path):
-            try:
-                if os.path.exists(p):
-                    os.remove(p)
-            except Exception as e:
-                self.log_message(f"Could not remove {os.path.basename(p)}: {e}")
-        self.preview_db_path = self.db_path
-        self.invalidate_preview_cache()
-        self.ensure_preview_index_db()
 
     def _nearest_sample_ts(self, conn, selected_tags, ts):
         """Timestamp of the closest sample at or after ``ts``, else the last before it."""
@@ -13589,29 +13028,6 @@ class UWBQuickVisualizationWindow(QWidget):
             else:
                 self.log_message(f"✗ Failed to open database {os.path.basename(file_path)}: {e}")
             return False
-
-    def is_wiser_database(self):
-        """Heuristic: does this look like a Wiser UWB export?
-
-        True if the site XML has a <Wiser> root, or the table carries the
-        Wiser column signature (shortid + location_x/y + timestamp).
-        """
-        if self.xml_config_path and os.path.exists(self.xml_config_path):
-            try:
-                root = ET.parse(self.xml_config_path).getroot()
-                if root.tag.lower() == "wiser":
-                    return True
-            except Exception:
-                pass
-        if self.db_path and self.table_name:
-            try:
-                conn = connect_ro(self.db_path)
-                cols = {r[1].lower() for r in conn.execute(f"PRAGMA table_info({self.table_name})")}
-                conn.close()
-                return {"shortid", "location_x", "location_y", "timestamp"}.issubset(cols)
-            except Exception:
-                pass
-        return False
 
     def _find_candidate_backgrounds(self):
         """Visible image files in the DB folder, best name-match candidate first.
@@ -14508,7 +13924,6 @@ class UWBQuickVisualizationWindow(QWidget):
     
     def on_proximity_detection_toggled(self):
         """Handle proximity detection checkbox toggle"""
-        enabled = self.chk_proximity_detection.isChecked()
         self.proximity_threshold_widget.setVisible(False)  # inherited from the preview
 
     def on_social_network_toggled(self):
@@ -14520,16 +13935,6 @@ class UWBQuickVisualizationWindow(QWidget):
         """
         if hasattr(self, 'proximity_threshold_widget'):
             self.proximity_threshold_widget.setVisible(False)
-
-    def _recording_span_hours(self):
-        """Total recording duration in hours (from the preview timeline, else the
-        number of days), for the clip-length estimate."""
-        t0 = getattr(self, 'preview_t0', None)
-        t1 = getattr(self, 'preview_t1', None)
-        if t0 is not None and t1 is not None and t1 > t0:
-            return (t1 - t0) / 3_600_000.0
-        n = len(getattr(self, 'daily_animation_day_checkboxes', {}) or {})
-        return n * 24.0 if n else 0.0
 
     def on_save_animation_toggled(self):
         """Handle save animation checkbox toggle"""
@@ -14652,27 +14057,6 @@ class UWBQuickVisualizationWindow(QWidget):
         master.setEnabled(bool(boxes))
         master.blockSignals(False)
 
-    def populate_animation_days(self):
-        """Populate day checkboxes based on loaded data (called after preview loads)"""
-        # Clear existing checkboxes
-        for cb in self.daily_animation_day_checkboxes.values():
-            cb.deleteLater()
-        self.daily_animation_day_checkboxes.clear()
-
-        if self.data is None or 'Timestamp' not in self.data.columns:
-            self._sync_all_days_checkbox()
-            return
-
-        # Get unique dates
-        dates = pd.to_datetime(self.data['Timestamp']).dt.date.unique()
-        dates = sorted(dates)
-        date_strings = [date.strftime('%Y-%m-%d') for date in dates]
-        
-        # Use the list-based function
-        self.populate_animation_days_from_list(date_strings)
-        
-        self.log_message(f"Found {len(dates)} unique days in dataset")
-    
     def _tag_time_ranges(self, db_path, table_name, tags, tz_name):
         """Observed first/last fix per tag, as formatted local-time strings.
 
@@ -17172,7 +16556,7 @@ class UWBQuickVisualizationWindow(QWidget):
             
             # Load data from CSV if provided (for consistency with plots)
             if csv_path and os.path.exists(csv_path):
-                self.log_message(f"Loading animation data from CSV...")
+                self.log_message("Loading animation data from CSV...")
                 anim_data = pd.read_csv(csv_path, low_memory=False,
                                         usecols=_not_alt_smoothing_column)
                 anim_data['Timestamp'] = smoothed_csv_timestamps(
@@ -18749,7 +18133,6 @@ class UWBQuickVisualizationWindow(QWidget):
         # DELETED the freshly written CSV before the render could reuse it.
         export_smoothed_csv = not getattr(self, '_batch_reuse_smoothed', False)
         detect_proximity = self.chk_proximity_detection.isChecked()
-        social_animation = False   # social-network animation was removed
         save_animation = self.chk_save_animation.isChecked()
         save_plots = self.chk_save_plots.isChecked()
         save_svg = self.chk_save_svg.isChecked()
@@ -18965,8 +18348,6 @@ class UWBQuickVisualizationWindow(QWidget):
 
         # --- Conflict detection ---
         base_output_dir = os.path.join(db_dir, f"{db_name}_FNT_analysis")
-        plots_subdir = os.path.join(base_output_dir, 'plots')
-        animations_subdir = os.path.join(base_output_dir, 'animation_Tracking')
 
         # Predict which files this export would produce and which already exist
         # (shared with add-to-queue, which shows the same dialog up-front).
@@ -19174,7 +18555,6 @@ class UWBQuickVisualizationWindow(QWidget):
                 selected_tags = [tag for tag, cb in self.tag_checkboxes.items() if cb.isChecked()]
                 tz = pytz.timezone(self.combo_timezone.currentText())
                 smoothing_method = self.get_smoothing_method()
-                do_filter = self.chk_velocity_filter.isChecked() or self.chk_jump_filter.isChecked()
 
                 # Filter statistics accumulate across tags; without this reset
                 # the run summary would report whatever the last call left

@@ -29,16 +29,15 @@ import numpy as np
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QFileDialog, QProgressBar, QMessageBox,
-    QGroupBox, QSpinBox, QComboBox, QDialog, QGridLayout, QAction, QMenuBar,
-    QListWidget, QListWidgetItem, QSizePolicy, QScrollArea,
+    QGroupBox, QSpinBox, QComboBox, QDialog, QGridLayout, QAction, QListWidget, QListWidgetItem, QSizePolicy, QScrollArea,
     QTreeWidget, QTreeWidgetItem, QHeaderView,
     QInputDialog, QStatusBar, QFrame, QMenu, QTabWidget, QTabBar,
-    QDoubleSpinBox, QDialogButtonBox, QLineEdit, QCheckBox, QSlider,
+    QDoubleSpinBox, QLineEdit, QCheckBox, QSlider,
     QTextEdit, QSplitter, QToolTip, QAbstractSpinBox, QAbstractSlider,
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QPointF, QRectF, QTimer, QSettings
 from PyQt5.QtGui import (
-    QIcon, QImage, QPixmap, QFont, QFontMetrics, QColor, QPainter, QPen, QBrush,
+    QImage, QPixmap, QFont, QFontMetrics, QColor, QPainter, QPen, QBrush,
     QPolygonF, QWheelEvent, QMouseEvent, QKeyEvent, QPainterPath,
 )
 
@@ -121,10 +120,6 @@ CLASS_COLORS = [
     (255, 100, 100), # red
     (100, 255, 200), # mint
 ]
-
-
-def _class_color(index: int) -> Tuple[int, int, int]:
-    return CLASS_COLORS[index % len(CLASS_COLORS)]
 
 
 def _tipped_label(text: str, tooltip: str) -> QLabel:
@@ -1564,23 +1559,6 @@ class AnnotationPreviewWidget(QWidget):
             return self._ai_mask
         return None
 
-    def set_ai_mask(self, mask: np.ndarray, score: float):
-        self._ai_mask = mask
-        self._ai_score = score
-        mask_u8 = mask.astype(np.uint8) * 255
-        contours, _ = cv2.findContours(mask_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        if contours:
-            largest = max(contours, key=cv2.contourArea)
-            # Same tolerance as storage (MASK_SIMPLIFY_EPS): the displayed
-            # contour becomes ground truth if the user edits it, so a coarse
-            # display polygon would silently degrade the saved mask.
-            from .mask_tracker_annotator import MASK_SIMPLIFY_EPS
-            approx = cv2.approxPolyDP(largest, MASK_SIMPLIFY_EPS, True)
-            self._ai_mask_contour_pts = [(float(p[0][0]), float(p[0][1])) for p in approx]
-        else:
-            self._ai_mask_contour_pts = []
-        self.update()
-
     def _request_ai_prediction(self):
         self.ai_prediction_requested.emit()
 
@@ -1859,9 +1837,6 @@ class FrameScrubber(QWidget):
         for f in self._sorted_marks:
             self._by_state.setdefault(self._marks[f], []).append(f)
         self.update()
-
-    def has_marks(self) -> bool:
-        return bool(self._sorted_marks)
 
     def playhead_color(self) -> QColor:
         """The playhead's colour: the state of the frame on screen (white
@@ -2341,9 +2316,8 @@ class TrainWorker(QThread):
 
 # Specks off a predicted mask, and one mask per animal: shared with the
 # headless prediction (mask_tracker_cli predict-frames).
-from .mask_tracker_batch import drop_fragments  # noqa: E402
+from .mask_tracker_batch import drop_fragments  # noqa: E402, F401
 from .mask_tracker_parallel_view import InferenceGrid, ParallelInferenceWorker  # noqa: E402
-from .mtt_predict import drop_overlapping as _drop_overlapping  # noqa: E402
 
 
 class PostTrainInferenceWorker(QThread):
@@ -2449,12 +2423,6 @@ class InferenceWorker(QThread):
         from .mask_tracker_parallel import load_classifier
         return load_classifier(self.classifier_dir)
 
-    @staticmethod
-    def _apply_min_bout_filter(rows, min_bout):
-        """Replace behavior bouts shorter than min_bout frames with NC."""
-        from .mask_tracker_parallel import apply_min_bout_filter
-        apply_min_bout_filter(rows, min_bout)
-
     def run(self):
         import io, sys
         _real_stdout = sys.stdout
@@ -2532,7 +2500,7 @@ class _ClipExtractWorker(QThread):
 
     def run(self):
         try:
-            from .silhouette_extractor import SilhouetteExtractor, _detect_architecture
+            from .silhouette_extractor import _detect_architecture
             from .mask_tracker_inference import MaskInferenceConfig, MultiObjectTracker
 
             architecture = _detect_architecture(self.model_dir)
@@ -2795,8 +2763,8 @@ class _ClassifierTrainWorker(QThread):
         import time as _time
         import torch
         import torch.nn as nn
-        from torch.utils.data import DataLoader, Dataset, random_split
-        from torchvision import transforms, models
+        from torch.utils.data import DataLoader, Dataset
+        from torchvision import transforms
 
         from .behavior_classifier import (
             INPUT_KIND_SCENE, build_scene_model, classification_report,
@@ -3036,7 +3004,7 @@ class _ClassifierTrainWorker(QThread):
         )
         if freeze_backbone:
             self.log_message.emit(
-                f"[Classifier] Backbone frozen — training only the classifier head"
+                "[Classifier] Backbone frozen — training only the classifier head"
             )
         self.log_message.emit(
             f"[Classifier] Optimizer: AdamW (lr={lr:.4f}, weight_decay=1e-4) + CosineAnnealingLR"
@@ -3300,7 +3268,7 @@ class _ClassifierTrainWorker(QThread):
                         f"or checking that composite images look correct."
                     )
 
-        self.log_message.emit(f"[Classifier] Saved: best_classifier.pth, last_classifier.pth, classifier_config.json")
+        self.log_message.emit("[Classifier] Saved: best_classifier.pth, last_classifier.pth, classifier_config.json")
         self.log_message.emit(f"[Classifier] Output: {output_dir}")
 
         self.finished.emit({
@@ -3309,52 +3277,6 @@ class _ClassifierTrainWorker(QThread):
             "best_val_loss": best_val_loss if best_val_loss < float("inf") else None,
             "class_names": class_names,
         })
-
-
-class _SilhouetteExtractionWorker(QThread):
-    progress = pyqtSignal(int, int, str)  # frame_idx, total_frames, video_name
-    video_done = pyqtSignal(str, int)  # video_name, num_tracks
-    finished = pyqtSignal()
-    error = pyqtSignal(str)
-
-    def __init__(self, model_dir, video_paths, output_dir, confidence, max_det):
-        super().__init__()
-        self.model_dir = model_dir
-        self.video_paths = list(video_paths)
-        self.output_dir = output_dir
-        self.confidence = confidence
-        self.max_det = max_det
-        self._stop_flag = False
-
-    def request_stop(self):
-        self._stop_flag = True
-
-    def run(self):
-        try:
-            from .silhouette_extractor import SilhouetteExtractor
-
-            extractor = SilhouetteExtractor(self.model_dir)
-            extractor.load_model()
-
-            for vpath in self.video_paths:
-                if self._stop_flag:
-                    break
-                vname = os.path.basename(vpath)
-                result = extractor.extract_video(
-                    vpath,
-                    self.output_dir,
-                    confidence_threshold=self.confidence,
-                    max_detections=self.max_det,
-                    progress=lambda f, t: self.progress.emit(f, t, vname),
-                    should_stop=lambda: self._stop_flag,
-                )
-                self.video_done.emit(vname, result["num_tracks"])
-
-            self.finished.emit()
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            self.error.emit(str(e))
 
 
 class LiveLossPlot(QWidget):
@@ -3630,82 +3552,6 @@ class ClassifierLossPlot(QWidget):
         y_max = max(all_losses) * 1.1 + 0.01 if all_losses else 1.0
         self._ax.set_ylim(0, y_max)
         self._canvas.draw_idle()
-
-
-class TrainingSamplePreview(QWidget):
-    """Shows sample validation predictions during/after training.
-
-    Displays a grid of annotated images so the user can visually assess
-    model quality without leaving the Training tab.
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._images: List[QPixmap] = []
-        self._labels: List[str] = []
-        self.setMinimumHeight(100)
-
-    def clear(self):
-        self._images.clear()
-        self._labels.clear()
-        self.update()
-
-    def set_images(self, images_rgb: list, labels: list = None):
-        """Set a list of (numpy RGB image) to display in a grid."""
-        self._images.clear()
-        self._labels = labels or []
-        for img_rgb in images_rgb:
-            h, w = img_rgb.shape[:2]
-            bpl = 3 * w
-            qimg = QImage(img_rgb.data, w, h, bpl, QImage.Format_RGB888)
-            self._images.append(QPixmap.fromImage(qimg.copy()))
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.fillRect(self.rect(), QColor(30, 30, 30))
-
-        if not self._images:
-            painter.setPen(QColor(100, 100, 100))
-            painter.drawText(
-                self.rect(), Qt.AlignCenter,
-                "Sample predictions will appear here during training"
-            )
-            painter.end()
-            return
-
-        n = len(self._images)
-        cols = min(n, max(1, self.width() // 200))
-        rows = (n + cols - 1) // cols
-        cell_w = self.width() // cols
-        cell_h = self.height() // rows
-        margin = 4
-
-        for i, pm in enumerate(self._images):
-            r, c = divmod(i, cols)
-            x = c * cell_w + margin
-            y = r * cell_h + margin
-            avail_w = cell_w - 2 * margin
-            avail_h = cell_h - 2 * margin - 16  # room for label
-            scaled = pm.scaled(
-                avail_w, avail_h, Qt.KeepAspectRatio, Qt.SmoothTransformation,
-            )
-            dx = x + (avail_w - scaled.width()) // 2
-            dy = y + (avail_h - scaled.height()) // 2
-            painter.drawPixmap(dx, dy, scaled)
-
-            if i < len(self._labels):
-                painter.setPen(QColor(180, 180, 180))
-                font = painter.font()
-                font.setPixelSize(10)
-                painter.setFont(font)
-                painter.drawText(
-                    x, y + avail_h + 2, avail_w, 14,
-                    Qt.AlignCenter, self._labels[i],
-                )
-
-        painter.end()
 
 
 class FrameExtractWorker(QThread):
@@ -6632,7 +6478,6 @@ class MaskTrackerWindow(QMainWindow):
 
         res = profile["recommended_resolution"]
         if res > 0:
-            target = f"{res}px"
             for i in range(self.combo_track_resolution.count()):
                 if self.combo_track_resolution.itemText(i).startswith(str(res)):
                     self.combo_track_resolution.setCurrentIndex(i)
@@ -7340,7 +7185,7 @@ class MaskTrackerWindow(QMainWindow):
             shutil.rmtree(old, ignore_errors=True)
         else:
             os.rename(old, new)
-        print(f"[MTT] Migrated behavior_classifier -> action_classifier")
+        print("[MTT] Migrated behavior_classifier -> action_classifier")
 
     def _migrate_model_folder_names(self):
         """Check for YOLO model folders using old generic naming and offer to rename."""
@@ -8744,18 +8589,6 @@ class MaskTrackerWindow(QMainWindow):
             label = getattr(self, "_focus_label", "focus")
             title += f" ({label}: {len(self._extracted_frames)} frames)"
         self.setWindowTitle(title)
-
-    def _load_existing_frames(self):
-        folder = QFileDialog.getExistingDirectory(self, "Select Frames Folder")
-        if not folder:
-            return
-        self._output_dir = folder
-        self.lbl_output_dir.setText(folder)
-        self.lbl_output_dir.setStyleSheet("color: #cccccc; font-size: 10px;")
-        self._scan_frames_dir(folder)
-        if self._extracted_frames:
-            self._select_frame_row(0)
-        self.status_bar.showMessage(f"Loaded {len(self._extracted_frames)} frames from {folder}")
 
     def _on_frame_item_changed(self, current, _previous):
         """Handle QTreeWidget currentItemChanged signal."""
@@ -10826,8 +10659,6 @@ class MaskTrackerWindow(QMainWindow):
     def _show_train_complete_dialog(self, infer_info: str = None):
         s = getattr(self, "_last_train_summary", {})
         run_dir = s.get("run_dir", "")
-        iters = s.get("iters", "?")
-        best_str = s.get("best_str", "N/A")
 
         if s.get("stopped_by_user"):
             title = "Training Stopped"
@@ -10861,89 +10692,6 @@ class MaskTrackerWindow(QMainWindow):
         self.lbl_train_status.setText(f"Error: {msg}")
         QMessageBox.critical(self._seg_train_window if getattr(self, "_window_only", False) else self,
                              "Training Error", msg)
-
-    def _show_training_samples(self, model_dir: str):
-        """Run the trained model on a few random frames and show predictions."""
-        if not self._extracted_frames:
-            return
-
-        # Pick up to 4 random frames
-        sample_paths = []
-        indices = list(range(len(self._extracted_frames)))
-        random.shuffle(indices)
-        for i in indices[:4]:
-            _, _, fp = self._extracted_frames[i]
-            sample_paths.append(fp)
-
-        if not sample_paths:
-            return
-
-        try:
-            import json as _json
-            config_path = os.path.join(model_dir, "training_config.json")
-            arch = "maskrcnn"
-            if os.path.exists(config_path):
-                with open(config_path) as f:
-                    cfg = _json.load(f)
-                arch = cfg.get("architecture", "maskrcnn")
-
-            if arch == "yolov11-seg":
-                from .yolo_inference import YOLOInference
-                engine = YOLOInference(model_dir, device="auto", use_masks=True)
-            else:
-                from .mask_tracker_inference import MaskRCNNInference
-                engine = MaskRCNNInference(model_dir, device="auto")
-            engine.load_model()
-            from .mtt_roi import frame_source, frame_sources
-            pdir = getattr(self, "_project_dir", None)
-            srcs = frame_sources(pdir) if pdir and hasattr(engine, "use_source") else {}
-
-            annotated_images = []
-            labels = []
-            for fp in sample_paths:
-                img = cv2.imread(fp)
-                if img is None:
-                    continue
-                if srcs:        # its camera's flat-field / trial's ROI
-                    engine.use_source(frame_source(fp, srcs) or "")
-                img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-                result = engine.predict(img_rgb, confidence_threshold=0.3)
-
-                # Draw detections on image
-                overlay = img_rgb.copy()
-                n = len(result.get("scores", []))
-                for j in range(n):
-                    score = float(result["scores"][j])
-                    box = result["boxes"][j]
-                    x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
-                    color = (41, 121, 255)  # blue
-
-                    # Draw mask contour if available
-                    if result.get("masks") is not None and j < len(result["masks"]):
-                        mask_u8 = result["masks"][j].astype(np.uint8) * 255
-                        contours, _ = cv2.findContours(
-                            mask_u8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE,
-                        )
-                        cv2.drawContours(overlay, contours, -1, color, 2)
-                    else:
-                        cv2.rectangle(overlay, (x1, y1), (x2, y2), color, 2)
-
-                    # Score label
-                    cv2.putText(
-                        overlay, f"{score:.2f}", (x1, max(y1 - 5, 12)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1,
-                    )
-
-                annotated_images.append(overlay)
-                labels.append(
-                    f"{os.path.basename(fp)} — {n} det"
-                )
-
-            if annotated_images:
-                self._training_sample_preview.set_images(annotated_images, labels)
-
-        except Exception as e:
-            print(f"[MTT] Sample preview error: {e}")
 
     # ==================================================================
     # Classifier
@@ -11148,40 +10896,6 @@ class MaskTrackerWindow(QMainWindow):
                 item.setForeground(src.foreground())
                 item.setData(Qt.UserRole, src.data(Qt.UserRole))
                 self.list_cls_categories.addItem(item)
-
-    def _add_behavior_category(self):
-        name, ok = QInputDialog.getText(
-            self, "Add Behavior Category",
-            "Behavior name (e.g. grooming, rearing, locomotion):"
-        )
-        if not ok or not name.strip():
-            return
-        name = name.strip()
-        colors = list(BEHAVIOR_COLORS)
-        color = colors[self.list_cls_categories.count() % len(colors)]
-        item = QListWidgetItem(f"● {name}")
-        item.setForeground(QColor(color))
-        item.setData(Qt.UserRole, {"name": name, "color": color})
-        self.list_cls_categories.addItem(item)
-
-    def _edit_behavior_category(self):
-        item = self.list_cls_categories.currentItem()
-        if not item:
-            return
-        data = item.data(Qt.UserRole)
-        name, ok = QInputDialog.getText(
-            self, "Edit Category", "Behavior name:", text=data["name"]
-        )
-        if not ok or not name.strip():
-            return
-        data["name"] = name.strip()
-        item.setText(f"● {name.strip()}")
-        item.setData(Qt.UserRole, data)
-
-    def _remove_behavior_category(self):
-        row = self.list_cls_categories.currentRow()
-        if row >= 0:
-            self.list_cls_categories.takeItem(row)
 
     def _add_classifier_videos(self):
         files, _ = QFileDialog.getOpenFileNames(
@@ -12203,7 +11917,6 @@ class MaskTrackerWindow(QMainWindow):
         )
 
         n_categories = len(counts)
-        total_labels = sum(counts.values())
         data_lines = [
             f"Trainable animals: {n_composites}  |  Classes: {n_categories}",
             "  ".join(f"{name}: {n}" for name, n in counts.most_common()),
@@ -12219,14 +11932,6 @@ class MaskTrackerWindow(QMainWindow):
                 f"⚠ Need at least 2 behavior categories (have {n_categories}). "
                 f"Label clips with different behaviors to enable training."
             )
-
-    def _get_current_category_names(self) -> set:
-        names = set()
-        for i in range(self.list_cls_categories.count()):
-            data = self.list_cls_categories.item(i).data(Qt.UserRole)
-            if data:
-                names.add(data["name"])
-        return names
 
     def _check_and_reset_clips_for_removed_behaviors(
         self, new_names: set, parent=None,
@@ -12882,7 +12587,7 @@ class MaskTrackerWindow(QMainWindow):
                 "How should existing behavior labels be handled?"
             )
             btn_keep = msg.addButton("Keep Labels", QMessageBox.AcceptRole)
-            btn_reset = msg.addButton("Reset to Pending", QMessageBox.DestructiveRole)
+            msg.addButton("Reset to Pending", QMessageBox.DestructiveRole)
         else:
             msg.setText(
                 f"Re-run the mask model on {n_total} clip(s)?\n\n"
@@ -12890,7 +12595,7 @@ class MaskTrackerWindow(QMainWindow):
                 "currently selected model."
             )
             btn_keep = None
-            btn_reset = msg.addButton("Re-extract", QMessageBox.AcceptRole)
+            msg.addButton("Re-extract", QMessageBox.AcceptRole)
         btn_cancel = msg.addButton(QMessageBox.Cancel)
         msg.exec_()
 

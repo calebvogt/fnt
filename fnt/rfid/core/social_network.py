@@ -211,14 +211,3 @@ def social_networks(gbi: pd.DataFrame, meta: pd.DataFrame | None = None,
     say(f"{len(net_stats)} daily networks")
     return {"node_stats": node_stats[NODE_COLUMNS] if len(node_stats) else node_stats,
             "net_stats": net_stats[NET_COLUMNS] if len(net_stats) else net_stats}
-
-
-class SocialNetworkAnalyzer:
-    """Config-driven wrapper around :func:`social_networks`."""
-
-    def __init__(self, config=None):
-        self.config = config
-
-    def run(self, gbi: pd.DataFrame, meta=None, animals=None, progress=None):
-        days = getattr(self.config, "analysis_days", None) if self.config else None
-        return social_networks(gbi, meta, animals, days, progress)

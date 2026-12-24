@@ -193,7 +193,6 @@ def relink_folder(folder: str, overrides: Optional[Dict] = None, tracked_video: 
 
     aside = mtt_runs.move_tracking_aside_dir(folder)
     say(f"[relink] old outputs -> {aside}")
-    import pandas as pd
     from .mask_tracker_inference import add_names_and_velocities
     if store:
         new_store = os.path.join(folder, os.path.basename(store))

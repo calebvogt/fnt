@@ -32,7 +32,7 @@ import shutil
 import subprocess
 import wave
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -265,9 +265,3 @@ def build_session(det: pd.DataFrame, out_dir: str, audio_roots: Sequence[str],
                         f' {extra}\n')
     log(f"{len(key)} excerpts in {ex_dir}")
     return key
-
-
-def map_to_source(key: pd.DataFrame, excerpt: str, t: float) -> Tuple[str, float]:
-    """(recording, time in the recording) of time ``t`` in an excerpt."""
-    r = key.loc[key.excerpt == excerpt].iloc[0]
-    return r.recording, float(r.start_s) + t

@@ -192,14 +192,6 @@ class ConfigManager:
         return ConfigManager.load_from_file(path)
 
     @staticmethod
-    def load_raw(output_dir: str) -> dict | None:
-        path = ConfigManager.config_path(output_dir)
-        if not os.path.exists(path):
-            return None
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
-
-    @staticmethod
     def save_to_file(config: RFIDConfig, filepath: str) -> None:
         """Write a config anywhere - a preset to reuse for the next dataset."""
         folder = os.path.dirname(os.path.abspath(filepath))

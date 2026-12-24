@@ -32,7 +32,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                              QSlider, QSplitter, QTextEdit, QVBoxLayout,
                              QWidget)
 
-from fnt.paths import describe_location, is_network_path
+from fnt.paths import is_network_path
 from fnt.theme import BLUE_BUTTON_STYLE as BLUE_BUTTON, apply_dark_theme
 from fnt.videoProcessing.camera_grid_encode import (
     EncodeSettings, GridLayout, best_grid, build_chunk_command,

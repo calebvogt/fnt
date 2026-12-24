@@ -32,8 +32,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional
 
 from .mad_labels import pred_csv_sibling_path
@@ -384,17 +383,6 @@ class RunManifest:
         }
         assert self._fh is not None
         self._fh.write(json.dumps(rec) + "\n")
-        self._fh.flush()
-
-    def record_skipped(self, wav_path: str) -> None:
-        self.open()
-        assert self._fh is not None
-        self._fh.write(json.dumps({
-            'wav_path': os.path.abspath(wav_path),
-            'name': os.path.basename(wav_path),
-            'status': 'skipped',
-            'ts': time.time(),
-        }) + "\n")
         self._fh.flush()
 
     # -- reading --------------------------------------------------------

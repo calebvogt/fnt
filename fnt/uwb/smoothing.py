@@ -1,4 +1,4 @@
-﻿"""Track smoothing for UWB fixes: every method by time (Seconds) or by reads (Samples).
+"""Track smoothing for UWB fixes: every method by time (Seconds) or by reads (Samples).
 
 Tags flashed at different rates (10/1, 4/1, 1/1 deliver about 7, 2 and 0.7 reads/s) record the same
 movement with very different numbers of reads. A window counted in reads therefore smooths a different

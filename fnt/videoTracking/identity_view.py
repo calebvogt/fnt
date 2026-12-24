@@ -369,7 +369,6 @@ class Scene:
 
     def hit(self, n, x, y) -> Optional[Dict]:
         """The detection under canvas point (x, y) on frame n (its mask, else the nearest centre within reach)."""
-        import cv2
         cam = self.cell_at(x, y)
         if cam is None or cam not in self.readers:
             return None

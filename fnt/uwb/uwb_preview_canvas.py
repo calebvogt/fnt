@@ -47,7 +47,7 @@ except Exception as _e:  # pragma: no cover - depends on optional PyOpenGL
 
 from PyQt5.QtCore import Qt, pyqtSignal   # cursor shapes; ROI draw signals
 from PyQt5.QtCore import QPointF, QRectF
-from PyQt5.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPen,
+from PyQt5.QtGui import (QBrush, QColor, QLinearGradient, QPainter, QPen,
                          QPolygonF)
 from PyQt5.QtWidgets import QWidget
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
@@ -444,7 +444,6 @@ def label_halo(color, linewidth=2.0):
     be interpreted, so a bad value degrades to plain text rather than raising
     inside a render loop.
     """
-    import matplotlib.patheffects as pe
     from matplotlib.colors import to_rgb
 
     try:

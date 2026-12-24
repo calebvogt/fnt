@@ -8,7 +8,6 @@ from scipy import signal
 from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
                              QPushButton, QLabel, QFileDialog, QMessageBox, 
                              QGroupBox, QLineEdit, QSpinBox, QDoubleSpinBox, QCheckBox)
-from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT as NavigationToolbar
@@ -334,7 +333,7 @@ class AudioTrimWindow(QWidget):
             ax.set_title('Audio Spectrogram', fontsize=12, fontweight='bold')
             
             # Add colorbar
-            cbar = self.figure.colorbar(im, ax=ax, label='Power (dB)')
+            self.figure.colorbar(im, ax=ax, label='Power (dB)')
             
             # Set y-axis limit to show high frequencies better
             # If sample rate supports it, show up to 125 kHz

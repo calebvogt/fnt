@@ -1,4 +1,4 @@
-﻿"""Midline keypoints from Mask Tracker masks: a body centreline and keypoints along it, for every frame of a track.
+"""Midline keypoints from Mask Tracker masks: a body centreline and keypoints along it, for every frame of a track.
 
 For each frame's mask (from ``<video>_MaskTracker/<video>_tracks.h5``, written when a video is tracked with
 ``--save-masks``): keep the largest piece, fill holes, smooth the outline; thin it to its skeleton and keep the longest

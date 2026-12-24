@@ -61,7 +61,7 @@ from fnt.usv.usv_detector.mad_project import (
     MADProjectConfig, PROJECT_INFO_FILENAME, create_mad_project,
 )
 from fnt.usv.usv_detector.mad_sampling import (
-    SampleSpec, parse_channel, sample_paths)
+    SampleSpec, parse_channel)
 from fnt.usv.usv_detector.mad_sampling import draw as _sampling_draw
 from fnt.usv.usv_detector.mad_sampling import prepare as _sampling_prepare
 from fnt.usv.usv_detector.spectrogram import load_audio
@@ -999,38 +999,6 @@ class MADSpectrogramWidget(SpectrogramWidget):
         self.clear_sam_prompts()
         self.update()
 
-    def set_mask(self, arr: np.ndarray) -> None:
-        """Replace the confirmed mask (e.g. reconstructed from examples)."""
-        if (self.n_freq_bins is None or self.n_time_frames is None):
-            self.mask = arr.copy()
-            return
-        want_shape = (self.n_freq_bins, self.n_time_frames)
-        if arr.shape == want_shape:
-            self.mask = arr.astype(np.uint8, copy=False)
-        else:
-            padded = np.zeros(want_shape, dtype=np.uint8)
-            h = min(arr.shape[0], want_shape[0])
-            w = min(arr.shape[1], want_shape[1])
-            padded[:h, :w] = arr[:h, :w]
-            self.mask = padded
-        self._pending = np.zeros_like(self.mask)
-        self._pending_bbox = None
-        self._mask_dirty = False
-        self.update()
-
-    def get_mask(self) -> Optional[np.ndarray]:
-        return self.mask
-
-    def is_mask_dirty(self) -> bool:
-        return self._mask_dirty
-
-    def clear_mask(self) -> None:
-        if self.mask is None:
-            return
-        self.mask[:] = 0
-        self._mask_dirty = True
-        self.update()
-
     # --- predictions ---------------------------------------------------
     def set_view_mode(self, mode: str) -> None:
         if mode not in ('spec', 'overlay', 'mask_only'):
@@ -1320,9 +1288,6 @@ class MADSpectrogramWidget(SpectrogramWidget):
             return False
         f0, f1, t0, t1 = self._pending_bbox
         return bool(self._pending[f0:f1, t0:t1].any())
-
-    def get_pending(self) -> Optional[np.ndarray]:
-        return self._pending
 
     def _pending_dirty_box(self):
         """(f0, f1, t0, t1) covering every pixel that can be set in
@@ -3162,11 +3127,6 @@ def _list_wavs_in_folder(folder: str, recursive: bool = False) -> List[str]:
             if fn.lower().endswith('.wav') and not fn.startswith('.'):
                 out.append(os.path.join(dirpath, fn))
     return out
-
-
-def _mask_sibling_path(wav_path: str) -> str:
-    stem = Path(wav_path).stem
-    return str(Path(wav_path).with_name(stem + LABEL_SUFFIX))
 
 
 # ======================================================================
@@ -7676,7 +7636,7 @@ class MADMainWindow(QMainWindow):
         # detections list is exempt: clicking it gives it focus so Up/Down
         # navigate detections (see eventFilter); clicking the spectrogram
         # takes focus back so arrows control the preview again.
-        from PyQt5.QtWidgets import QAbstractButton, QAbstractSlider
+        from PyQt5.QtWidgets import QAbstractButton
         for child in self.left_column.findChildren(QWidget):
             if isinstance(child, (QAbstractButton, QListWidget, QTreeWidget)):
                 child.setFocusPolicy(Qt.NoFocus)
@@ -9007,13 +8967,6 @@ class MADMainWindow(QMainWindow):
         if hasattr(self, '_infer_body'):
             self._infer_body.setVisible(on)
 
-    def _on_train_new_toggled(self, on: bool):
-        """Reveal/hide the training-config block under the 'Train a new model'
-        checkbox, and relabel the action button."""
-        if hasattr(self, '_train_config_widget'):
-            self._train_config_widget.setVisible(on)
-        self._update_run_button()
-
     def _on_run_clicked(self):
         """The inference section's button. Training has its own now."""
         self._reveal_section('infer')
@@ -9734,31 +9687,6 @@ class MADMainWindow(QMainWindow):
                 bits.append(f"+{n_add} training example(s) restored")
             detail = "  [" + ", ".join(bits) + "]"
         self._log(f"Undo: {snap['label']}{detail}")
-
-    def _purge_review_annotation(self, ann: dict):
-        """Remove all persisted traces of one detection — its CSV row, stored
-        crop, and any saved training example. Does NOT touch the in-memory
-        annotation list (the caller rebuilds it)."""
-        self._remove_pred_csv_row(ann)
-        self._delete_pred_crop(ann)
-        aid = ann.get('id')
-        if not aid:
-            return
-        self._remember_undo_example(aid)
-        if self._project is not None:
-            try:
-                from fnt.usv.usv_detector.mad_examples import delete_example
-                delete_example(self._project.training_data_dir, aid)
-            except Exception:
-                pass
-        wav = self._active_review_wav_path()
-        if wav:
-            try:
-                from fnt.usv.usv_detector.fnt_mask_store import (
-                    masks_sibling_path, td_delete)
-                td_delete(masks_sibling_path(wav), aid)
-            except Exception:
-                pass
 
     def _clear_all_detections(self):
         """Bulk-remove this file's detections by status. A dialog lets the user
@@ -11757,26 +11685,6 @@ class MADMainWindow(QMainWindow):
         self._reviewed_count += n
         self._maybe_prompt_next_file()
 
-    def _reject_all_preds(self):
-        preds = self._pred_indices()
-        if not preds:
-            return
-        self._snapshot_for_undo("Reject All", crops=False)
-        self._log(f"Reject All — {len(preds)} prediction(s)")
-        # Recorded decisions: mark each rejected and keep it visible (red).
-        anns = [self.spectrogram.annotations[i] for i in preds]
-        self._batch_write_pred_csv_status(anns, 'rejected')
-        for ann in anns:
-            self._save_rejection_negative(ann)
-            ann['status'] = 'rejected'
-        self.spectrogram.update()
-        self._pred_review_idx = None
-        self._refresh_annotation_list()
-        self._update_pred_review_widgets()
-        self.status_bar.showMessage(f"Rejected {len(preds)} prediction(s)")
-        self._reviewed_count += len(preds)
-        self._maybe_prompt_next_file()
-
     def _apply_gallery_marks(self, marks: Dict[str, str]) -> int:
         """Commit a batch of gallery accept/reject decisions.
 
@@ -12989,22 +12897,6 @@ class MADMainWindow(QMainWindow):
     def _dismiss_training_view(self):
         return
 
-    def _clear_preview(self):
-        """Blank the shared spectrogram/waveform canvas (no file shown) and
-        clear its detections. Used when entering the Inference tab without a
-        deploy file selected, so the Label tab's preview doesn't linger."""
-        self._stop_playback()
-        self.audio_data = None
-        self.sample_rate = None
-        self.spectrogram.mask = None
-        self.spectrogram.set_audio_data(None, None)
-        self.waveform_overview.set_audio_data(None, None)
-        self.spectrogram.annotations.clear()
-        self.spectrogram._selected_ann_idx = None
-        self._pred_review_idx = None
-        self.spectrogram.update()
-        self._refresh_annotation_list()
-
     def _on_training_finished(self, ok: bool):
         self._training_active = False
         self._set_train_config_enabled(True)   # unlock config controls
@@ -14069,22 +13961,6 @@ class MADMainWindow(QMainWindow):
                 return i
         return None
 
-    def _browse_deploy_model(self):
-        root = (self._infer_model_project_dir
-                or (os.path.join(self._project.project_dir, 'models')
-                    if self._project else None)
-                or os.path.expanduser("~"))
-        start = root if os.path.isdir(root) else os.path.expanduser("~")
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select trained weights", start,
-            "PyTorch weights (*.pt *.pth);;All Files (*)"
-        )
-        if path:
-            label = os.path.basename(os.path.dirname(path)) or os.path.basename(path)
-            self.combo_deploy_model.addItem(label, path)
-            self.combo_deploy_model.setCurrentIndex(
-                self.combo_deploy_model.count() - 1)
-
     def _browse_infer_project(self):
         start = (self._infer_model_project_dir
                  or (self._project.project_dir if self._project else None)
@@ -15099,7 +14975,7 @@ class MADMainWindow(QMainWindow):
             "on Windows is CPU-only.\n"
             "    The CUDA builds live on PyTorch's own index, which is what the "
             "--index-url above selects.\n"
-            f"  • The CUDA tag must be <= what your driver supports"
+            "  • The CUDA tag must be <= what your driver supports"
             + (f" (yours: CUDA {driver_cuda:g})" if driver_cuda else "")
             + f"; '{tag}' is the right one here.\n"
             f"  • Your Python is {pyver} — the chosen torch must publish wheels "
@@ -15127,7 +15003,7 @@ class MADMainWindow(QMainWindow):
                 detail.append(f"Driver supports up to:    CUDA {driver_cuda:g}")
             detail += [
                 f"Installed PyTorch:        {ver}",
-                f"PyTorch built against:    "
+                "PyTorch built against:    "
                 + (f"CUDA {built_cuda}" if built_cuda
                    else "CPU only (no CUDA)"),
                 f"Environment:              {env}  (Python {pyver})",
@@ -15356,14 +15232,6 @@ class MADMainWindow(QMainWindow):
     def _shortcut_zoom_out(self):
         if not self._focus_is_edit():
             self._zoom_out()
-
-    def _shortcut_next_file(self):
-        if not self._focus_is_edit() and self.btn_next_file.isEnabled():
-            self._next_file()
-
-    def _shortcut_prev_file(self):
-        if not self._focus_is_edit() and self.btn_prev_file.isEnabled():
-            self._prev_file()
 
     def _shortcut_toggle_playback(self):
         if self._focus_is_edit():
@@ -18995,33 +18863,6 @@ class MADMainWindow(QMainWindow):
         )
 
     @staticmethod
-    def _drop_other_examples_for_blob(wav_path: str, blob_id, keep_id: str):
-        """Delete any other stored example for this detection.
-
-        One detection is one example. Before label ids were deterministic, each
-        accept minted a new uuid, so re-accepting stacked copies; this removes
-        the strays so the count in the store matches the calls on screen.
-        """
-        from fnt.usv.usv_detector.fnt_mask_store import (
-            example_kind, masks_sibling_path, td_delete, td_iter_meta)
-        h5 = masks_sibling_path(wav_path)
-        if not os.path.isfile(h5):
-            return
-        try:
-            stale = [m.get('id') for m in td_iter_meta(h5)
-                     if m.get('id') and m.get('id') != keep_id
-                     and m.get('blob_id') is not None
-                     and str(m.get('blob_id')) == str(blob_id)
-                     and example_kind(m) == 'label']
-        except Exception:
-            return
-        for eid in stale:
-            try:
-                td_delete(h5, eid)
-            except Exception:
-                pass
-
-    @staticmethod
     def _label_example_id(wav_path: str, blob_id) -> str:
         """Deterministic id for the label confirmed from one detection.
 
@@ -19169,7 +19010,6 @@ class MADMainWindow(QMainWindow):
         from fnt.usv.usv_detector.mad_dataset import spec_to_image
 
         sg = self.spectrogram
-        cfg = self._project
         sp = self._spec_params()
         f0, f1, t0, t1, local = comp
         # Take the grid from the canvas, not the project config: the loaded file
@@ -19683,7 +19523,7 @@ class MADMainWindow(QMainWindow):
         """Remove one metadata key — "no correction" is the absence of the key,
         not a sentinel, so clearing has to actually delete it."""
         import json
-        from fnt.usv.usv_detector.fnt_mask_store import td_read_example, td_update_meta
+        from fnt.usv.usv_detector.fnt_mask_store import td_read_example
         ex = td_read_example(store_path, str(example_id))
         if ex is None:
             return
@@ -20123,9 +19963,6 @@ class MADMainWindow(QMainWindow):
                 QMessageBox.warning(self, "Could not save", msg)
             except Exception:
                 pass
-
-    def _clear_store_write_errors(self):
-        self._store_write_errors = []
 
     def _wait_for_audio_load(self, timeout_ms: int = 15000) -> bool:
         """Block until the loaded file is USABLE (tests, and shutdown).
@@ -21616,15 +21453,6 @@ class MADMainWindow(QMainWindow):
     # ==================================================================
     # Training / Inference launch
     # ==================================================================
-    def _labeled_wavs(self) -> List[str]:
-        """Only wavs with sibling _FNT_MAD_labels.png."""
-        out: List[str] = []
-        for w in self.audio_files:
-            png = _mask_sibling_path(w)
-            if os.path.isfile(png):
-                out.append(w)
-        return out
-
     def _view_db_range(self) -> tuple:
         """dB range for view-scoped inference — the whole file's, so a Quick
         Inference on one window agrees with a full run on the same file."""

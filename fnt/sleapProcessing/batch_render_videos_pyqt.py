@@ -13,7 +13,7 @@ from pathlib import Path
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QLabel, QTextEdit, QFileDialog, QGroupBox, QCheckBox, QComboBox,
-    QMessageBox, QListWidget, QListWidgetItem
+    QMessageBox, QListWidget
 )
 from PyQt5.QtCore import QThread, pyqtSignal, QTimer
 from PyQt5.QtGui import QFont
@@ -60,9 +60,9 @@ class RenderWorker(QThread):
             
             summary = f"\n{'='*60}\n"
             if self._stop_requested:
-                summary += f"⚠️ Video rendering stopped by user!\n"
+                summary += "⚠️ Video rendering stopped by user!\n"
             else:
-                summary += f"✅ Video rendering complete!\n"
+                summary += "✅ Video rendering complete!\n"
             summary += f"Videos rendered: {total_processed}\n"
             summary += f"Videos skipped: {total_skipped}\n"
             summary += f"Total videos: {total_processed + total_skipped}\n"
@@ -88,7 +88,7 @@ class RenderWorker(QThread):
             
             if not video_file:
                 self.progress.emit(f"⚠️ Could not find original video for {os.path.basename(slp_file)}")
-                self.progress.emit(f"   Rendering without frame range specification...")
+                self.progress.emit("   Rendering without frame range specification...")
             
             # Build sleap-render command
             cmd = ["sleap-render", slp_file, "-o", video_output]
@@ -136,7 +136,6 @@ class RenderWorker(QThread):
         """Find the original video file from the .slp filename"""
         # Remove .predictions.slp and timestamp to get original video name
         # Example: F9039_PreLDB.mp4.251104_202452.predictions.slp -> F9039_PreLDB.mp4
-        import re
         basename = os.path.basename(slp_file)
         # Pattern: {videoname}.{timestamp}.predictions.slp
         match = re.match(r'(.+)\.\d{6}_\d{6}\.predictions\.slp$', basename)

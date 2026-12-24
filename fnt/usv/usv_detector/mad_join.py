@@ -184,15 +184,6 @@ def pair_test(a: Dict, b: Dict, cfg: JoinConfig, max_gap_frames: int
     return step, gap
 
 
-def band_rule_test(a: Dict, b: Dict, max_gap_frames: int, max_freq_gap_bins: int = 8,
-                   concurrent_fraction: float = 0.5) -> bool:
-    """Inference's own pair test (merge_consecutive_blobs): gap and band
-    gating only, no pitch continuity. For comparing the two rules."""
-    from .mad_inference import _bands_joinable
-    return (b["t_start"] - a["t_end_exclusive"] <= max_gap_frames
-            and _bands_joinable(a, b, max_freq_gap_bins, concurrent_fraction))
-
-
 def plan_chains(pieces: List[Dict], cfg: JoinConfig, dt_s: float) -> List[List[Dict]]:
     """The chains of two or more pieces to join, each in onset order."""
     order = sorted(pieces, key=lambda p: (p["t_start"], p["f_low"], p["blob_id"]))
@@ -682,18 +673,6 @@ def undo_file(h5_path: str, *, dry_run: bool = False) -> Dict:
         else:
             n = _apply_restore(f, plan)
     return {"path": h5_path, "status": "stale" if n["stale"] else "ok", **n}
-
-
-def join_status(h5_path: str) -> Dict:
-    """``{joined, n_calls, n_pieces, gap_s, max_df_khz}`` from root attrs."""
-    import h5py
-    with h5py.File(h5_path, "r") as f:
-        a = f.attrs
-        return {"joined": UNJOINED_GROUP in f,
-                "n_calls": int(a.get("join_n_calls", 0)),
-                "n_pieces": int(a.get("join_n_pieces", 0)),
-                "gap_s": float(a["join_gap_s"]) if "join_gap_s" in a else None,
-                "max_df_khz": float(a["join_max_df_khz"]) if "join_max_df_khz" in a else None}
 
 
 # ----------------------------------------------------------------------

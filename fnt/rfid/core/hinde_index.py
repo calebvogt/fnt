@@ -111,14 +111,3 @@ def hinde_summary(events: pd.DataFrame) -> pd.DataFrame:
     out["hinde_index"] = np.where(
         out["total"] > 0, (out["made"] - out["broke"]) / out["total"], np.nan)
     return out
-
-
-class HindeIndexCalculator:
-    """Convenience wrapper producing both scopes."""
-
-    def __init__(self, config=None):
-        self.config = config
-
-    def run(self, gbi: pd.DataFrame, progress=None) -> dict[str, pd.DataFrame]:
-        return {scope: hinde_index(gbi, scope, progress=progress)
-                for scope in ("broad", "narrow")}

@@ -45,7 +45,7 @@ from __future__ import annotations
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -365,10 +365,6 @@ class TrackMaskReader:
     def rows_for_frame(self, frame_idx: int) -> List[int]:
         span = self._rows_by_frame.get(int(frame_idx))
         return list(range(span[0], span[1])) if span else []
-
-    def frame_range_for_object(self, obj_id: int) -> Optional[Tuple[int, int]]:
-        sel = self.frame[self.object_id == int(obj_id)]
-        return (int(sel.min()), int(sel.max())) if sel.size else None
 
     def mask_for_row(self, row: int) -> Optional[np.ndarray]:
         """Decode one detection's mask, or None if the run was box-only."""

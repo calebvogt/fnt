@@ -20,7 +20,7 @@ import time
 import subprocess
 import numpy as np
 import tempfile
-from typing import List, Tuple, Optional
+from typing import List, Optional
 
 
 def is_network_path(path):
@@ -62,7 +62,7 @@ from PyQt5.QtWidgets import (
     QProgressBar, QCheckBox, QScrollArea, QFrame, QTableWidget,
     QTableWidgetItem, QHeaderView, QSplitter, QSizePolicy
 )
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QUrl, QTimer
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
 from PyQt5.QtGui import QImage, QPixmap, QFont, QPainter, QPen, QBrush, QColor
 
 # Playback is driven by OpenCV frame stepping into the preview label rather than
@@ -301,7 +301,7 @@ class BatchTrimWorker(QThread):
             
             # Diagnostic output
             self.output_message.emit(f"\n{'='*80}\n")
-            self.output_message.emit(f"📊 VIDEO DIAGNOSTICS:\n")
+            self.output_message.emit("📊 VIDEO DIAGNOSTICS:\n")
             self.output_message.emit(f"  Input file: {os.path.basename(config.video_path)}\n")
             self.output_message.emit(f"  Video FPS: {config.fps}\n")
             self.output_message.emit(f"  Video dimensions: {config.width}x{config.height}\n")
@@ -536,7 +536,7 @@ class BatchTrimWorker(QThread):
 
             # Output final diagnostics
             self.output_message.emit(f"\n{'='*80}\n")
-            self.output_message.emit(f"📊 PROCESSING RESULTS:\n")
+            self.output_message.emit("📊 PROCESSING RESULTS:\n")
             self.output_message.emit(f"  Expected frames: {expected_frames}\n")
             self.output_message.emit(f"  Actual frames: {final_frame_count}\n")
             self.output_message.emit(f"  Expected duration: {trim_duration:.2f}s @ {config.fps}fps\n")
@@ -547,10 +547,10 @@ class BatchTrimWorker(QThread):
                 if config.export_gif:
                     # palettegen/paletteuse report frame counts differently, so
                     # the strict expected-vs-actual check doesn't apply to GIFs.
-                    self.output_message.emit(f"  ✅ Looping GIF created\n")
+                    self.output_message.emit("  ✅ Looping GIF created\n")
                     self.output_message.emit(f"✅ Successfully processed: {os.path.basename(config.video_path)}\n")
                 elif final_frame_count == expected_frames:
-                    self.output_message.emit(f"  ✅ Frame count matches expected!\n")
+                    self.output_message.emit("  ✅ Frame count matches expected!\n")
                     self.output_message.emit(f"✅ Successfully processed: {os.path.basename(config.video_path)}\n")
                 else:
                     frame_diff = final_frame_count - expected_frames

@@ -14,7 +14,6 @@ Or run directly to use the sample data file.
 """
 
 import sys
-import os
 from pathlib import Path
 
 try:

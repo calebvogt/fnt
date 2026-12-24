@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict
 
 __all__ = ["rebuild_annotations_csv", "rebuild_folder", "rows_for_wav"]
 
@@ -199,7 +199,6 @@ def _recompute_features(wav_path: str, rows, grid: Dict, masks) -> int:
                 float(r.get("start_s") or 0.0), nperseg, noverlap, sr)))
             t1 = int(round(seconds_to_frames(
                 float(r.get("stop_s") or 0.0), nperseg, noverlap, sr)))
-            f0 = int(round(float(r.get("min_freq_hz") or 0.0) / df))
             t0, t1 = max(0, t0), min(spec_db.shape[1], t1)
             if t1 <= t0:
                 continue

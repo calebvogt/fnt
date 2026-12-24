@@ -11,7 +11,6 @@ Typical use from the main window::
 """
 
 import os
-import subprocess
 import sys
 
 from PyQt5.QtCore import QObject, QProcess, pyqtSignal
@@ -71,8 +70,6 @@ TOOL_REGISTRY = {
         # --- Tracking ---
         ToolSpec("mask_tracker", "fnt.videoTracking.mask_tracker_gui",
                  "MaskTrackerWindow", "SAM2 Mask Tracker"),
-        ToolSpec("mask_pose_tracker", "fnt.videoTracking.mask_pose_tracker_gui",
-                 "MaskPoseTrackerGUI", "Mask Pose Tracker"),
         ToolSpec("simple_tracker", "fnt.videoTracking.simple_tracker_gui_v2",
                  "SimpleTrackerGUI", "Simple Tracker"),
 

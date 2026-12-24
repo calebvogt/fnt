@@ -42,7 +42,7 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -150,20 +150,6 @@ class Element:
         if self.times.size == 1:
             return np.full(np.shape(t), self.freqs[0], dtype=float)
         return np.interp(t, self.times, self.freqs)
-
-    @classmethod
-    def from_endpoints(cls, id, t0, t1, f_start, f_end, meta=None) -> "Element":
-        """A straight-line contour from a detection's start/end frequencies.
-
-        The fallback for callers that have summary columns but no stored mask
-        (the per-wav CSV, say). It captures the sweep direction, which is most
-        of what the shape test needs, but not curvature -- prefer
-        :func:`contour_from_patch` whenever the mask is available.
-        """
-        return cls(id=str(id), times=np.array([float(t0), float(t1)]),
-                   freqs=np.array([float(f_start), float(f_end)]),
-                   meta=dict(meta or {}))
-
 
 def contour_from_mask(mask, *, f_bin_offset: int, t_frame_offset: int,
                       sample_rate: float, nfft: int, hop: int,

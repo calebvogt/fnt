@@ -130,17 +130,6 @@ def call_frames(sg, ann: Dict, db_min: float,
                                f0, df, db_min, db_max)
 
 
-def call_path(sg, ann: Dict, db_min: float, db_max: float,
-              smooth_frames: int = DEFAULT_SMOOTH_FRAMES) -> Optional[Dict]:
-    """One annotation's trajectory, or None if its mask is empty or too short."""
-    frames = call_frames(sg, ann, db_min, db_max)
-    if frames is None:
-        return None
-    dt = sg.hop / float(sg.sample_rate)
-    return call_trajectory(frames, dt, frame_offset=int(ann['t0']),
-                           smooth_frames=smooth_frames)
-
-
 def _cache_key(tag, ann: Dict):
     mask = np.asarray(ann.get('mask'))
     return (tag, ann.get('id'), int(ann['t0']), int(ann['f0']), mask.shape,

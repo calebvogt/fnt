@@ -110,27 +110,6 @@ def polygon_area(points):
     return float(abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))) / 2.0)
 
 
-def polygon_centroid(points):
-    """Centroid of a polygon, for placing its label.
-
-    Falls back to the mean vertex for a degenerate (zero-area) polygon, where
-    the area-weighted formula divides by zero.
-    """
-    pts = np.asarray(points, dtype=float).reshape(-1, 2)
-    if len(pts) == 0:
-        return (0.0, 0.0)
-    if len(pts) < MIN_ROI_POINTS:
-        return (float(pts[:, 0].mean()), float(pts[:, 1].mean()))
-    x, y = pts[:, 0], pts[:, 1]
-    cross = x * np.roll(y, -1) - np.roll(x, -1) * y
-    a = cross.sum() / 2.0
-    if abs(a) < 1e-12:
-        return (float(x.mean()), float(y.mean()))
-    cx = ((x + np.roll(x, -1)) * cross).sum() / (6.0 * a)
-    cy = ((y + np.roll(y, -1)) * cross).sum() / (6.0 * a)
-    return (float(cx), float(cy))
-
-
 def polygons_overlap(a, b):
     """True if two ROI polygons share any area.
 
@@ -172,68 +151,6 @@ def overlapping_pairs(rois, only=None):
             if polygons_overlap(rois[i].get("points"), rois[j].get("points")):
                 out.append((i, j))
     return out
-
-
-def set_precedence(rois, winner, loser):
-    """Reorder so ``winner`` is tested before ``loser``, returning a new list.
-
-    Precedence IS list order: assign_zones takes the first region containing a
-    fix, so moving one ahead of another is the whole mechanism. Nothing else
-    about the list changes - the other ROIs keep their relative order, so
-    resolving one overlap cannot silently reshuffle an earlier decision.
-    """
-    rois = list(rois or [])
-    if not (0 <= winner < len(rois)) or not (0 <= loser < len(rois)):
-        return rois
-    if winner < loser:
-        return rois
-    item = rois.pop(winner)
-    rois.insert(loser, item)
-    return rois
-
-
-def points_in_roi(x, y, roi):
-    """Boolean mask of which (x, y) fall inside one ROI.
-
-    Uses matplotlib's even-odd test, the same one ``spatial_metrics`` uses for
-    XML zones, so a fix cannot be judged inside by one code path and outside
-    by the other.
-    """
-    from matplotlib.path import Path
-
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    poly = np.asarray(roi.get("points"), dtype=float).reshape(-1, 2)
-    out = np.zeros(x.shape, dtype=bool)
-    if len(poly) < MIN_ROI_POINTS:
-        return out
-    finite = np.isfinite(x) & np.isfinite(y)
-    if not finite.any():
-        return out
-    out[finite] = Path(poly).contains_points(
-        np.column_stack([x[finite], y[finite]]))
-    return out
-
-
-def nearest_vertex(rois, x, y, tol):
-    """(roi index, vertex index) of the corner nearest (x, y) within ``tol``.
-
-    Returns (None, None) when nothing is close enough. ``tol`` is in metres and
-    the caller sets it from the current zoom, so the grab radius stays a
-    constant size on screen however far in the user has zoomed.
-    """
-    best = (None, None)
-    best_d = float(tol)
-    for i, r in enumerate(rois or []):
-        pts = np.asarray(r.get("points"), dtype=float).reshape(-1, 2)
-        if not len(pts):
-            continue
-        d = np.hypot(pts[:, 0] - x, pts[:, 1] - y)
-        j = int(np.argmin(d))
-        if d[j] <= best_d:
-            best_d = float(d[j])
-            best = (i, j)
-    return best
 
 
 def describe_roi(roi):

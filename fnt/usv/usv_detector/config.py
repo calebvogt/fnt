@@ -5,8 +5,8 @@ Provides a dataclass-based configuration system with sensible defaults
 for prairie vole ultrasonic vocalization detection.
 """
 
-from dataclasses import dataclass, field, asdict
-from typing import List, Optional, Dict
+from dataclasses import dataclass, asdict
+from typing import List
 import json
 
 
@@ -157,36 +157,4 @@ def get_prairie_vole_config() -> USVDetectorConfig:
         min_duration_ms=5.0,
         max_duration_ms=300.0,
         min_gap_ms=5.0,
-    )
-
-
-def get_mouse_config() -> USVDetectorConfig:
-    """
-    Get default configuration for mouse USVs.
-
-    Mice typically produce calls in a wider range (30-100+ kHz).
-    """
-    return USVDetectorConfig(
-        min_freq_hz=30000,
-        max_freq_hz=100000,
-        energy_threshold_db=12.0,
-        min_duration_ms=3.0,
-        max_duration_ms=500.0,
-        min_gap_ms=3.0,
-    )
-
-
-def get_rat_config() -> USVDetectorConfig:
-    """
-    Get default configuration for rat USVs.
-
-    Rats produce 22 kHz and 50 kHz calls with different characteristics.
-    """
-    return USVDetectorConfig(
-        min_freq_hz=18000,
-        max_freq_hz=80000,
-        energy_threshold_db=10.0,
-        min_duration_ms=10.0,
-        max_duration_ms=2000.0,  # 22 kHz calls can be long
-        min_gap_ms=10.0,
     )

@@ -102,16 +102,6 @@ class CZIImageProcessor:
         self.shape_annotations: List[ShapeAnnotation] = []
         self._bg_cache: Dict[int, Tuple[str, float, np.ndarray]] = {}  # channel_idx -> (method, radius, result)
 
-    def set_channel_settings(self, channel_idx: int, settings: ChannelDisplaySettings):
-        """Set display settings for a channel."""
-        self.channel_settings[channel_idx] = settings
-
-    def get_channel_settings(self, channel_idx: int) -> ChannelDisplaySettings:
-        """Get display settings for a channel, creating defaults if needed."""
-        if channel_idx not in self.channel_settings:
-            self.channel_settings[channel_idx] = ChannelDisplaySettings()
-        return self.channel_settings[channel_idx]
-
     def normalize_image(self, image: np.ndarray) -> np.ndarray:
         """
         Normalize image to 0-1 float range.
@@ -269,10 +259,6 @@ class CZIImageProcessor:
         """Clear background subtraction cache (call on file load or settings change)."""
         self._bg_cache.clear()
 
-    def invalidate_bg_cache(self, channel_idx: int):
-        """Invalidate cache for a specific channel."""
-        self._bg_cache.pop(channel_idx, None)
-
     def apply_sharpness(self, image: np.ndarray, amount: float) -> np.ndarray:
         """
         Apply unsharp mask sharpening.
@@ -403,44 +389,6 @@ class CZIImageProcessor:
 
         # Clip final result
         return np.clip(merged, 0, 1)
-
-    def render_single_channel(self, image: np.ndarray, channel_idx: int) -> np.ndarray:
-        """
-        Render a single channel with its current settings.
-
-        Args:
-            image: Raw channel image
-            channel_idx: Channel index for settings lookup
-
-        Returns:
-            RGB float image (H, W, 3) in 0-1 range
-        """
-        settings = self.get_channel_settings(channel_idx)
-        return self.process_channel(image, settings)
-
-    def auto_levels(self, image: np.ndarray, percentile: float = 0.1) -> Tuple[float, float]:
-        """
-        Calculate auto-levels based on histogram percentiles.
-
-        Args:
-            image: Input grayscale image
-            percentile: Percentile for min/max calculation (default 0.1%)
-
-        Returns:
-            (min_value, max_value) for display range (normalized to 0-1)
-        """
-        # Normalize first
-        normalized = self.normalize_image(image)
-
-        min_val = float(np.percentile(normalized, percentile))
-        max_val = float(np.percentile(normalized, 100 - percentile))
-
-        # Ensure valid range
-        if max_val - min_val < 0.01:
-            min_val = float(normalized.min())
-            max_val = float(normalized.max())
-
-        return min_val, max_val
 
     def add_annotation(self, text: str, x: int, y: int,
                        font_size: int = 24, color: str = "white"):

@@ -14,7 +14,6 @@ import re
 import shutil
 import tempfile
 import zlib
-from pathlib import Path
 
 from fnt.usv.usv_detector.power import keep_full_speed
 
@@ -886,7 +885,7 @@ class VideoProcessorWorker(QThread):
                 local_copy = os.path.join(tmp_dir, video_filename)
                 if attempt == 1:
                     self.progress_update.emit(
-                        f"  📥 Staging from network drive → local temp…")
+                        "  📥 Staging from network drive → local temp…")
                 try:
                     shutil.copy2(video_file, local_copy)
                 except Exception as e:
@@ -2300,7 +2299,7 @@ class VideoProcessingGUI(QMainWindow):
                 "Would you like to skip these videos or reprocess all?"
             )
             skip_btn = msg_box.addButton("Skip Already Processed", QMessageBox.AcceptRole)
-            reprocess_btn = msg_box.addButton("Reprocess All", QMessageBox.RejectRole)
+            msg_box.addButton("Reprocess All", QMessageBox.RejectRole)
             cancel_btn = msg_box.addButton("Cancel", QMessageBox.DestructiveRole)
             msg_box.setDefaultButton(skip_btn)
             msg_box.exec_()

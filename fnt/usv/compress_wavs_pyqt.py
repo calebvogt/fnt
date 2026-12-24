@@ -4,7 +4,7 @@ import subprocess
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                              QPushButton, QLabel, QTextEdit, QFileDialog, 
                              QMessageBox, QGroupBox, QLineEdit, QProgressBar, QFrame,
-                             QScrollArea, QComboBox, QCheckBox)
+                             QComboBox, QCheckBox)
 from PyQt5.QtCore import QThread, pyqtSignal, Qt, QTimer
 from PyQt5.QtGui import QFont
 

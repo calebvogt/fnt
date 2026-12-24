@@ -14,9 +14,9 @@ import os
 import csv
 import shutil
 from PyQt5.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel,
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
     QGroupBox, QFileDialog, QSpinBox, QCheckBox, QProgressBar, QTextEdit,
-    QMessageBox, QDialog, QSizePolicy, QTreeWidget, QTreeWidgetItem,
+    QMessageBox, QDialog, QTreeWidget, QTreeWidgetItem,
     QHeaderView, QStyle
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
@@ -713,21 +713,21 @@ class TransferWorker(QThread):
         original_size = os.path.getsize(source_path)
 
         with open(info_path, 'w') as info_file:
-            info_file.write(f"File Type: CSV (Smart Split)\n")
+            info_file.write("File Type: CSV (Smart Split)\n")
             info_file.write(f"Original file: {os.path.basename(source_path)}\n")
             info_file.write(f"Original size: {original_size} bytes ({original_size / 1024 / 1024:.1f}MB)\n")
             info_file.write(f"Total chunks: {total_chunks}\n")
             info_file.write(f"Total rows: {total_rows:,}\n")
-            info_file.write(f"Split method: Row-based (preserves data structure)\n")
-            info_file.write(f"Headers: Included in each chunk\n")
-            info_file.write(f"\nNote: Each chunk contains headers and can be processed independently.\n")
-            info_file.write(f"\nChunk files:\n")
+            info_file.write("Split method: Row-based (preserves data structure)\n")
+            info_file.write("Headers: Included in each chunk\n")
+            info_file.write("\nNote: Each chunk contains headers and can be processed independently.\n")
+            info_file.write("\nChunk files:\n")
             for i in range(1, total_chunks + 1):
                 chunk_name = f"{base_name}.part{i:03d}{ext}"
                 info_file.write(f"  {chunk_name}\n")
-            info_file.write(f"\nTo rejoin:\n")
-            info_file.write(f"- Python: pd.concat([pd.read_csv(f) for f in chunk_files])\n")
-            info_file.write(f"- R: rbind(read.csv('part001'), read.csv('part002'), ...)\n")
+            info_file.write("\nTo rejoin:\n")
+            info_file.write("- Python: pd.concat([pd.read_csv(f) for f in chunk_files])\n")
+            info_file.write("- R: rbind(read.csv('part001'), read.csv('part002'), ...)\n")
 
     def split_binary_file(self, source_path, dest_path):
         """Split non-CSV files using byte-level splitting."""
@@ -760,12 +760,12 @@ class TransferWorker(QThread):
         original_size = os.path.getsize(source_path)
 
         with open(info_path, 'w') as info_file:
-            info_file.write(f"File Type: Binary\n")
+            info_file.write("File Type: Binary\n")
             info_file.write(f"Original file: {os.path.basename(source_path)}\n")
             info_file.write(f"Original size: {original_size} bytes ({original_size / 1024 / 1024:.1f}MB)\n")
             info_file.write(f"Total chunks: {total_chunks}\n")
             info_file.write(f"Chunk size: {self.max_size_bytes} bytes\n")
-            info_file.write(f"\nTo rejoin: concatenate all .partXXX files in order\n")
+            info_file.write("\nTo rejoin: concatenate all .partXXX files in order\n")
 
         return total_chunks
 
@@ -1124,7 +1124,7 @@ class GitHubCSVTransferWindow(QWidget):
         if other_exts:
             self.other_types_label.setVisible(True)
             # Remove the trailing stretch before adding checkboxes
-            stretch_item = self.other_types_layout.takeAt(self.other_types_layout.count() - 1)
+            self.other_types_layout.takeAt(self.other_types_layout.count() - 1)
 
             for ext in sorted(other_exts):
                 cb = QCheckBox(ext)

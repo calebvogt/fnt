@@ -15,20 +15,19 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QPointF, QRectF, QPoint, QTimer
 from PyQt5.QtGui import (
-    QFont, QImage, QPixmap, QPainter, QColor, QPen, QWheelEvent,
-    QBrush, QFontMetrics, QTransform, QCursor, QPolygonF, QPainterPath
+    QFont, QImage, QPainter, QColor, QPen, QWheelEvent,
+    QBrush, QFontMetrics, QPolygonF, QPainterPath
 )
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFileDialog, QGroupBox, QScrollArea,
-    QSpinBox, QDoubleSpinBox, QComboBox, QListWidget, QListWidgetItem,
-    QCheckBox, QSlider, QStatusBar, QMessageBox, QSizePolicy, QLineEdit,
+    QSpinBox, QDoubleSpinBox, QComboBox, QListWidget, QCheckBox, QSlider, QStatusBar, QMessageBox, QSizePolicy, QLineEdit,
     QInputDialog, QButtonGroup, QToolButton, QStyle, QStyleOptionButton
 )
 
 from .czi_reader import CZIFileReader, CZIImageData, HAS_AICSPYLIBCZI, HAS_AICSIMAGEIO
 from .image_processor import (
-    CZIImageProcessor, ChannelDisplaySettings, ShapeAnnotation, HAS_SKIMAGE
+    CZIImageProcessor, ChannelDisplaySettings, ShapeAnnotation
 )
 
 
@@ -213,13 +212,6 @@ class ImagePreviewWidget(QWidget):
         scale_x = widget_w / self.image_width
         scale_y = widget_h / self.image_height
         self._fit_zoom_level = min(scale_x, scale_y) * 0.95
-
-    def zoom_to_100(self):
-        """Set zoom to 100% (fit-to-window level)."""
-        self._recalc_fit_zoom()
-        self.zoom_level = self._fit_zoom_level
-        self.pan_offset = QPointF(0, 0)
-        self.update()
 
     def set_zoom(self, zoom: float):
         """Set zoom level."""
@@ -1212,10 +1204,6 @@ class DualHandleSlider(QWidget):
         self._high = int(high * self._max_val)
         self.update()
 
-    def set_slider_enabled(self, enabled: bool):
-        self._enabled = enabled
-        self.update()
-
     def _val_to_x(self, val):
         margin = self._handle_radius + 2
         usable = self.width() - 2 * margin
@@ -1538,9 +1526,6 @@ class ChannelControlWidget(QWidget):
         self.thresh_range_label.setText("0.00–1.00")
         self.bg_method_combo.setCurrentText("None")
         self.bg_radius_slider.setValue(50)
-
-    def set_enabled(self, enabled: bool):
-        self.enabled_cb.setChecked(enabled)
 
     def set_color(self, color: str):
         self.color_combo.setCurrentText(color)
@@ -2445,7 +2430,7 @@ class CZIViewerWindow(QMainWindow):
         self._refresh_drawing_list()
         self._update_display()
         # Keep drawing mode active for continuous drawing
-        self.status_bar.showMessage(f"Shape added. Continue drawing or press Esc to stop.")
+        self.status_bar.showMessage("Shape added. Continue drawing or press Esc to stop.")
 
     def _on_shape_selected(self, idx: int):
         """Handle shape selection in preview."""

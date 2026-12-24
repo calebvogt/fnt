@@ -17,7 +17,7 @@ import json
 import os
 import subprocess
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 from fnt.assistant import commands, jobs
 

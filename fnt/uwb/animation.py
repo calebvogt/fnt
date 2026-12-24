@@ -814,8 +814,7 @@ def render_animation(data, output_path, *, frame_interval, trailing_window, fps,
 
     # No end card. The video is the tracking view and its counters, and
     # nothing else; a wall of totals appended to the end is not what anyone
-    # scrubbing an animation is looking for. DataViewPanel.render_totals_card
-    # is still there if that changes.
+    # scrubbing an animation is looking for.
 
     video_writer.release()
     fig.clear()

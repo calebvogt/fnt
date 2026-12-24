@@ -6,14 +6,12 @@ without requiring machine learning training data.
 """
 
 import numpy as np
-from scipy import signal
 from scipy.ndimage import label, binary_dilation, binary_erosion
 from typing import List, Dict, Optional, Tuple
 from .config import USVDetectorConfig
 from .spectrogram import (
-    load_audio, compute_spectrogram, compute_spectrogram_auto,
-    bandpass_filter, estimate_noise_floor, estimate_noise_floor_blockwise,
-    get_audio_info
+    load_audio, compute_spectrogram_auto,
+    bandpass_filter, estimate_noise_floor, estimate_noise_floor_blockwise
 )
 
 
@@ -714,63 +712,6 @@ class DSPDetector:
             return calls  # Filter disabled
         return [c for c in calls if c.get('min_freq_hz', min_f) >= min_f]
 
-    def _filter_harmonics(self, calls: List[Dict]) -> List[Dict]:
-        """Remove harmonic duplicates by merging temporally overlapping detections.
-
-        When a USV call produces harmonics, the detector may find separate
-        detections at the fundamental and at 2x, 3x, etc. These overlap
-        heavily in time but sit at different frequency bands.
-
-        For each group of detections that overlap by >=80% in time, only the
-        detection with the lowest min_freq_hz (the fundamental) is kept.
-        """
-        if not getattr(self.config, 'harmonic_filter', False):
-            return calls
-        if len(calls) < 2:
-            return calls
-
-        calls = sorted(calls, key=lambda c: c['start_seconds'])
-        kept = []
-        used = set()
-
-        for i, call_a in enumerate(calls):
-            if i in used:
-                continue
-
-            # Collect all calls that overlap >=80% with call_a
-            group = [i]
-            dur_a = call_a['stop_seconds'] - call_a['start_seconds']
-            if dur_a <= 0:
-                kept.append(call_a)
-                used.add(i)
-                continue
-
-            for j in range(i + 1, len(calls)):
-                if j in used:
-                    continue
-                call_b = calls[j]
-                # If call_b starts well after call_a ends, no more overlaps
-                if call_b['start_seconds'] > call_a['stop_seconds']:
-                    break
-
-                overlap_start = max(call_a['start_seconds'], call_b['start_seconds'])
-                overlap_end = min(call_a['stop_seconds'], call_b['stop_seconds'])
-                overlap = max(0, overlap_end - overlap_start)
-
-                dur_b = call_b['stop_seconds'] - call_b['start_seconds']
-                min_dur = min(dur_a, dur_b) if dur_b > 0 else dur_a
-
-                if overlap / min_dur >= 0.80:
-                    group.append(j)
-
-            # Keep only the lowest-frequency detection (the fundamental)
-            best_idx = min(group, key=lambda k: calls[k].get('min_freq_hz', 0))
-            kept.append(calls[best_idx])
-            for idx in group:
-                used.add(idx)
-
-        return kept
-
     def _label_harmonics(self, calls: List[Dict]) -> List[Dict]:
         """Label harmonic detections without removing them.
 
@@ -1226,37 +1167,3 @@ class DSPDetector:
         # contour features (sweep/jitter) from the peak_freq_N samples
         self._compute_contour_features([call])
         return call
-
-    def get_spectrogram(
-        self,
-        filepath: str
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Get spectrogram for visualization.
-
-        Args:
-            filepath: Path to audio file
-
-        Returns:
-            Tuple of (frequencies, times, Sxx_db)
-        """
-        audio, sr = load_audio(filepath)
-
-        # Apply bandpass filter
-        filtered = bandpass_filter(
-            audio, sr,
-            self.config.min_freq_hz,
-            self.config.max_freq_hz
-        )
-
-        return compute_spectrogram_auto(
-            filtered, sr,
-            nperseg=self.config.nperseg,
-            noverlap=self.config.noverlap,
-            nfft=self.config.nfft,
-            window=self.config.window_type,
-            min_freq=self.config.min_freq_hz,
-            max_freq=self.config.max_freq_hz,
-            gpu_enabled=self.config.gpu_enabled,
-            gpu_device=self.config.gpu_device,
-        )

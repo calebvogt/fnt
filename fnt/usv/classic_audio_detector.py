@@ -16,18 +16,18 @@ import os
 import sys
 from collections import deque
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
 
 import numpy as np
 import pandas as pd
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QRectF, QPointF, QTimer, QSettings, QUrl
-from PyQt5.QtGui import QFont, QColor, QPainter, QImage, QPen, QBrush, QPolygonF, QKeySequence, QDesktopServices, QCursor
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QPointF, QTimer, QSettings, QUrl
+from PyQt5.QtGui import QFont, QColor, QPainter, QImage, QPolygonF, QKeySequence, QDesktopServices, QCursor
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFileDialog, QProgressBar, QGroupBox,
     QSpinBox, QDoubleSpinBox, QComboBox, QListWidget, QListWidgetItem,
     QScrollArea, QSplitter, QStatusBar, QMessageBox, QScrollBar,
-    QSizePolicy, QFrame, QCheckBox, QShortcut, QSlider,
+    QFrame, QCheckBox, QShortcut, QSlider,
     QDialog, QDialogButtonBox, QInputDialog, QLineEdit
 )
 from scipy import signal
@@ -3105,7 +3105,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
         target_resolution = 500.0  # Hz per bin
         ideal_nperseg = sample_rate / target_resolution
         # Round to nearest power of 2
-        import math
         nperseg = int(2 ** round(math.log2(ideal_nperseg)))
         nperseg = max(64, min(2048, nperseg))  # Clamp to spinner range
         noverlap = int(nperseg * 0.75)
@@ -3221,7 +3220,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
         explicit link, the fundamental is derived as the lowest-frequency
         non-harmonic member of the group, and harmonics are ranked by frequency.
         """
-        import numpy as _np
         if df is None or len(df) == 0:
             return df
         n = len(df)
@@ -3352,7 +3350,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         if filepath not in self.dsp_queue:
             self.dsp_queue.append(filepath)
             self._update_queue_display()
-            self.status_bar.showMessage(f"Added 1 file to queue")
+            self.status_bar.showMessage("Added 1 file to queue")
 
     def add_all_to_queue(self):
         """Add all imported files to DSP queue."""
@@ -3539,7 +3537,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
             seg_dur = len(audio_segment) / self.sample_rate
             print(f"\n{'='*60}", flush=True)
-            print(f"  NEW PREVIEW SNAPSHOT", flush=True)
+            print("  NEW PREVIEW SNAPSHOT", flush=True)
             print(f"{'='*60}", flush=True)
             print(f"[Preview Snapshot] view={view_start:.3f}-{view_end:.3f}s "
                   f"(analysis={analysis_start:.3f}-{analysis_end:.3f}s, "

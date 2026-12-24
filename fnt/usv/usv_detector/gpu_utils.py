@@ -5,7 +5,7 @@ Detects available CUDA (NVIDIA) and MPS (Apple Silicon) devices
 and provides device selection helpers.
 """
 
-from typing import List, Dict, Optional
+from typing import List, Dict
 
 
 def detect_available_devices() -> List[Dict]:
@@ -75,9 +75,3 @@ def get_best_device() -> str:
         if dev['type'] == 'mps':
             return dev['device']
     return 'cpu'
-
-
-def is_gpu_available() -> bool:
-    """Check if any GPU (CUDA or MPS) is available."""
-    devices = detect_available_devices()
-    return any(d['type'] in ('cuda', 'mps') for d in devices)

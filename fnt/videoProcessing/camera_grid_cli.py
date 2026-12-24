@@ -1,4 +1,4 @@
-﻿"""Camera Grid without the window, every camera held to its burnt-in clock.
+"""Camera Grid without the window, every camera held to its burnt-in clock.
 
     python -m fnt.videoProcessing.camera_grid_cli TRIAL_FOLDER --day 2026-02-07
     python -m fnt.videoProcessing.camera_grid_cli TRIAL_FOLDER --all-days

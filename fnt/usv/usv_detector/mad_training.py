@@ -977,7 +977,7 @@ def train_unet(
     from torch.utils.data import DataLoader, TensorDataset
 
     try:
-        import segmentation_models_pytorch as smp
+        import segmentation_models_pytorch as smp  # noqa: F401 (is it installed?)
     except Exception as e:
         raise RuntimeError(
             "segmentation_models_pytorch is required for MAD U-Net training. "

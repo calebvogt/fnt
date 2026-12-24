@@ -142,15 +142,3 @@ def melt_gbi(gbi: pd.DataFrame, meta: pd.DataFrame | None = None) -> pd.DataFram
         out = out.merge(meta[cols].drop_duplicates("name"), on="name", how="left")
     return out.sort_values(["name", "field_time_start"],
                            kind="stable").reset_index(drop=True)
-
-
-class GBIGenerator:
-    """Config-driven wrapper around :func:`create_gbi`."""
-
-    def __init__(self, min_duration_s: float = 1.0):
-        self.min_duration_s = min_duration_s
-
-    def run(self, bouts: pd.DataFrame, animals=None, sex_by_name=None,
-            progress=None) -> pd.DataFrame:
-        return create_gbi(bouts, animals, sex_by_name,
-                          self.min_duration_s, progress)

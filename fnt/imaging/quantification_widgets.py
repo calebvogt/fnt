@@ -13,19 +13,16 @@ from typing import Optional, List, Dict
 
 import numpy as np
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-from PyQt5.QtGui import QFont, QImage, QColor
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QGroupBox, QComboBox, QSlider, QDoubleSpinBox, QTableWidget,
     QTableWidgetItem, QFileDialog, QHeaderView, QAbstractItemView,
     QMessageBox, QStackedWidget, QInputDialog, QScrollArea,
-    QSizePolicy,
 )
 
 from .quantification import (
     ImageQuantifier, QuantificationConfig, QuantificationResult,
-    MultiChannelConfig, MultiChannelResult, ColocalizationResult,
-    ROIDefinition, ROIDensityResult, ROIChannelMetrics,
+    MultiChannelConfig, MultiChannelResult, ROIDefinition,
 )
 
 # Import CheckmarkCheckBox from the viewer module
@@ -43,30 +40,6 @@ OVERLAY_COLORS = {
     'gray': (180, 180, 180),
     'white': (255, 255, 255),
 }
-
-
-class QuantificationWorker(QThread):
-    """Run single-channel quantification analysis in a background thread."""
-    finished = pyqtSignal(object)  # QuantificationResult
-    error = pyqtSignal(str)
-
-    def __init__(self, quantifier: ImageQuantifier, image: np.ndarray,
-                 config: QuantificationConfig,
-                 pixel_size_um: Optional[float] = None):
-        super().__init__()
-        self.quantifier = quantifier
-        self.image = image
-        self.config = config
-        self.pixel_size_um = pixel_size_um
-
-    def run(self):
-        try:
-            result = self.quantifier.detect_and_measure(
-                self.image, self.config, self.pixel_size_um
-            )
-            self.finished.emit(result)
-        except Exception as e:
-            self.error.emit(str(e))
 
 
 class MultiChannelWorker(QThread):
@@ -461,11 +434,6 @@ class QuantificationPanel(QWidget):
         toggle_row = QHBoxLayout()
         toggle_row.setSpacing(2)
         self._toggle_buttons: Dict[str, QPushButton] = {}
-        toggle_style_active = (
-            "background-color: #0078d4; color: white; "
-            "padding: 3px 6px; font-size: 9px; min-height: 14px; "
-            "border-radius: 3px; font-weight: bold;"
-        )
         toggle_style_inactive = (
             "background-color: #3f3f3f; color: #aaaaaa; "
             "padding: 3px 6px; font-size: 9px; min-height: 14px; "
@@ -687,11 +655,6 @@ class QuantificationPanel(QWidget):
         """Return list of channel indices that are enabled for analysis."""
         return [idx for idx, row in self._channel_rows.items() if row.is_enabled()]
 
-    def get_selected_channel_index(self) -> Optional[int]:
-        """Return first enabled channel index (backward compat)."""
-        enabled = self.get_enabled_channels()
-        return enabled[0] if enabled else None
-
     def set_roi(self, x: int, y: int, w: int, h: int):
         """Called when user draws an ROI. Prompt for label."""
         self._roi_counter += 1
@@ -894,11 +857,6 @@ class QuantificationPanel(QWidget):
             color_rgb = OVERLAY_COLORS.get(color, (180, 180, 180))
             name = ch_res.channel_name or f"Ch{ch_idx}"
 
-            if ch_res.mean_area_um2 is not None:
-                area_str = f"{ch_res.mean_area_um2:.1f} \u00b5m\u00b2"
-            else:
-                area_str = f"{ch_res.mean_area_px:.0f} px"
-
             lines.append(
                 f"<span style='color: rgb({color_rgb[0]},{color_rgb[1]},{color_rgb[2]}); "
                 f"font-weight: bold;'>{name}</span>: "
@@ -964,9 +922,9 @@ class QuantificationPanel(QWidget):
             color_rgb = OVERLAY_COLORS.get(color, (180, 180, 180))
             if idx == ch_idx:
                 btn.setStyleSheet(
-                    f"padding: 2px 8px; font-size: 9px; min-height: 14px; "
-                    f"border-radius: 3px; background-color: #0078d4; "
-                    f"color: white; font-weight: bold;"
+                    "padding: 2px 8px; font-size: 9px; min-height: 14px; "
+                    "border-radius: 3px; background-color: #0078d4; "
+                    "color: white; font-weight: bold;"
                 )
             else:
                 btn.setStyleSheet(
@@ -1071,7 +1029,7 @@ class QuantificationPanel(QWidget):
                 lines.append(f"  Overlap: {coloc.overlap_area_px:.0f} px")
 
             lines.append(
-                f"  Cross-intensity:"
+                "  Cross-intensity:"
             )
             lines.append(
                 f"    {name_a} in {name_b} cells: {coloc.mean_a_intensity_in_b:.4f}"

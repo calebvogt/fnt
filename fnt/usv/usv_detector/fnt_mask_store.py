@@ -46,7 +46,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence
 
 import numpy as np
 
@@ -228,27 +228,8 @@ def repack_store(h5_path: str, *, keep_backup: bool = True) -> Dict:
 # ======================================================================
 # Per-wav sibling mask store  (<base>_FNT_masks.h5)
 # ======================================================================
-# Optional per-wav redirect for the mask store (see mad_labels for the CSV
-# equivalent). MAD points "browsed-in-place" files at a scratch h5 so their
-# masks/predictions don't litter the original recording folder. Empty by
-# default → unchanged behavior for CAD and graduated files.
-_MASK_PATH_OVERRIDES: Dict[str, str] = {}
-
-
-def set_mask_path_override(wav_path: str, h5_path: str) -> None:
-    _MASK_PATH_OVERRIDES[os.path.normpath(wav_path)] = h5_path
-
-
-def clear_mask_path_override(wav_path: str) -> None:
-    _MASK_PATH_OVERRIDES.pop(os.path.normpath(wav_path), None)
-
-
-def clear_all_mask_path_overrides() -> None:
-    _MASK_PATH_OVERRIDES.clear()
-
-
 def masks_sibling_path(wav_path: str) -> str:
-    """The MAD store beside ``wav_path`` (or a registered override).
+    """The MAD store beside ``wav_path``.
 
     New recordings get ``<stem>.mad``. A recording that already has the older
     ``<stem>_FNT_masks.h5`` keeps using it: existing projects hold thousands,
@@ -256,9 +237,6 @@ def masks_sibling_path(wav_path: str) -> str:
     recording's labels across two files with neither being complete. Converting
     is a separate, explicit step — see :func:`migrate_to_mad_suffix`.
     """
-    ov = _MASK_PATH_OVERRIDES.get(os.path.normpath(wav_path))
-    if ov is not None:
-        return ov
     p = Path(wav_path)
     current = p.with_name(p.stem + MAD_SUFFIX)
     if current.exists():
@@ -563,23 +541,6 @@ def write_call_mask(h5_path: str, call_id, mask: np.ndarray,
         ds.attrs["t_off"] = int(t_off)
 
 
-def read_call_mask(h5_path: str, call_id) -> Optional[Dict]:
-    """Return ``{mask(bool), f_off, t_off}`` for ``call_id`` or None."""
-    _require_h5()
-    if not os.path.isfile(h5_path):
-        return None
-    with h5py.File(h5_path, "r") as f:
-        grp = f.get("calls")
-        if grp is None or str(call_id) not in grp:
-            return None
-        ds = grp[str(call_id)]
-        return {
-            "mask": ds[()].astype(bool),
-            "f_off": int(ds.attrs.get("f_off", 0)),
-            "t_off": int(ds.attrs.get("t_off", 0)),
-        }
-
-
 def read_all_call_masks(h5_path: str) -> Dict[str, Dict]:
     """Return ``{call_id: {mask, f_off, t_off}}`` for every stored call."""
     _require_h5()
@@ -609,15 +570,6 @@ def delete_call_mask(h5_path: str, call_id) -> None:
         grp = f.get("calls")
         if grp is not None and str(call_id) in grp:
             del grp[str(call_id)]
-
-
-def list_call_ids(h5_path: str) -> List[str]:
-    _require_h5()
-    if not os.path.isfile(h5_path):
-        return []
-    with h5py.File(h5_path, "r") as f:
-        grp = f.get("calls")
-        return list(grp.keys()) if grp is not None else []
 
 
 # ----------------------------------------------------------------------
@@ -1377,20 +1329,6 @@ def delete_prob(h5_path: str) -> None:
             pass
 
 
-@_reporting_write
-def write_prob(h5_path: str, prob: np.ndarray) -> None:
-    """Store the full-grid probability map as float16 (for re-thresholding)."""
-    _require_h5()
-    p = np.asarray(prob).astype(np.float16)
-    with h5py.File(h5_path, "a") as f:
-        if "prob" in f:
-            del f["prob"]
-        f.create_dataset("prob", data=p, compression="gzip", compression_opts=4)
-        # Stale blob count from a previous prob map; recomputed on demand.
-        if "n_pred_blobs" in f.attrs:
-            del f.attrs["n_pred_blobs"]
-
-
 def read_prob(h5_path: str) -> Optional[np.ndarray]:
     """Return the float32 probability map, or None if absent."""
     _require_h5()
@@ -1455,10 +1393,6 @@ def set_prob_blob_count(h5_path: str, n: int) -> None:
 # ======================================================================
 # Consolidated MAD training-example store  (training_data/training_data.h5)
 # ======================================================================
-def training_store_path(models_dir: str) -> str:
-    return os.path.join(models_dir, TRAINING_STORE_NAME)
-
-
 @_reporting_write
 def td_save_example(h5_path: str, spec_patch: np.ndarray,
                     mask_patch: np.ndarray, meta: Dict,
@@ -1954,12 +1888,3 @@ def td_update_class(h5_path: str, example_id: str, new_class: str) -> None:
         meta = json.loads(g.attrs.get("meta_json", "{}"))
         meta["class"] = new_class
         g.attrs["meta_json"] = json.dumps(meta)
-
-
-def td_list_classes(h5_path: str) -> List[str]:
-    seen: List[str] = []
-    for ex in td_iter_examples(h5_path):
-        c = ex["meta"].get("class")
-        if c and c not in seen:
-            seen.append(c)
-    return seen

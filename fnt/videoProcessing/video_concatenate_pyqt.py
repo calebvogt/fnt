@@ -274,7 +274,6 @@ def _temporal_consistency_check(results, sample_interval_sec=1, max_jump_sec=Non
         # Check jump from predecessor
         bad_prev = False
         if prev_dt is not None:
-            expected_delta = _timedelta(seconds=sample_interval_sec * prev_gap)
             actual_delta = abs((dts[i] - prev_dt).total_seconds())
             if actual_delta > max_jump_sec * prev_gap:
                 bad_prev = True
@@ -1281,7 +1280,7 @@ class ConcatenationWorker(QThread):
         self.progress_update.emit(
             f"🔍 Decode-testing file #{estimated_idx + 1}"
             + (f" and #{estimated_idx + 2}" if len(test_indices) > 1 else "")
-            + f" (around failure point)...")
+            + " (around failure point)...")
 
         for i in test_indices:
             if self.should_stop:
@@ -1636,7 +1635,7 @@ class ConcatenationWorker(QThread):
                     if not remaining_files:
                         self.progress_update.emit(
                             "✅ All source files consumed across "
-                            f"crash-resume attempts.")
+                            "crash-resume attempts.")
                         break
 
                 # Check final result
@@ -1646,7 +1645,7 @@ class ConcatenationWorker(QThread):
                         self.progress_update.emit(
                             f"✅ Successfully created: "
                             f"{os.path.basename(output_file)}")
-                    final_files = self._post_concat(output_file)
+                    self._post_concat(output_file)
                     self._cleanup_repaired(repaired_map)
                     # Clean up temp transcodes after successful concat
                     if temp_dir and os.path.isdir(temp_dir):
@@ -1670,7 +1669,7 @@ class ConcatenationWorker(QThread):
                     self.progress_update.emit(
                         f"✅ Successfully created: "
                         f"{os.path.basename(output_file)}")
-                    final_files = self._post_concat(output_file)
+                    self._post_concat(output_file)
                     self._cleanup_repaired(repaired_map)
                     if temp_dir and os.path.isdir(temp_dir):
                         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1853,7 +1852,6 @@ class ConcatenationWorker(QThread):
         original frame must be transformed to match the output layout
         (scale + letterbox padding).  Returns (x, y, w, h) in output coords.
         """
-        import cv2
 
         if self.ocr_roi is None:
             return None
@@ -4175,7 +4173,7 @@ class VideoConcatenationGUI(QMainWindow):
         msg_box.setText(full_message)
         move_btn = msg_box.addButton("Move && Continue", QMessageBox.AcceptRole)
         skip_btn = msg_box.addButton("Skip && Continue", QMessageBox.AcceptRole)
-        cancel_btn = msg_box.addButton("Cancel", QMessageBox.RejectRole)
+        msg_box.addButton("Cancel", QMessageBox.RejectRole)
         msg_box.setDefaultButton(move_btn)
         msg_box.exec_()
 

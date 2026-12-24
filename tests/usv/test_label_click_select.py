@@ -28,6 +28,7 @@ def sg(qapp):
     class W:
         label_at = MADSpectrogramWidget.label_at
         harmonic_group_of = MADSpectrogramWidget.harmonic_group_of
+        _link_keys = staticmethod(MADSpectrogramWidget._link_keys)
 
         def __init__(self):
             self.annotations = []

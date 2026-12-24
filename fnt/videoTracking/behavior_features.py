@@ -263,7 +263,6 @@ def track_rows(tracks: Dict[int, Dict[int, Dict]], frames: Sequence[int], fps: f
         body = float(np.median(lens)) if lens else 1.0
         areas = [tr[t]["crop"].sum() for t in ts]
         for i, t in enumerate(ts):
-            d = tr[t]
             i0, i1 = max(0, i - 2), min(len(ts) - 1, i + 2)
             dt_s = (ts[i1] - ts[i0]) / fps
             speed = (np.linalg.norm(cents[i1] - cents[i0]) / dt_s / body) if dt_s else 0.0

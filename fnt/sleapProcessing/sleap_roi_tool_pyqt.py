@@ -42,10 +42,10 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QFileDialog, QProgressBar, QMessageBox,
     QGroupBox, QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem,
-    QCheckBox, QScrollArea, QFrame, QComboBox, QInputDialog, QSpinBox,
+    QCheckBox, QScrollArea, QFrame, QInputDialog, QSpinBox,
     QSplitter, QSlider, QTextEdit, QSizePolicy
 )
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QPoint
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QPoint
 from PyQt5.QtGui import QImage, QPixmap, QFont, QPainter, QPen, QColor, QPolygon
 
 # Check for required dependencies
@@ -143,24 +143,12 @@ class VideoROIConfig:
         """Get list of ROI names in priority order."""
         return [name for name, _ in self.rois]
     
-    def get_roi_polygon(self, name: str) -> Optional[List[Tuple[int, int]]]:
-        """Get polygon for a specific ROI."""
-        for roi_name, polygon in self.rois:
-            if roi_name == name:
-                return polygon
-        return None
-    
     def rename_roi(self, old_name: str, new_name: str):
         """Rename an ROI."""
         for i, (roi_name, polygon) in enumerate(self.rois):
             if roi_name == old_name:
                 self.rois[i] = (new_name, polygon)
                 return
-    
-    def reorder_rois(self, new_order: List[str]):
-        """Reorder ROIs based on list of names."""
-        roi_dict = {name: polygon for name, polygon in self.rois}
-        self.rois = [(name, roi_dict[name]) for name in new_order if name in roi_dict]
     
     def to_config_dict(self) -> dict:
         """Export configuration to dictionary for saving."""
@@ -349,7 +337,6 @@ class ROIProcessor(QThread):
         if "frame" in df.columns:
             rename["frame"] = "frame_idx"
 
-        import re
         for col in df.columns:
             m = re.match(r"object_(\d+)_x$", col)
             if m:
@@ -440,7 +427,7 @@ class ROIProcessor(QThread):
                     self.status.emit(f"Generating tracking plots for {len(config.selected_keypoints)} keypoints...")
                     self.create_tracking_plots(config, df)
                 else:
-                    self.status.emit(f"Skipping tracking plots (not enabled)")
+                    self.status.emit("Skipping tracking plots (not enabled)")
                 
                 # Create tracked video if requested
                 # If data view is enabled, it replaces the tracked video (includes stats panel)
@@ -589,7 +576,6 @@ class ROIProcessor(QThread):
         
         # Get the range of frames
         # ALWAYS start from frame 0, not from first detection
-        min_frame = 0
         max_frame = int(df['frame_idx'].max())
         expected_frames = max_frame + 1  # 0 to max_frame inclusive
         actual_frames = len(df)
@@ -730,7 +716,7 @@ class ROIProcessor(QThread):
                                     total_removed_after_interpolation += 1
         
         if total_interpolated > 0:
-            track_msg = f" (per-track)" if has_tracks else ""
+            track_msg = " (per-track)" if has_tracks else ""
             self.status.emit(f"Interpolated {total_interpolated} coordinate values across all keypoints{track_msg}")
         else:
             self.status.emit("No missing values to interpolate")
@@ -775,73 +761,6 @@ class ROIProcessor(QThread):
             output_data.append(frame_data)
         
         return pd.DataFrame(output_data)
-    
-    def calculate_summary(self, config: VideoROIConfig, occupancy_df: pd.DataFrame, tracking_df: pd.DataFrame) -> pd.DataFrame:
-        """Calculate summary statistics for each keypoint and ROI."""
-        summary_data = []
-        
-        # Assume FPS (or extract from video)
-        cap = cv2.VideoCapture(config.video_path)
-        fps = cap.get(cv2.CAP_PROP_FPS) if cap.isOpened() else 30
-        cap.release()
-        
-        # Total video frames and time
-        total_frames = len(occupancy_df)
-        total_time_seconds = total_frames / fps
-        
-        for keypoint in config.selected_keypoints:
-            region_col = f"{keypoint}_region"
-            if region_col not in occupancy_df.columns:
-                continue
-            
-            # Time in each ROI
-            for roi_name, _ in config.rois:
-                frames_in_roi = (occupancy_df[region_col] == roi_name).sum()
-                time_in_roi = frames_in_roi / fps
-                
-                summary_data.append({
-                    'keypoint': keypoint,
-                    'roi': roi_name,
-                    'frames': frames_in_roi,
-                    'time_seconds': time_in_roi,
-                    'percent_time': (time_in_roi / total_time_seconds * 100) if total_time_seconds > 0 else 0
-                })
-            
-            # Calculate distance traveled
-            x_col = f"{keypoint}.x"
-            y_col = f"{keypoint}.y"
-            
-            if x_col in tracking_df.columns and y_col in tracking_df.columns:
-                coords = tracking_df[[x_col, y_col]].dropna()
-                if len(coords) > 1:
-                    distances = np.sqrt(np.sum(np.diff(coords.values, axis=0)**2, axis=1))
-                    total_distance_pixels = np.sum(distances)
-                    
-                    # Convert to cm if scale bar is set
-                    if config.scale_bar_set and config.pixels_per_cm:
-                        total_distance_cm = total_distance_pixels / config.pixels_per_cm
-                        avg_velocity_cm_s = total_distance_cm / (len(tracking_df) / fps) if len(tracking_df) > 0 else 0
-                        
-                        summary_data.append({
-                            'keypoint': keypoint,
-                            'roi': 'ALL',
-                            'total_distance_pixels': total_distance_pixels,
-                            'total_distance_cm': total_distance_cm,
-                            'avg_velocity_pixels_s': total_distance_pixels / (len(tracking_df) / fps) if len(tracking_df) > 0 else 0,
-                            'avg_velocity_cm_s': avg_velocity_cm_s
-                        })
-                    else:
-                        # No scale bar - only pixels
-                        avg_velocity_pixels = total_distance_pixels / (len(tracking_df) / fps) if len(tracking_df) > 0 else 0
-                        
-                        summary_data.append({
-                            'keypoint': keypoint,
-                            'roi': 'ALL',
-                            'total_distance_pixels': total_distance_pixels,
-                            'avg_velocity_pixels_s': avg_velocity_pixels
-                        })
-        
-        return pd.DataFrame(summary_data)
     
     def calculate_summary_long_format(self, config: VideoROIConfig, occupancy_df: pd.DataFrame, tracking_df: pd.DataFrame, keypoint: str) -> pd.DataFrame:
         """
@@ -968,7 +887,7 @@ class ROIProcessor(QThread):
             config: Video configuration with ROIs and selected keypoints
             df: Tracking data (filtered and potentially interpolated)
         """
-        self.status.emit(f"Creating tracking plots for selected keypoints...")
+        self.status.emit("Creating tracking plots for selected keypoints...")
         
         for keypoint in config.selected_keypoints:
             try:
@@ -1153,7 +1072,7 @@ class ROIProcessor(QThread):
             df: Tracking data (potentially interpolated)
             video_idx: Index of current video being processed
         """
-        self.status.emit(f"Rendering tracked video...")
+        self.status.emit("Rendering tracked video...")
         
         # Open video
         cap = cv2.VideoCapture(config.video_path)
@@ -1338,7 +1257,7 @@ class ROIProcessor(QThread):
             df: Tracking data (potentially interpolated)
             video_idx: Index of current video being processed
         """
-        self.status.emit(f"Rendering data view video...")
+        self.status.emit("Rendering data view video...")
         
         # Open video
         cap = cv2.VideoCapture(config.video_path)
@@ -3371,7 +3290,6 @@ class ROIToolGUI(QMainWindow):
         
         # Check if configured
         has_tracking_area = config.tracking_area_set
-        has_rois = len(config.rois) > 0
         has_keypoints = len(config.selected_keypoints) > 0
         
         config.configured = has_tracking_area and has_keypoints

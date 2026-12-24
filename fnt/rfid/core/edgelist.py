@@ -94,15 +94,3 @@ def edgelist(bouts: pd.DataFrame, by_day: bool = True) -> pd.DataFrame:
         out["day"] = np.nan
     return out[EDGE_COLUMNS].sort_values(
         ["day", "id1", "id2"], kind="stable").reset_index(drop=True)
-
-
-class EdgelistGenerator:
-    """Config-driven wrapper producing bouts and their aggregation."""
-
-    def __init__(self, config=None):
-        self.config = config
-
-    def run(self, gbi: pd.DataFrame, animals=None,
-            progress=None) -> dict[str, pd.DataFrame]:
-        bouts = co_presence_bouts(gbi, animals, progress)
-        return {"co_presence_bouts": bouts, "edgelist": edgelist(bouts)}

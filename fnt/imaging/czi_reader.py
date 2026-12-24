@@ -7,7 +7,7 @@ Falls back to aicsimageio if available.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional
 import numpy as np
 
 # Check for available CZI reading backends
@@ -78,10 +78,6 @@ class CZIImageData:
     """Container for loaded CZI image data."""
     metadata: CZIMetadata
     channel_data: Dict[int, np.ndarray] = field(default_factory=dict)
-
-    def get_channel(self, index: int) -> Optional[np.ndarray]:
-        """Get channel data by index."""
-        return self.channel_data.get(index)
 
     @property
     def n_channels(self) -> int:
@@ -400,7 +396,7 @@ class CZIFileReader:
     def _load_channel_aicspylibczi(self, channel_index: int, z_slice: int = 0,
                                     timepoint: int = 0) -> np.ndarray:
         """Load channel using aicspylibczi directly."""
-        metadata = self.scan_file()
+        self.scan_file()
 
         # Build the dimension selection
         # aicspylibczi uses read_image with specific dimension values
@@ -451,39 +447,3 @@ class CZIFileReader:
             metadata=metadata,
             channel_data=channel_data
         )
-
-    def get_z_projection(self, channel_index: int, method: str = 'max',
-                         timepoint: int = 0) -> np.ndarray:
-        """
-        Create Z-projection for a channel.
-
-        Args:
-            channel_index: Channel index
-            method: Projection method ('max', 'mean', 'sum')
-            timepoint: Timepoint index
-
-        Returns:
-            2D projected image
-        """
-        self._ensure_loaded()
-        metadata = self.scan_file()
-
-        n_z = metadata.n_z_slices
-        if n_z <= 1:
-            return self.load_channel(channel_index, 0, timepoint)
-
-        # Load all Z slices
-        slices = []
-        for z in range(n_z):
-            slices.append(self.load_channel(channel_index, z, timepoint))
-
-        stack = np.stack(slices, axis=0)
-
-        if method == 'max':
-            return np.max(stack, axis=0)
-        elif method == 'mean':
-            return np.mean(stack, axis=0)
-        elif method == 'sum':
-            return np.sum(stack, axis=0)
-        else:
-            raise ValueError(f"Unknown projection method: {method}")

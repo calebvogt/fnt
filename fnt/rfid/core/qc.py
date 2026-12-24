@@ -30,10 +30,6 @@ from .cleaning import DROP_RULES
 CUT_RULES = ("lost_tag", "found_dead", "after_stop", "before_start")
 
 
-def _animal_info(animals: pd.DataFrame) -> pd.DataFrame:
-    return animals.set_index("animal")
-
-
 def cross_paddock(identified: pd.DataFrame, policy: str) -> pd.DataFrame:
     """Reads made by another paddock's reader, per animal."""
     cols = ["animal", "home_paddock", "reads", "zone_ids", "days", "first", "last",

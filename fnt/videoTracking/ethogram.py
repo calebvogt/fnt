@@ -831,7 +831,7 @@ class EthogramDialog(QDialog):
             return
         QMessageBox.information(
             self, "Exported",
-            f"Wrote ethogram_bouts.csv, ethogram_summary.csv"
+            "Wrote ethogram_bouts.csv, ethogram_summary.csv"
             + (", ethogram_transitions.csv" if not tm.empty else "")
             + f"\n\nto {d}"
         )

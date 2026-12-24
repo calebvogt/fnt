@@ -10,7 +10,6 @@ All models are stored in ``LocalModels/`` at the FNT repo root
 Author: FieldNeuroToolbox Contributors
 """
 
-import os
 from pathlib import Path
 from typing import Optional, Dict
 
@@ -26,7 +25,7 @@ from PyQt5.QtWidgets import (
     QProgressBar, QComboBox, QFileDialog, QMessageBox, QRadioButton,
     QButtonGroup, QGroupBox,
 )
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
+from PyQt5.QtCore import QThread, pyqtSignal
 
 
 # SAM 2.1 model checkpoints

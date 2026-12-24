@@ -393,7 +393,6 @@ def train_yolo_seg(
     """
     import logging
     import platform
-    import sys
     import time as _time
 
     import torch
@@ -440,7 +439,7 @@ def train_yolo_seg(
         cuda_ver = torch.version.cuda or "N/A"
         print(f"[YOLO Train] GPU: {gpu_name} ({gpu_mem:.1f} GB)  |  CUDA: {cuda_ver}")
     elif device == "mps":
-        print(f"[YOLO Train] Apple MPS (Metal Performance Shaders)")
+        print("[YOLO Train] Apple MPS (Metal Performance Shaders)")
     print(f"[YOLO Train] Device: {device}")
 
     if "cuda" in device:
@@ -466,7 +465,6 @@ def train_yolo_seg(
     iteration_count = [0]
     best_loss = [float("inf")]
     last_loss = [0.0]
-    stopped_early = [False]
     training_log_rows = []
 
     epoch_t0 = [_time.time()]
@@ -583,7 +581,7 @@ def train_yolo_seg(
 
     t0 = _time.time()
     try:
-        results = model.train(
+        model.train(
             data=data_yaml,
             epochs=cfg.num_iterations,
             imgsz=cfg.imgsz,

@@ -8,10 +8,9 @@ Supports single-channel and multi-channel analysis with colocalization
 metrics and ROI-based density measurement.
 """
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Dict, List, Optional, Tuple
-import json
 
 import numpy as np
 
@@ -97,20 +96,6 @@ class QuantificationConfig:
     use_watershed: bool = False
     apply_bg_subtraction: bool = True
     roi: Optional[Tuple[int, int, int, int]] = None  # x, y, w, h or None for full image
-
-    def to_json(self, filepath: str):
-        with open(filepath, 'w') as f:
-            json.dump(asdict(self), f, indent=2)
-
-    @classmethod
-    def from_json(cls, filepath: str) -> 'QuantificationConfig':
-        with open(filepath, 'r') as f:
-            data = json.load(f)
-        # Convert roi list back to tuple if present
-        if data.get('roi') is not None:
-            data['roi'] = tuple(data['roi'])
-        return cls(**data)
-
 
 @dataclass
 class ROIDefinition:
@@ -282,7 +267,7 @@ class ImageQuantifier:
         Returns:
             QuantificationResult with all measurements
         """
-        from skimage.measure import label, regionprops
+        from skimage.measure import regionprops
         from scipy import ndimage
 
         full_shape = image.shape

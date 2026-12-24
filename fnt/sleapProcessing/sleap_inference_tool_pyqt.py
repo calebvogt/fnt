@@ -917,9 +917,9 @@ class InferenceWorker(QThread):
             
             summary = f"\n{'='*60}\n"
             if self._stop_requested:
-                summary += f"⚠️ Inference stopped by user!\n"
+                summary += "⚠️ Inference stopped by user!\n"
             else:
-                summary += f"✅ Inference complete!\n"
+                summary += "✅ Inference complete!\n"
             summary += f"Videos processed: {total_processed}\n"
             summary += f"Videos skipped: {total_skipped}\n"
             summary += f"Total videos: {total_processed + total_skipped}\n"
@@ -2228,8 +2228,8 @@ class VideoInferenceWindow(QWidget):
                  "backend) is not installed, so it can label/view but 'sleap track' "
                  "will error out and it cannot run inference.")
         if install.get('kind') == 'uv':
-            self.log(f"      Fix: reinstall with the GPU extra, e.g. "
-                     f"`uv tool install \"sleap[nn-cuda128]\"` (matches CUDA 12.8).")
+            self.log("      Fix: reinstall with the GPU extra, e.g. "
+                     "`uv tool install \"sleap[nn-cuda128]\"` (matches CUDA 12.8).")
         else:
             self.log("      Fix: install sleap-nn into this environment, e.g. "
                      "`pip install \"sleap-nn[torch]\"`.")
@@ -2384,7 +2384,7 @@ class VideoInferenceWindow(QWidget):
         self._add_path_item(self.model_list, f"◉  Centroid    {centroid_folder}", centroid_folder)
         self._add_path_item(self.model_list, f"◎  Centered    {centered_folder}", centered_folder)
 
-        self.log(f"✅ Selected TOP-DOWN models:")
+        self.log("✅ Selected TOP-DOWN models:")
         self.log(f"   Centroid: {centroid_folder}")
         self.log(f"   Centered Instance: {centered_folder}")
         
@@ -2497,7 +2497,7 @@ class VideoInferenceWindow(QWidget):
         
         model_type = "Top-Down (Centroid + Centered)" if self.is_top_down else "Bottom-Up"
         
-        msg = f"Ready to run inference:\n\n"
+        msg = "Ready to run inference:\n\n"
         msg += f"Video folders: {len(self.video_folders)}\n"
         msg += f"Individual videos: {len(self.individual_videos)}\n"
         msg += f"Total videos: {video_count}\n"

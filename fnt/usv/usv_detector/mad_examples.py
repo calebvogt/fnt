@@ -19,7 +19,6 @@ Layout (per example ``<id>``)::
 from __future__ import annotations
 
 import json
-import uuid
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
@@ -215,16 +214,6 @@ def count_by_source_wav(dataset_dir: str,
     return out
 
 
-def list_classes(dataset_dir: str) -> List[str]:
-    """Distinct class labels present in the example store (in first-seen order)."""
-    seen: List[str] = []
-    for ex in iter_examples(dataset_dir):
-        c = ex["meta"].get("class")
-        if c and c not in seen:
-            seen.append(c)
-    return seen
-
-
 # ----------------------------------------------------------------------
 # Edit / delete
 # ----------------------------------------------------------------------
@@ -257,31 +246,6 @@ def update_example_class(dataset_dir: str, example_id: str, new_class: str) -> N
     meta["class"] = new_class
     with open(p, "w") as f:
         json.dump(meta, f, indent=2)
-
-
-def update_example_mask(
-    dataset_dir: str, example_id: str, mask_patch: np.ndarray,
-    meta_updates: Optional[Dict] = None,
-) -> None:
-    """Overwrite an example's mask (h5 store, else legacy PNG) + merge metadata."""
-    from . import fnt_mask_store as _ms
-    sp = _store_path(dataset_dir)
-    if example_id in _ms.td_list_ids(sp):
-        _ms.td_update_mask(sp, example_id, mask_patch, meta_updates)
-        return
-    _require_pil()
-    d = Path(dataset_dir)
-    mask = (np.asarray(mask_patch) > 0).astype(np.uint8) * 255
-    _PILImage.fromarray(mask, mode="L").save(d / f"{example_id}_mask.png")
-    if meta_updates:
-        p = d / f"{example_id}.json"
-        meta = {}
-        if p.is_file():
-            with open(p) as f:
-                meta = json.load(f)
-        meta.update(meta_updates)
-        with open(p, "w") as f:
-            json.dump(meta, f, indent=2)
 
 
 # ----------------------------------------------------------------------
@@ -1015,8 +979,7 @@ def collect_training_examples(
     Each example patch is sliced into one or more tiles of shape
     ``(tile_freq_bins, tile_time_frames)``. The whole patch is supervised, so
     ``weight`` is 1 everywhere a tile overlaps the patch (and 0 in any pad).
-    Mirrors the return contract of
-    :func:`fnt.usv.usv_detector.mad_dataset.collect_training_tiles`.
+    Returns ``(spec_tiles, target_tiles, weight_tiles)``.
 
     With ``return_groups``, a fourth value is returned: a list of
     ``(source_wav, example_id)`` pairs, one per tile, identifying where each

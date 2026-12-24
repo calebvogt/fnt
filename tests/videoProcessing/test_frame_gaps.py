@@ -1,4 +1,4 @@
-﻿"""Lost frames in videos with their own timestamps (fnt.videoProcessing.frame_gaps):
+"""Lost frames in videos with their own timestamps (fnt.videoProcessing.frame_gaps):
 Video PreProcessing keeps the real length and draws the lost frames black, instead of
 repeating the last frame before them.
 

@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QTextEdit, QFileDialog, QMessageBox,
     QGroupBox, QLineEdit, QProgressBar, QFrame, QSpinBox,
-    QComboBox, QRadioButton, QButtonGroup
+    QRadioButton, QButtonGroup
 )
 from PyQt5.QtCore import QThread, pyqtSignal, Qt
 from PyQt5.QtGui import QFont
@@ -110,7 +110,7 @@ class ExtractWorker(QThread):
 
                 frame_count = get_video_frame_count(video_path)
                 if frame_count is None or frame_count == 0:
-                    self.progress.emit(f"  Could not determine frame count, skipping")
+                    self.progress.emit("  Could not determine frame count, skipping")
                     continue
 
                 n = min(self.num_frames, frame_count)

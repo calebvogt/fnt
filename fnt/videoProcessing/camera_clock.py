@@ -554,7 +554,7 @@ class ClockSync:
             if t0 <= when < t1:
                 return a + b * (when - t0).total_seconds()
         # outside every piece: hold the nearest piece's end value
-        first, last = self.pieces[0], self.pieces[-1]
+        first = self.pieces[0]
         if when < first[0]:
             return first[2]
         t0, t1, a, b = min(self.pieces, key=lambda p: abs((when - p[1]).total_seconds()))

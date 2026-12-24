@@ -68,7 +68,6 @@ class SAM2ImageSegmenter:
         return "cpu"
 
     def load_model(self):
-        import torch
         from sam2.build_sam import build_sam2
         from sam2.sam2_image_predictor import SAM2ImagePredictor
 
@@ -95,7 +94,6 @@ class SAM2ImageSegmenter:
         if self.predictor is None:
             raise RuntimeError("Model not loaded. Call load_model() first.")
 
-        import torch
 
         points = list(positive_points)
         labels = [1] * len(positive_points)
@@ -459,12 +457,6 @@ class COCOAnnotationManager:
                 count += 1
         return count
 
-    def has_inferred_for_image(self, image_id: int) -> bool:
-        return any(
-            a["image_id"] == image_id and a.get("inferred", False)
-            for a in self.annotations
-        )
-
     def image_dims(self, image_id: int) -> Optional[Tuple[int, int]]:
         """(height, width) for an image id, or None if unknown."""
         for img in self.images:
@@ -499,17 +491,6 @@ class COCOAnnotationManager:
             ann["area"] = int(mask.sum())
             self._auto_save()
             return
-
-    def update_annotation_mask(self, ann_id: int, mask: np.ndarray):
-        """Replace an annotation's shape with a binary mask (lossless)."""
-        mask = np.asarray(mask).astype(bool)
-        for ann in self.annotations:
-            if ann["id"] == ann_id:
-                ann["segmentation"] = mask_to_rle(mask)
-                ann["bbox"] = list(mask_bbox(mask))
-                ann["area"] = int(mask.sum())
-                self._auto_save()
-                return
 
     def apply_annotation_fields(self, ann_id: int, fields: Dict):
         """Overwrite selected fields on an annotation (undo/redo support)."""

@@ -5,16 +5,15 @@ Provides multi-channel cell/particle detection, colocalization analysis,
 and ROI-based density measurement for Zeiss CZI microscopy images.
 """
 
-import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QPointF, QRectF, QPoint
 from PyQt5.QtGui import (
     QFont, QImage, QPainter, QColor, QPen, QWheelEvent,
-    QBrush, QCursor, QKeySequence
+    QBrush, QKeySequence
 )
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout,

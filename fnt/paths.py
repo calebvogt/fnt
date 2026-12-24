@@ -34,13 +34,3 @@ def is_network_path(path):
             except Exception:
                 return False
     return False
-
-
-def describe_location(path):
-    """'network drive (Z:)' or 'local disk', for user-facing messages."""
-    if not path:
-        return "unset"
-    if is_network_path(path):
-        drive = os.path.splitdrive(os.path.abspath(str(path)))[0]
-        return f"network drive ({drive})" if drive else "network location"
-    return "local disk"

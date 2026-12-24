@@ -26,7 +26,6 @@ measurements, and BORIS's own project format. Exports here are plain tabular
 files that any analysis environment can read.
 """
 
-import datetime
 import json
 from pathlib import Path
 
@@ -325,11 +324,6 @@ class ScoringSession:
     def is_state_active(self, behavior_name, subject=None):
         subject = self.current_subject if subject is None else subject
         return (subject, behavior_name) in self.active_states
-
-    def active_behaviors(self, subject=None):
-        if subject is None:
-            return [b for (_, b) in self.active_states]
-        return [b for (s, b) in self.active_states if s == subject]
 
     def add_point_event(self, frame, time_s, behavior, modifiers=None,
                         subject=None, comment=""):

@@ -388,34 +388,6 @@ def speed_summary(velocity, have_fix, params):
     return pct, msg
 
 
-def speed_percentiles(velocity, qs=(50, 75, 90, 95, 99)):
-    """Speed distribution — the anchor for choosing velocity thresholds.
-
-    Low percentiles index the noise floor (a resting animal reading a large p50
-    is jitter, not motion); the top percentile indexes real locomotion. Useful
-    thresholds sit between the two, and if the two collapse together the track
-    is too heavily smoothed to separate movement from noise.
-    """
-    v = np.asarray(velocity, dtype=float)
-    v = v[np.isfinite(v)]
-    if not len(v):
-        return {q: float("nan") for q in qs}
-    return {q: float(np.percentile(v, q)) for q in qs}
-
-
-def state_label(soc_code):
-    """Display label for a frame: the social state, or nothing."""
-    if soc_code and soc_code != SOC_NONE:
-        return SOCIAL_LABELS.get(soc_code, "")
-    return ""
-
-
-def state_color(soc_code):
-    if soc_code and soc_code != SOC_NONE:
-        return SOCIAL_COLORS.get(soc_code, "#cccccc")
-    return NODATA_COLOR
-
-
 def _runs(mask):
     """Contiguous True runs in a 1-D boolean, as (start, stop_inclusive)."""
     if not mask.any():

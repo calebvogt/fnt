@@ -527,28 +527,6 @@ def estimate_noise_floor_blockwise(
     return values[:, idx - 1] * (1.0 - alpha) + values[:, idx] * alpha
 
 
-def compute_power_envelope(
-    Sxx_db: np.ndarray,
-    frequencies: np.ndarray,
-    min_freq: float,
-    max_freq: float
-) -> np.ndarray:
-    """
-    Compute power envelope over time in specified frequency range.
-
-    Args:
-        Sxx_db: Spectrogram in dB scale
-        frequencies: Frequency array
-        min_freq: Minimum frequency
-        max_freq: Maximum frequency
-
-    Returns:
-        Power envelope array (1D, one value per time bin)
-    """
-    freq_mask = (frequencies >= min_freq) & (frequencies <= max_freq)
-    return np.max(Sxx_db[freq_mask, :], axis=0)
-
-
 def get_audio_info(filepath: str) -> dict:
     """
     Get information about an audio file.

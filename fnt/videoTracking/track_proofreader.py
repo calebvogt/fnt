@@ -38,7 +38,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QRectF, QPointF
 from PyQt5.QtGui import (
-    QPainter, QColor, QPen, QBrush, QImage, QPixmap, QFont,
+    QPainter, QColor, QPen, QBrush, QImage, QPixmap,
 )
 
 from .track_store import TrackMaskReader, trajectories_dataframe

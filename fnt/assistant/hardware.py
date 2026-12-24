@@ -25,15 +25,6 @@ class Hardware:
         gpu = f"{self.gpu}, {self.vram_gb:.0f} GB free" if self.gpu else "no usable GPU"
         return f"{self.cpu} · {self.ram_gb:.0f} GB RAM · {gpu}"
 
-    def model_budget_gb(self):
-        """Roughly how large a model (its download size) runs well here."""
-        if self.apple_silicon:
-            return self.ram_gb * 0.6          # leave room for macOS and the apps
-        if self.gpu and self.vram_gb >= 4:
-            return self.vram_gb * 0.85
-        return min(self.ram_gb * 0.4, 3.0)    # CPU only: fits more, but past ~3 GB it is too slow to talk to
-
-
 _HEAT = {"at": 0.0, "hot": False}
 HOT_GPU_C = 90            # an NVIDIA card's limit when it doesn't report its own slowdown temperature
 HOT_MARGIN_C = 5          # stop this far below the temperature where the card starts slowing itself down
