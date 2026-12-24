@@ -31,7 +31,8 @@ from PyQt5.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox,
 from .config.config_manager import (read_antenna_csv, write_antenna_csv,
                                     zones_for_antennas)
 from .config.defaults import (ARENA_PRESETS, METADATA_FIELDS, Antenna, Arena,
-                              MetadataSpec, Paddock, Zone, animal_settings)
+                              MetadataSpec, Paddock, Zone, animal_settings,
+                              is_default_animal)
 from .core.metadata import (detect_header_row, guess_mapping, header_names,
                             read_grid)
 
@@ -661,6 +662,9 @@ class IdentityDialog(QDialog):
         self.setMinimumSize(1250, 650)
         self.animals = animals.reset_index(drop=True)
         self.settings = {a: animal_settings(settings.get(a)) for a in self.animals["animal"]}
+        # Settings for animals the metadata does not name (any more) are kept, not dropped on OK.
+        self.unmatched = {a: s for a, s in settings.items()
+                          if a not in self.settings and not is_default_animal(s)}
         self.observed = observed or {}
         layout = QVBoxLayout(self)
         intro = QLabel(
@@ -791,7 +795,7 @@ class IdentityDialog(QDialog):
             self._label_lost(animal)
 
     def result_settings(self) -> dict:
-        out = {}
+        out = dict(self.unmatched)
         for animal, w in self.widgets.items():
             s = dict(self.settings[animal])
             sc, se = w["start"]

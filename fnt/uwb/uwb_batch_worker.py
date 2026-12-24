@@ -17,7 +17,7 @@ The job file is written by the parent and carries everything needed to reproduce
 the queued job without a GUI:
 
     {"path": <db path>, "table": <table>, "config": <get_config_dict() snapshot>,
-     "phase": <"data" | "plots" | "animation">,
+     "phase": <"data" | "plots" | "animation" | "full" (all in one go)>,
      "conflict_choice": <ExportConflictDialog result>, "temp_frames_dir": <str|null>,
      "show_window": <bool, optional>}
 
@@ -30,8 +30,12 @@ with the trial and pass, so a run launched from a script still shows its export
 progress. The GUI's own queue leaves it off: its main window already shows the
 batch.
 
-Exit codes: 0 = export finished, 1 = export failed or the database not loadable,
-2 = bad invocation. A native crash surfaces as whatever code Windows assigns.
+To export from the command line use ``fnt uwb export`` (fnt/uwb/cli.py), which writes the job file.
+
+Exit codes: 0 = export finished, 1 = export failed or the database or its
+settings not loadable, 2 = bad invocation (no job file, or not one), 17 = the
+output failed verification (the queue tries again). A native crash surfaces as
+whatever code Windows assigns.
 """
 
 import json
@@ -42,7 +46,7 @@ import sys
 def job_phase(job):
     """The pass this job runs: its "phase", or, for a job file written before
     that was recorded, what its settings say."""
-    if job.get("phase") in ("data", "plots", "animation"):
+    if job.get("phase") in ("data", "plots", "animation", "full"):
         return job["phase"]
     cfg = job.get("config") or {}
     if job.get("reuse_smoothed"):
@@ -64,8 +68,13 @@ def _run(job_path):
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
-    with open(job_path, "r", encoding="utf-8") as f:
-        job = json.load(f)
+    try:
+        with open(job_path, "r", encoding="utf-8") as f:
+            job = json.load(f)
+        job["path"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"error: {job_path} is not a job file: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
     show = bool(job.get("show_window"))
     if not show:
         # Offscreen: the worker builds the real window (the export pipeline
@@ -111,6 +120,10 @@ def _run(job_path):
         print(f"WORKER: could not load {job['path']}", flush=True)
         return 1
 
+    if getattr(win, "_config_load_error", None):
+        print(f"WORKER: settings not readable ({win._config_load_error}); nothing exported", flush=True)
+        return 1
+
     # The table comes from the captured config, but pin it explicitly in case the
     # config's table is missing from this database.
     table = job.get("table")
@@ -130,6 +143,7 @@ def _run(job_path):
         waited += 0.05
 
     if not any(cb.isChecked() for cb in win.tag_checkboxes.values()):
+        print("WORKER: no tag is ticked in the settings; exporting every tag", flush=True)
         for cb in win.tag_checkboxes.values():
             cb.setChecked(True)
 
@@ -163,7 +177,7 @@ def _run(job_path):
 
 
 def main():
-    if len(sys.argv) < 2:
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
         print("usage: python -m fnt.uwb.uwb_batch_worker <job.json>", file=sys.stderr)
         return 2
     try:

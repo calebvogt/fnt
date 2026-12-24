@@ -143,6 +143,10 @@ _DATE_FORMATS = {"MDY": ("%m/%d/%Y", "%m/%d/%y", "%m-%d-%Y"),
                  "DMY": ("%d/%m/%Y", "%d/%m/%y", "%d-%m-%Y", "%d.%m.%Y")}
 
 
+#: 05/06/2021 and the like: which number is the month is the lab's setting, never a guess.
+NUMERIC_DATE = re.compile(r"^\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}(?!\d)")
+
+
 def _parse_date_text(text, date_order: str = "MDY"):
     """A scan date as a midnight Timestamp, or NaT.
 
@@ -167,6 +171,8 @@ def _parse_date_text(text, date_order: str = "MDY"):
             return pd.Timestamp(datetime.strptime(s.split(" ")[0], fmt))
         except ValueError:
             continue
+    if NUMERIC_DATE.match(s):
+        return pd.NaT              # does not fit the order set: half a column must not be read the other way
     parsed = pd.to_datetime(s, errors="coerce", dayfirst=(date_order == "DMY"))
     return parsed.normalize() if not pd.isna(parsed) else pd.NaT
 
@@ -212,7 +218,9 @@ def parse_scan_times(dates: pd.Series, times: pd.Series,
     retry = offset.isna() & times.notna() & (text.str.strip() != "")
     if retry.any():
         lookup = {t: _parse_time_text(t) for t in pd.unique(times[retry])}
-        offset = offset.where(~retry, pd.to_timedelta(times[retry].map(lookup)))
+        again = pd.Series(pd.to_timedelta([lookup[t] for t in times[retry]]),
+                          index=times.index[retry])
+        offset = offset.where(~retry, again)
     return base + offset
 
 
@@ -745,6 +753,14 @@ def read_downloads(paths: list[str], date_order: str = "MDY",
             report[path]["note"] = (report[path]["note"] + "; " if report[path]["note"]
                                     else "") + note
             warnings.append(f"{report[path]['file']}: {note}")
+    # Rows left out are said, not only counted in qc_files.
+    for path, target in plan.items():
+        entry = report[path]
+        n_bad = int(entry.get("bad_rows") or 0) - (0 if entry.get("last_row_ok", True) else 1)
+        if target is None and path in frames and n_bad > 0:
+            warnings.append(f"{entry['file']}: {n_bad:,} of {entry['rows']:,} rows left out "
+                            f"(no readable date, time, reader, antenna or tag). If the dates are "
+                            f"day/month, set the date order (now {date_order})")
     # Twins: compare against the file they defer to.
     for path, target in plan.items():
         if target is None or path not in frames:

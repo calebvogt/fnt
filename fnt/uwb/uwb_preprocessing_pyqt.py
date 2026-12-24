@@ -201,8 +201,10 @@ _KNOWN_EXPORT_PATTERNS = (
     '_zone_occupancy.csv', '_roiSummary.csv',
     '_messageLog.txt', '_runSummary.csv', '_sitemap.png', '.partial',
 )
+# The tables a re-export replaced, kept until the next one (set_aside_previous).
+PREVIOUS_DIR = '_previous_export'
 _KNOWN_EXPORT_DIRS = ('plots', 'animation_Tracking', 'animation_SocialNetworks',
-                      'csvs')
+                      'csvs', PREVIOUS_DIR)
 
 # ── one record for a queued export ─────────────────────────────────────────
 # The export queue runs each trial as separate worker passes - data, then plots,
@@ -284,6 +286,75 @@ def merge_pass_config(old, new, export_pass, started=None, reused=False):
         passes.append(entry)
     merged['passes'] = passes
     return merged
+
+
+def live_config(old, new):
+    """Settings saved outside an export. What the last export recorded (its settings, passes and
+    filter statistics) is kept under ``last_export``, because the tables in the folder are its."""
+    new = dict(new)
+    if isinstance(old, dict):
+        if old.get('passes'):
+            new['last_export'] = {k: v for k, v in old.items() if k != 'last_export'}
+        elif old.get('last_export'):
+            new['last_export'] = old['last_export']
+    return new
+
+
+def set_aside_previous(base_dir, conflicting, keep=(), log=lambda _m: None):
+    """Clear the way for a re-export. ``conflicting`` is _predict_export_conflicts' list.
+
+    Tables move to ``_previous_export`` (one generation is kept), so an export that stops half-way
+    has not cost the ones it was to replace. Figures and videos are removed, as they are remade.
+    Names in ``keep`` stay where they are: they are swapped when their successor is complete.
+    """
+    import shutil
+    aside = os.path.join(base_dir, PREVIOUS_DIR)
+    moved = 0
+    for name, sub in conflicting:
+        if name in keep:
+            continue
+        src = os.path.join(base_dir, sub, name) if sub else os.path.join(base_dir, name)
+        try:
+            if name.lower().endswith('.csv'):
+                os.makedirs(aside, exist_ok=True)
+                dst = os.path.join(aside, name)
+                if os.path.exists(dst):
+                    os.remove(dst)
+                shutil.move(src, dst)
+                moved += 1
+            else:
+                os.remove(src)
+        except OSError as exc:
+            log(f"  \u26a0 could not set {name} aside: {exc}")
+    if moved:
+        log(f"{moved} table(s) of the previous export are in {PREVIOUS_DIR} until the next one.")
+    return moved
+
+
+def write_raw_table(conn, table, path, chunk=100_000, keep_going=lambda: True):
+    """The whole ``table`` as a CSV, ``chunk`` rows in memory at a time. It is written beside and
+    renamed when complete. Returns the number of rows, or None if ``keep_going`` said stop."""
+    import csv
+    partial = path + '.partial'
+    cur = conn.execute(f'SELECT * FROM "{table}"')
+    n, stopped = 0, False
+    with open(partial, 'w', encoding='utf-8', newline='') as f:
+        out = csv.writer(f, lineterminator=os.linesep)
+        out.writerow([c[0] for c in cur.description])
+        while True:
+            rows = cur.fetchmany(chunk)
+            if not rows:
+                break
+            if not keep_going():
+                stopped = True
+                break
+            out.writerows(rows)
+            n += len(rows)
+    if stopped:
+        os.remove(partial)
+        return None
+    os.replace(partial, path)
+    return n
 
 
 def write_message_log(path, text, export_pass='full', when=None):
@@ -1089,6 +1160,16 @@ def cloud_sync_provider(path):
         pass
     return None
 
+def _readonly_uri(path):
+    """SQLite's address for opening ``path`` read-only. A \\\\server\\share path becomes
+    file:////server/share: SQLite refuses the file://server/share that pathlib gives."""
+    import pathlib
+    uri = pathlib.Path(path).absolute().as_uri()
+    if not uri.startswith("file:///"):
+        uri = "file:////" + uri[len("file://"):]
+    return uri + "?mode=ro&immutable=1"
+
+
 def connect_ro(path):
     """Open a SQLite database read-only for querying, safely over a network drive.
 
@@ -1108,15 +1189,12 @@ def connect_ro(path):
     Caveat: ``immutable=1`` means writes to the file while it is open are NOT
     detected. Only use this for databases FNT treats purely as read-only sources
     (all query paths). Writers must keep using ``sqlite3.connect`` directly.
+
+    A file that is not there is an error. There is no fallback to an ordinary
+    connection: that one could write, and it made an empty database out of a
+    missing one.
     """
-    import pathlib
-    try:
-        uri = pathlib.Path(path).absolute().as_uri() + "?mode=ro&immutable=1"
-        conn = sqlite3.connect(uri, uri=True)
-    except Exception:
-        # If URI construction/open fails for any reason, fall back to the legacy
-        # plain connection so behavior never regresses versus before this fix.
-        conn = sqlite3.connect(path)
+    conn = sqlite3.connect(_readonly_uri(path), uri=True)
     try:
         conn.execute("PRAGMA mmap_size=0")
     except Exception:
@@ -2390,7 +2468,8 @@ class IdentityAssignmentDialog(QDialog):
             stop_mode = self._mode_of(info, 'stop')
 
             if info:
-                sex_combo.setCurrentIndex(0 if info.get('sex', 'M') == 'M' else 1)
+                # A sex that was never chosen stays blank; it used to show as F.
+                sex_combo.setCurrentIndex({'M': 0, 'F': 1}.get(info.get('sex', 'M'), -1))
                 identity_edit.setText(info.get('identity', ''))
                 name_edit.setText(str(info.get('name', '') or ''))
                 code_edit.setText(str(info.get('code', '') or ''))
@@ -2621,6 +2700,15 @@ class IdentityAssignmentDialog(QDialog):
 
     def accept(self):
         """Refuse silently-corrupting merges; everything else saves as before."""
+        no_sex = [hex(t).upper().replace('0X', '') for t in self.available_tags
+                  if not self.sex_combos[t].currentText().strip()]
+        if no_sex:
+            QMessageBox.warning(
+                self, "Sex not set",
+                f"Choose M or F for: {', '.join(no_sex)}.\n\nThe exports label "
+                "every animal by sex and ID. If a tag was not worn, cancel and "
+                "untick it instead.")
+            return
         clashes = self._merged_overlaps()
         if clashes:
             def _hex(t):
@@ -7496,6 +7584,7 @@ class UWBQuickVisualizationWindow(QWidget):
 
         env = self._fetch_environment_now(s)
         if env is None:
+            self._export_missing.append("weather (nothing could be fetched)")
             return True
 
         wf = WX.export_frame(env)
@@ -12737,7 +12826,7 @@ class UWBQuickVisualizationWindow(QWidget):
         'rois', 'show_rois',
         'fnt_version', 'run_timestamp',
         # Which passes of a queued export made THIS trial's folder.
-        'passes',
+        'passes', 'last_export',
     })
     # Preview keys in the same category (nested under config['preview']).
     _TRIAL_SPECIFIC_PREVIEW_KEYS = frozenset({'arena_source'})
@@ -14060,9 +14149,11 @@ class UWBQuickVisualizationWindow(QWidget):
                                           tag_time_ranges, self)
         if dialog.exec_() != QDialog.Accepted:
             return
-        self.tag_identities = dialog.get_identities()
+        # The dialog holds the ticked tags only; the others keep what they had.
+        edited = dialog.get_identities()
+        self.tag_identities = {**self.tag_identities, **edited}
         self._relabel_animation_days()
-        self.log_message(f"Updated identities for {len(self.tag_identities)} tags")
+        self.log_message(f"Updated identities for {len(edited)} tags")
         # The active windows just changed: cached chunks were built under the
         # old ones and the timeline may now cover a different span.
         self._retime_preview_for_identities()
@@ -14075,7 +14166,7 @@ class UWBQuickVisualizationWindow(QWidget):
         if self._preview_active and self.preview_tags:
             self.preview_colors = self._preview_tag_colors(self.preview_tags)
             self.render_preview_frame()
-        self.lbl_status.setText(f"Identity assignments saved for {len(self.tag_identities)} tags")
+        self.lbl_status.setText(f"Identity assignments saved for {len(edited)} tags")
 
         # Auto-save configuration to JSON
         if self.db_path:
@@ -14354,7 +14445,7 @@ class UWBQuickVisualizationWindow(QWidget):
                 f"median {r['median_hz']:>6.2f} Hz | peak {r['peak_hz']:>5.1f} | "
                 f"quiet {r['slow_hz']:>5.2f} | common gap "
                 f"{int(r['modal_gap_ms']):>5} ms | {int(r['pings']):>10,} pings"
-                + (f" — {r['note']}" if r['note'] else ""))
+                + (f" — {r['note']}" if r.get('note') else ""))
         TagStatsDialog(stats, labels, self.combo_timezone.currentText(),
                        db_name, parent=self).exec_()
 
@@ -15101,26 +15192,31 @@ class UWBQuickVisualizationWindow(QWidget):
         that export, and the plots and animation passes add to what the data
         pass wrote instead of replacing it (merge_pass_config). Live writes
         (identity assignment, write_live_config) leave it None and write the
-        current settings, as before.
+        current settings; the record of the last export then moves, whole, to
+        the ``last_export`` key.
         """
         config = self.get_config_dict()
         config_path = os.path.join(output_dir, 'fnt_config.json')
-        if export_pass:
-            old = None
-            if os.path.isfile(config_path):
-                try:
-                    with open(config_path, encoding='utf-8') as f:
-                        old = json.load(f)
-                except Exception:
-                    old = None      # unreadable: this pass starts a fresh record
+        old = None
+        if os.path.isfile(config_path):
+            try:
+                with open(config_path, encoding='utf-8') as f:
+                    old = json.load(f)
+            except Exception:
+                old = None      # unreadable: this pass starts a fresh record
+        if not export_pass:
+            config = live_config(old, config)
+        else:
             config = merge_pass_config(
                 old, config, export_pass,
                 started=getattr(self, '_export_started_at', None),
                 reused=bool(getattr(self, '_batch_reuse_smoothed', False)))
 
         try:
-            with open(config_path, 'w') as f:
+            # Beside, then swapped in: a crash cannot leave half a file.
+            with open(config_path + '.partial', 'w') as f:
                 json.dump(config, f, indent=4)
+            os.replace(config_path + '.partial', config_path)
             self.log_message(f"Config saved: {os.path.basename(config_path)}")
         except Exception as e:
             self.log_message(f"Warning: Could not save config: {str(e)}")
@@ -15172,6 +15268,7 @@ class UWBQuickVisualizationWindow(QWidget):
         # replays them here via an in-memory override, instead of reading the
         # DB's saved fnt_config.json. Consume-once so it never leaks to a later
         # interactive load.
+        self._config_load_error = None
         override = getattr(self, '_pending_config_override', None)
         self._pending_config_override = None
 
@@ -15650,7 +15747,10 @@ class UWBQuickVisualizationWindow(QWidget):
             return True
 
         except Exception as e:
-            print(f"Warning: Could not load config: {str(e)}")
+            # A queued export stops on this: it would go on with half the settings.
+            self._config_load_error = f"{type(e).__name__}: {e}"
+            self.log_message(f"✗ The settings could not be read in full ({self._config_load_error}); "
+                             f"check them before exporting.")
             return False
     
     def apply_pending_tag_selection(self):
@@ -15729,11 +15829,15 @@ class UWBQuickVisualizationWindow(QWidget):
         return {d: i + 1 for i, d in enumerate(days)}
 
     def _first_trial_start(self):
-        """Earliest Start (limited, not Auto) across the configured tags, or
-        None unless every configured tag has one: a tag without a Start has
+        """Earliest Start (limited, not Auto) across the ticked tags, or
+        None unless every one of them has one: a tag without a Start has
         data from the database's first day."""
         starts = []
-        for info in (self.tag_identities or {}).values():
+        ticked = {t for t, cb in (getattr(self, 'tag_checkboxes', None) or {}).items()
+                  if cb.isChecked()}
+        for tag, info in (self.tag_identities or {}).items():
+            if ticked and tag not in ticked:
+                continue
             if (IdentityAssignmentDialog._mode_of(info, 'start') != 'manual'
                     or not info.get('start_time')):
                 return None
@@ -18129,6 +18233,7 @@ class UWBQuickVisualizationWindow(QWidget):
             self.stop_preview_playback()
             self.log_message("Preview playback paused for the export.")
         self._last_export_failed = False  # set by error handlers; read by the batch queue
+        self._export_missing = []         # files that were asked for and not written
         # When this export (or pass) began: names its entry in fnt_config.json's
         # passes, so two saves within one pass make one entry.
         self._export_started_at = time.strftime('%Y-%m-%d %H:%M:%S')
@@ -18268,22 +18373,11 @@ class UWBQuickVisualizationWindow(QWidget):
             elif result == ExportConflictDialog.OVERWRITE:
                 skip_existing = False
                 output_dir = base_output_dir
-                # Delete conflicting files so they get cleanly rewritten —
-                # except the smoothed CSV, which is published atomically
-                # (.partial + os.replace). Pre-deleting it would destroy the
-                # previous good copy if the rewrite then crashed.
-                _atomic = f'{db_name}_smoothed.csv'
-                for fname, subfolder in all_conflicting:
-                    if not subfolder and fname == _atomic:
-                        continue
-                    if subfolder:
-                        fpath = os.path.join(base_output_dir, subfolder, fname)
-                    else:
-                        fpath = os.path.join(base_output_dir, fname)
-                    try:
-                        os.remove(fpath)
-                    except Exception:
-                        pass
+                # The smoothed CSV stays until its successor is written and
+                # verified; the other tables are set aside, not deleted.
+                set_aside_previous(base_output_dir, all_conflicting,
+                                   keep={f'{db_name}_smoothed.csv'},
+                                   log=self.log_message)
             elif result == ExportConflictDialog.CLEAR:
                 # Interactive only - the batch path handled its own clear
                 # above, once, before this branch was reached.
@@ -18372,11 +18466,20 @@ class UWBQuickVisualizationWindow(QWidget):
                 else:
                     self.log_message("Exporting raw database to CSV...")
                     QApplication.processEvents()
+                    def _raw_goes_on():
+                        QApplication.processEvents()
+                        return not self.export_cancelled
                     conn = connect_ro(self.db_path)
-                    raw_data = pd.read_sql_query(f"SELECT * FROM {self.table_name}", conn)
-                    conn.close()
-                    raw_data.to_csv(raw_csv_path, index=False)
-                    self.log_message(f"✓ Raw CSV exported: {raw_csv_filename}")
+                    try:
+                        n_raw = write_raw_table(conn, self.table_name, raw_csv_path,
+                                                keep_going=_raw_goes_on)
+                    finally:
+                        conn.close()
+                    if n_raw is None:
+                        self.stop_export()
+                        return
+                    self.log_message(f"✓ Raw CSV exported: {raw_csv_filename} "
+                                     f"({n_raw:,} rows)")
                     QApplication.processEvents()
 
             # Which regions to measure. Read once, before anything is
@@ -18469,12 +18572,9 @@ class UWBQuickVisualizationWindow(QWidget):
                     self.log_message(f"Skipped (exists): {smoothed_csv_filename}")
                 elif stream_smoothed:
                     # Clear any stale partial from an earlier interrupted run.
-                    for _p in (smoothed_partial_path, smoothed_csv_path):
-                        try:
-                            if os.path.exists(_p):
-                                os.remove(_p)
-                        except OSError:
-                            pass
+                    # The finished file stays until its successor is verified.
+                    if os.path.exists(smoothed_partial_path):
+                        os.remove(smoothed_partial_path)
 
                 total_points = 0
                 tags_with_data = 0
@@ -18628,7 +18728,42 @@ class UWBQuickVisualizationWindow(QWidget):
                 # Every tag streamed successfully — publish the finished file by
                 # renaming the .partial into place. Until this point a crash
                 # leaves only a .partial, never a CSV that looks complete.
+                if stream_smoothed and not smoothed_header_written:
+                    # Nothing to publish. An earlier run's file must not be
+                    # analysed in its place.
+                    if os.path.exists(smoothed_csv_path):
+                        set_aside_previous(
+                            output_dir, [(smoothed_csv_filename, CSV_SUBDIR)],
+                            log=self.log_message)
                 if stream_smoothed and smoothed_header_written:
+                    # Verify what actually landed on disk. Everything
+                    # downstream - plots, proximity, the GBI, the ethogram -
+                    # reads this file, so a corrupted cell here poisons the
+                    # whole trial in confusing ways much later.
+                    self.log_message("Verifying the smoothed CSV...")
+                    QApplication.processEvents()
+                    ok, problems = self.verify_smoothed_csv(smoothed_partial_path)
+                    if not ok:
+                        self.log_message(
+                            "\u2717 The smoothed CSV did NOT verify - it contains "
+                            "values that are not numbers:")
+                        for p in problems:
+                            self.log_message(f"    {p}")
+                        self.log_message(
+                            "  Nothing in FNT writes non-numeric coordinates, so "
+                            "this is the file being corrupted between formatting "
+                            "and disk. Aborting before the damage spreads into "
+                            "the plots and network files; a re-run usually writes "
+                            "it cleanly.")
+                        try:
+                            os.remove(smoothed_partial_path)
+                        except OSError:
+                            pass
+                        self._last_export_failed = True
+                        self._export_output_corrupt = True
+                        self.stop_export()
+                        return
+                    self.log_message("\u2713 Smoothed CSV verified")
                     os.replace(smoothed_partial_path, smoothed_csv_path)
                     # A trial exported before the csvs/ subfolder existed has
                     # its smoothed CSV at the top level. The new copy lives in
@@ -18649,30 +18784,6 @@ class UWBQuickVisualizationWindow(QWidget):
                             self.log_message(
                                 f"  ⚠ could not remove the old "
                                 f"{smoothed_csv_filename}: {exc}")
-                    # Verify what actually landed on disk. Everything
-                    # downstream - plots, proximity, the GBI, the ethogram -
-                    # reads this file, so a corrupted cell here poisons the
-                    # whole trial in confusing ways much later.
-                    self.log_message("Verifying the smoothed CSV...")
-                    QApplication.processEvents()
-                    ok, problems = self.verify_smoothed_csv(smoothed_csv_path)
-                    if not ok:
-                        self.log_message(
-                            "\u2717 The smoothed CSV did NOT verify - it contains "
-                            "values that are not numbers:")
-                        for p in problems:
-                            self.log_message(f"    {p}")
-                        self.log_message(
-                            "  Nothing in FNT writes non-numeric coordinates, so "
-                            "this is the file being corrupted between formatting "
-                            "and disk. Aborting before the damage spreads into "
-                            "the plots and network files; a re-run usually writes "
-                            "it cleanly.")
-                        self._last_export_failed = True
-                        self._export_output_corrupt = True
-                        self.stop_export()
-                        return
-                    self.log_message("\u2713 Smoothed CSV verified")
 
                 # The smoothed CSV was streamed per-tag above; just advance the
                 # progress step and report (keeps total_steps accounting intact
@@ -18829,6 +18940,7 @@ class UWBQuickVisualizationWindow(QWidget):
                     # so the export has failed. VC-T014 (a DST bug here) came
                     # back "export OK" without it.
                     self._last_export_failed = True
+                    self._export_missing.append(f"contacts ({e})")
 
                 self.log_message("=" * 50)
             
@@ -18903,9 +19015,11 @@ class UWBQuickVisualizationWindow(QWidget):
                         self.log_message(
                             "Error: No smoothed data available for behaviour events")
                 except Exception as e:
-                    self.log_message(f"Error during behaviour-event export: {e}")
+                    self.log_message(f"✗ Error during behaviour-event export: {e}")
                     import traceback
                     traceback.print_exc()
+                    self._last_export_failed = True
+                    self._export_missing.append(f"chases ({e})")
                 self.log_message("=" * 50)
 
             # Weather and daylight: cheap, and independent of the tracks.
@@ -18918,9 +19032,12 @@ class UWBQuickVisualizationWindow(QWidget):
                     if not self._export_weather(output_dir, db_name, skip_existing):
                         return
                 except Exception as e:
-                    self.log_message(f"Error during weather export: {e}")
+                    # The tracks do not depend on it, so the trial is not
+                    # marked failed; the end of the export says it is missing.
+                    self.log_message(f"✗ Error during weather export: {e}")
                     import traceback
                     traceback.print_exc()
+                    self._export_missing.append(f"weather ({e})")
                 self.log_message("=" * 50)
 
             # Export plots if requested (BEFORE animation, which takes longer)
@@ -19006,16 +19123,23 @@ class UWBQuickVisualizationWindow(QWidget):
                 self.generate_animation(output_dir, total_steps, current_step, anim_csv_path, animations_dir)
 
             # If no plots or animation, show success message now
-            any_csv = export_raw_csv or export_smoothed_csv
-            if (any_csv or detect_proximity) and not save_plots and not save_animation:
-                self.log_message("✓ Export completed successfully")
-                msg = f"Export completed to:\n{output_dir}"
+            if not save_plots and not save_animation:
+                missing = self._export_missing
+                if missing:
+                    self.log_message("⚠ Export finished; NOT written: "
+                                     + "; ".join(missing))
+                    msg = (f"Export finished in:\n{output_dir}\n\nNot written:\n"
+                           + "\n".join(missing))
+                else:
+                    self.log_message("✓ Export completed successfully")
+                    msg = f"Export completed to:\n{output_dir}"
                 # No async plot worker / animation follows on this path, so the
                 # export is fully done here — clear the flag the batch waits on.
                 self.exporting = False
                 self.btn_export.setEnabled(True)
                 self.btn_stop_export.setVisible(False)
-                self._notify_done('info', "Success", msg)
+                self._notify_done('error' if missing else 'info',
+                                  "Files missing" if missing else "Success", msg)
 
         except Exception as e:
             self._last_export_failed = True
@@ -19085,7 +19209,15 @@ class UWBQuickVisualizationWindow(QWidget):
                 else:
                     self.progress_bar.setValue(100)
                     self.lbl_export_progress.setText("Export complete!")
-                    self._notify_done('info', "Success", "Export completed successfully!")
+                    missing = getattr(self, '_export_missing', None)
+                    if missing:
+                        self.log_message("⚠ Export finished; NOT written: "
+                                         + "; ".join(missing))
+                        self._notify_done('error', "Files missing",
+                                          "Export finished. Not written:\n"
+                                          + "\n".join(missing))
+                    else:
+                        self._notify_done('info', "Success", "Export completed successfully!")
             else:
                 self._last_export_failed = True
                 self.log_message(f"✗ Plot export failed: {message}")
@@ -19105,7 +19237,17 @@ class UWBQuickVisualizationWindow(QWidget):
     
     def closeEvent(self, event):
         """Handle window close event — stop exports and release global hooks."""
-        if self.exporting:
+        if getattr(self, '_batch_active', False):
+            left = len(self._batch_items)
+            if QMessageBox.question(
+                    self, 'Export queue running',
+                    f'The export queue ({left} trial(s)) is still running. '
+                    'Stop it and close?\n\nFinished trials keep their files.',
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                event.ignore()
+                return
+            self.stop_batch()
+        elif self.exporting:
             reply = QMessageBox.question(self, 'Export in Progress',
                                         'An export is in progress. Do you want to cancel it and close?',
                                         QMessageBox.Yes | QMessageBox.No, QMessageBox.No)

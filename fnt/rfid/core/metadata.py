@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 from ..config.defaults import MetadataSpec
-from .file_readers import normalise_tag_value
+from .file_readers import NUMERIC_DATE, _parse_date_text, normalise_tag_value
 
 EXCEL_EPOCH = pd.Timestamp("1899-12-30")
 MISSING = {"", "na", "nan", "none", "null", "nat", "-", "n/a"}
@@ -64,8 +64,9 @@ def _is_missing(value) -> bool:
 # Excel dates and times
 # --------------------------------------------------------------------------- #
 
-def excel_date(value):
-    """A calendar date from whatever the spreadsheet gave, or None."""
+def excel_date(value, date_order: str = "MDY"):
+    """A calendar date from whatever the spreadsheet gave, or None. Text like 05/06/2021 is read
+    in ``date_order``; if it does not fit, it is not a date."""
     if _is_missing(value):
         return None
     if isinstance(value, (pd.Timestamp, datetime)):
@@ -89,7 +90,8 @@ def excel_date(value):
             if serial >= 1 else None
     except ValueError:
         pass
-    parsed = pd.to_datetime(text, errors="coerce")
+    parsed = (_parse_date_text(text, date_order) if NUMERIC_DATE.match(text)
+              else pd.to_datetime(text, errors="coerce"))
     if pd.isna(parsed) or parsed.year < 1901:
         return None
     return parsed.date()
@@ -125,7 +127,7 @@ def excel_time(value):
     return parsed.time()
 
 
-def _full_datetime(value):
+def _full_datetime(value, date_order: str = "MDY"):
     """A date cell that also carries a time of day, as a Timestamp, or None."""
     if isinstance(value, (pd.Timestamp, datetime)):
         return pd.Timestamp(value)
@@ -134,11 +136,17 @@ def _full_datetime(value):
         return EXCEL_EPOCH + pd.Timedelta(seconds=round(serial * 86400))
     except ValueError:
         pass
-    parsed = pd.to_datetime(str(value).strip(), errors="coerce")
+    text = str(value).strip()
+    if NUMERIC_DATE.match(text):
+        day, _, clock = text.partition(" ")
+        d, t = _parse_date_text(day, date_order), excel_time(clock)
+        return None if pd.isna(d) or t is None else pd.Timestamp(datetime.combine(d.date(), t))
+    parsed = pd.to_datetime(text, errors="coerce")
     return None if pd.isna(parsed) else parsed
 
 
-def combine_date_time(date_value, time_value=None, end_of_day: bool = False):
+def combine_date_time(date_value, time_value=None, end_of_day: bool = False,
+                      date_order: str = "MDY"):
     """Release / trap moment as a Timestamp (local wall clock), or NaT.
 
     A date column that already carries a time of day (a full datetime) is
@@ -148,12 +156,12 @@ def combine_date_time(date_value, time_value=None, end_of_day: bool = False):
     In LID, Glaucus has a trap date of 15 May but no time - he was found dead
     that day after an 11:29 entry - and midnight would have cut his last day.
     """
-    d = excel_date(date_value)
+    d = excel_date(date_value, date_order)
     if d is None:
         return pd.NaT
     t = excel_time(time_value) if not _is_missing(time_value) else None
     if t is None:
-        full = _full_datetime(date_value)
+        full = _full_datetime(date_value, date_order)
         if full is not None and full.time() != time(0):
             return full
     if t is None:
@@ -338,8 +346,9 @@ def _sex(value) -> str:
     return text
 
 
-def load_animals(spec: MetadataSpec) -> AnimalTable:
-    """Read the metadata into an :class:`AnimalTable`.
+def load_animals(spec: MetadataSpec, date_order: str = "MDY") -> AnimalTable:
+    """Read the metadata into an :class:`AnimalTable`. Dates typed as text are read in
+    ``date_order``, the run's setting for the downloads.
 
     Raises if a tag belongs to more than one animal: a read of that tag could
     then be either of them, and every table built on it would silently pick
@@ -375,11 +384,17 @@ def load_animals(spec: MetadataSpec) -> AnimalTable:
         "sex": col("sex").map(_sex),
         "phase": col("phase").map(_text),
         "code": col("code").map(_text),
-        "release": [combine_date_time(d, t) for d, t in
+        "release": [combine_date_time(d, t, date_order=date_order) for d, t in
                     zip(col("release_date"), col("release_time"))],
-        "trap": [combine_date_time(d, t, end_of_day=True) for d, t in
+        "trap": [combine_date_time(d, t, end_of_day=True, date_order=date_order) for d, t in
                  zip(col("trap_date"), col("trap_time"))],
     })
+    for what in ("release", "trap"):
+        lost = [f"{n} ({_text(v)})" for n, v, t in zip(names, col(what + "_date"), animals[what])
+                if not _is_missing(v) and pd.isna(t)]
+        if lost:
+            warnings.append(f"{len(lost)} {what} date(s) could not be read with the date order "
+                            f"{date_order}: " + ", ".join(lost[:5]) + ("..." if len(lost) > 5 else ""))
     if animals["name"].duplicated().any():
         animals["animal"] = (animals["trial"] + " " + animals["name"]).str.strip()
         warnings.append("Animal names repeat across rows, so animals are keyed "

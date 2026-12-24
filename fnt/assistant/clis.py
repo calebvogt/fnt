@@ -51,6 +51,8 @@ CLIS: List[CLI] = [
     CLI("tracked-grid", "fnt.videoProcessing.tracked_grid", "a camera grid with tracking drawn on it"),
     CLI("avi-recovery", "fnt.videoProcessing.avi_recovery", "recover broken AVI files"),
     CLI("sleap-roi", "fnt.sleapProcessing.roi_cli", "SLEAP tracks: time in regions of interest"),
+    CLI("uwb", "fnt.uwb.cli", "UWB databases: export positions, contacts, chases, plots, videos", "_parser"),
+    CLI("rfid", "fnt.rfid.cli", "RFID downloads: clean, find bouts, write the tables", "_parser"),
     CLI("fed", "fnt.fed3.cli", "FED3 protocols: check, compile, preview"),
     CLI("photometry", "fnt.fiberPhotometry.cli", "fiber photometry: inspect and process recordings"),
 ]

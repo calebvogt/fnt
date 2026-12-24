@@ -12,6 +12,7 @@ failed run never leaves half a set of tables looking like a finished one.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 import traceback
@@ -24,7 +25,7 @@ import pandas as pd
 from .config.config_manager import (ConfigManager, check_dir_usable, csv_dir,
                                     default_name, ensure_dir, output_inside_downloads,
                                     provenance, resolve_output_dir)
-from .config.defaults import RFIDConfig
+from .config.defaults import RFIDConfig, is_default_animal
 from .core import qc as QC
 from .core.bout_detector import detect_bouts
 from .core.cleaning import CleanResult, clean_reads
@@ -80,10 +81,64 @@ def _format_times(frame: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+#: Tables of the run before that this run did not make again.
+PREVIOUS_DIR = "_previous_export"
+
+
 def write_table(frame: pd.DataFrame, output_dir: str, name: str, table: str) -> str:
     path = os.path.join(csv_dir(output_dir, create=True), f"{name}_{table}.csv")
     _format_times(frame).to_csv(path, index=False)
     return path
+
+
+def write_tables(tables: dict, keys, output_dir: str, name: str, say=lambda _m: None) -> list[str]:
+    """Write every table, or none: each goes beside its place, and they are swapped in together at
+    the end. A table that another program holds open is found before anything is replaced."""
+    folder = csv_dir(output_dir, create=True)
+    paths = [os.path.join(folder, f"{name}_{key}.csv") for key in keys]
+    try:
+        for key, path in zip(keys, paths):
+            _format_times(tables[key]).to_csv(path + ".partial", index=False)
+        for path in paths:
+            if os.path.exists(path):
+                try:
+                    with open(path, "r+b"):
+                        pass
+                except PermissionError as exc:
+                    raise PermissionError(f"{os.path.basename(path)} is open in another program; "
+                                          f"close it and run again. No table was changed.") from exc
+        for path in paths:
+            os.replace(path + ".partial", path)
+            say(f"Wrote {os.path.basename(path)}")
+    finally:
+        for path in paths:
+            if os.path.exists(path + ".partial"):
+                os.remove(path + ".partial")
+    return paths
+
+
+def set_aside_stale(output_dir: str, written, say=lambda _m: None) -> list[str]:
+    """Move the tables the last run recorded and this one did not write to ``_previous_export``:
+    beside the new ones they would look current."""
+    try:
+        with open(os.path.join(output_dir, "fnt_config.json"), encoding="utf-8") as fh:
+            before = json.load(fh).get("outputs") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    now = {os.path.normcase(os.path.abspath(p)) for p in written}
+    moved = []
+    for rel in before:
+        path = os.path.abspath(os.path.join(output_dir, str(rel)))
+        inside = path.startswith(os.path.abspath(output_dir) + os.sep)
+        if inside and os.path.normcase(path) not in now and os.path.isfile(path):
+            aside = os.path.join(output_dir, PREVIOUS_DIR)
+            os.makedirs(aside, exist_ok=True)
+            os.replace(path, os.path.join(aside, os.path.basename(path)))
+            moved.append(os.path.basename(path))
+    if moved:
+        say(f"Moved {len(moved)} table(s) of the last run, not made this time, to {PREVIOUS_DIR}: "
+            + ", ".join(moved))
+    return moved
 
 
 def home_paddocks(config: RFIDConfig, animals: AnimalTable) -> dict:
@@ -207,8 +262,16 @@ def run(config: RFIDConfig, progress=None, write: bool = True,
     try:
         say(f"=== {config.name} ===", 0)
         say("Loading metadata...", 2)
-        animals = load_animals(config.metadata)
+        animals = load_animals(config.metadata, config.date_order)
         result.animals = animals
+        strangers = sorted(a for a, s in config.animals.items()
+                           if a not in set(animals.animals["animal"]) and not is_default_animal(s))
+        if strangers:
+            message = (f"Settings NOT applied (windows, found dead, lost tags) for {', '.join(strangers)}: "
+                       f"no such animal in the metadata. Animals are now called, for example, "
+                       f"{animals.animals['animal'].iloc[0]!r}")
+            say(f"WARNING: {message}")
+            result.warnings.append(message)
         for w in animals.warnings:
             say(f"WARNING: {w}")
         result.warnings.extend(animals.warnings)
@@ -324,14 +387,9 @@ def run(config: RFIDConfig, progress=None, write: bool = True,
             ensure_dir(output_dir)
             names = MAIN_TABLES + QC_TABLES + [k for k in tables
                                                if k not in MAIN_TABLES + QC_TABLES]
-            for key in names:
-                if key not in tables:
-                    continue
-                if key == "reads" and not config.write_reads:
-                    continue
-                result.written.append(write_table(tables[key], output_dir,
-                                                  config.name, key))
-                say(f"Wrote {os.path.basename(result.written[-1])}")
+            keys = [k for k in names if k in tables and (k != "reads" or config.write_reads)]
+            result.written.extend(write_tables(tables, keys, output_dir, config.name, say))
+            set_aside_stale(output_dir, result.written, say)
             result.stats["run_seconds"] = round(time.time() - started, 1)
             ConfigManager.save(config, output_dir, extra={
                 "provenance": provenance(paths, config.metadata.path),

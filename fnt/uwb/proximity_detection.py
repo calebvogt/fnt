@@ -60,7 +60,7 @@ def detect_proximity_bouts(df, threshold=0.5, gap_s=5, tag_identities=None,
     if tag_identities:
         label_map = {}
         for tag, info in tag_identities.items():
-            sex = info.get('sex', 'M')[0].upper()  # First letter
+            sex = (info.get('sex', 'M') or '?')[0].upper()  # First letter; ? = never set
             identity = info.get('identity', str(tag))
             label_map[tag] = f"{sex}{identity}"
     else:

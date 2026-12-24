@@ -39,6 +39,12 @@ An **entry** is a read on an entrance-type antenna (location `wall` by default, 
 
 Tags are compared as 12-decimal strings, because spreadsheets store tag numbers as numbers and drop trailing zeros (`985.11300454831` is tag `985.113004548310`).
 
+**Dates typed as text** (`05/06/2021`) are read in the date order set under *Reader Downloads*, in the downloads and in the metadata. One that does not fit that order is left out and reported, never read the other way round.
+
+**Rows left out while reading** (no readable date, time, reader, antenna or tag) are counted per file in the Files tab (`bad_rows`) and in a warning; they are not in Dropped reads, which starts from the rows that could be read.
+
+**Settings per animal** (windows, found dead, lost tags) follow the animal's name. If the metadata changes so that a name no longer exists, for example because names now repeat and animals are called `<trial> <name>`, the window and the log say which settings were not applied; they are kept until you set them again.
+
 ## Bouts and days
 
 Per animal, consecutive reads in the same zone no more than the **bout gap** apart (default 50 s) form a bout; a zone change, a longer gap, or the day boundary ends it. A lone read is a 1 s bout. Days run from the day-1 origin to the same time the next day (noon to noon by default), numbered so that day 1 is *(origin, origin + 24 h]*.
@@ -67,12 +73,26 @@ Everything goes to `<name>_FNT_analysis` **beside** the download folders (never 
         <name>_qc_*.csv              files, animals, unknown tags, unmapped antennas,
                                      cross-paddock visits, two places at once,
                                      stationary tags, found dead, dropped reads
+        <name>_gbi.csv, _co_presence_bouts.csv, _edgelist.csv, _displacement.csv,
+        _zone_ownership.csv, _hinde_*.csv, _sna_*.csv      optional layers
+    _previous_export/        tables of the last run that this run did not make
 ```
+
+The tables are swapped in together at the end. If one is open in Excel, the run says so and changes none of them.
 
 Minimum distance is the sum of straight lines between the centres of consecutive distinct zones, within a paddock only (a move between paddocks adds nothing: the route is unknown). The holder share threshold and sex are configurable.
 
 !!! tip "Reading the CSVs"
     Read the `tag` column as text. A tag number read as a float displays with fewer digits and can stop matching.
+
+## From the command line
+
+```bash
+fnt rfid run path/to/fnt_config.json --check
+fnt rfid run path/to/fnt_config.json
+```
+
+Uses the settings of an earlier run, or a config saved in the window. `--check` does everything but write; `--output` names another analysis folder.
 
 ## QC reports
 

@@ -225,6 +225,8 @@ class RFIDPreprocessingWindow(QWidget):
         self.combo_date_order = QComboBox()
         self.combo_date_order.addItem("Month/Day/Year (Biomark default)", "MDY")
         self.combo_date_order.addItem("Day/Month/Year", "DMY")
+        self.combo_date_order.currentIndexChanged.connect(      # typed metadata dates follow it too
+            lambda _i: None if self._syncing else self.refresh_animals(quiet=True))
         form.addRow("Scan dates:", self.combo_date_order)
         row = QHBoxLayout()
         self.chk_auto_origin = QCheckBox("Auto")
@@ -721,7 +723,8 @@ class RFIDPreprocessingWindow(QWidget):
             self.lbl_animals.setText("")
             return
         try:
-            table = load_animals(spec)
+            table = load_animals(spec, self.config.date_order if self._syncing
+                                 else self.combo_date_order.currentData())
         except Exception as exc:                          # noqa: BLE001
             self.lbl_animals.setText(f"<span style='color:#e06c75'>&#9888; {exc}</span>")
             if not quiet:
@@ -740,6 +743,11 @@ class RFIDPreprocessingWindow(QWidget):
             text += f"<br>Trials: {trials}"
         if custom:
             text += f"<br>{custom} animal(s) with custom windows / cuts"
+        strangers = sorted(k for k, v in self.config.animals.items()
+                           if k not in names and not is_default_animal(v))
+        if strangers:
+            text += (f"<br><span style='color:#e06c75'>&#9888; Settings that match no animal, and are "
+                     f"not applied: {', '.join(strangers)}</span>")
         for w in table.warnings:
             text += f"<br><span style='color:#e5c07b'>{w}</span>"
         self.lbl_animals.setText(text)
@@ -847,6 +855,15 @@ class RFIDPreprocessingWindow(QWidget):
         if blocking:
             QMessageBox.warning(self, "Cannot run yet", "\n".join(blocking))
             return
+        last = os.path.join(resolve_output_dir(cfg) or "", "fnt_config.json")
+        if write and os.path.isfile(last):
+            when = datetime.fromtimestamp(os.path.getmtime(last)).strftime("%Y-%m-%d %H:%M")
+            if QMessageBox.question(
+                    self, "Replace the last run?",
+                    f"This folder holds the run of {when}:\n{os.path.dirname(last)}\n\n"
+                    "Replace its tables?", QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No) != QMessageBox.Yes:
+                return
         self.log_message(f"{'Run and export' if write else 'Check'} started "
                          f"(FNT {get_fnt_version()})")
         self.progress.setValue(0)

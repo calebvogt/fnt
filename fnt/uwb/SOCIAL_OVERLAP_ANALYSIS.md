@@ -12,7 +12,7 @@ when their centres are within twice the social radius set in the preview — the
 dotted circles overlapping. Contact is measured on the filtered and smoothed
 track at full temporal resolution.
 
-This is the **only** social product the tool exports, deliberately. The GBI,
+This is the undirected social product; directed chases are in `<db>_behavior_events.csv`. The GBI,
 the windowed edge list and a per-animal tracking summary were all removed
 because each is derivable from this file, and each committed the pipeline to a
 definition better owned by the analysis.
