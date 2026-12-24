@@ -270,6 +270,8 @@ def merge_pass_config(old, new, export_pass, started=None, reused=False):
             continue
         if key == 'filter_stats' and value is None:
             continue
+        if key == 'data_rules':     # the tables were made by the data pass
+            continue
         merged[key] = value
     if not merged.get('run_timestamp'):
         merged['run_timestamp'] = new.get('run_timestamp')
@@ -305,7 +307,13 @@ DATA_SETTINGS = ('table_name', 'selected_tags', 'timezone', 'downsampling', 'dow
                  'velocity_filter', 'velocity_threshold', 'velocity_min_dt', 'jump_filter', 'jump_threshold',
                  'outlier_filter', 'outlier_window', 'outlier_sigma', 'adjacency_filter', 'excursion_s', 'time_gap',
                  'smoothing_method', 'rolling_window', 'rolling_window_units', 'smoothing_span',
-                 'proximity_threshold', 'tag_identities')
+                 'proximity_threshold', 'tag_identities', 'data_rules')
+
+#: Goes up when the same settings start to give other numbers, so that an export is not completed with "Skip
+#: Existing" from two versions. 2 (2026-12-24): smoothing in Samples starts again after a gap; Day counts from
+#: the first tracked date in every table, also over a clock change; speed after a removed outlier uses the new
+#: time step. An export without the entry was made with rules 1.
+DATA_RULES = 2
 
 
 def changed_settings(analysis_dir, config):
@@ -319,6 +327,8 @@ def changed_settings(analysis_dir, config):
     if not old.get('passes'):
         old = old.get('last_export') or {}
     now = json.loads(json.dumps(config, default=str))       # as it would be read back
+    if old:
+        old = {'data_rules': 1, **old}
     out = []
     for key in DATA_SETTINGS:
         if key not in old or key not in now:
@@ -1520,6 +1530,18 @@ def smoothed_csv_timestamps(df, tz):
                           utc=True).dt.tz_convert(tz)
 
 
+def first_tracked(first_fix, csv_path, tz):
+    """The trial's earliest fix, whose date is Day 1: ``first_fix`` when this pass processed the tags, else
+    read from the finished smoothed CSV; None when there is neither."""
+    if first_fix is not None or not csv_path or not os.path.exists(csv_path):
+        return first_fix
+    cols = [c for c in ('timestamp', 'Timestamp') if c in pd.read_csv(csv_path, nrows=0).columns][:1]
+    if not cols:
+        return None
+    t = smoothed_csv_timestamps(pd.read_csv(csv_path, usecols=cols), tz)
+    return t.min() if len(t) else None
+
+
 # Every smoothing method, by time (Seconds) or by reads (Samples): fnt/uwb/smoothing.py.
 # forward_backward_ewma and rolling_smooth_xy stay importable from here.
 from fnt.uwb.smoothing import (  # noqa: E402
@@ -1527,6 +1549,7 @@ from fnt.uwb.smoothing import (  # noqa: E402
     has_window as smoothing_has_window, clean_method as clean_smoothing_method,
     DEFAULT_WINDOW as SMOOTHING_DEFAULT_WINDOW, describe as describe_smoothing,
     ewma_halflife_s)
+from fnt.uwb.days import day_numbers  # noqa: E402
 
 
 # Shared, math-level description of every smoothing method. Used verbatim as
@@ -1543,6 +1566,7 @@ SMOOTHING_METHODS_TOOLTIP = (
     "Seconds smooths the same stretch of time on every tag; Samples smooths a\n"
     "fixed number of reads, which is a different stretch of time on tags with\n"
     "different read rates (31 reads = ~4 s on a 10/1 tag, ~40 s on a 1/1 tag).\n"
+    "In Samples the smoothing starts again after a gap (the Time gap setting).\n"
     "Use Seconds whenever tags read at different rates. Switching method\n"
     "restores that method's own last window (defaults: Savitzky-Golay 31\n"
     "samples, EWMA 20 samples, rolling 30 s, i.e. the old behaviour).\n"
@@ -4643,9 +4667,12 @@ class PlotSaverWorker(QThread):
         # Day is the day the bout STARTED. Nothing is split at a boundary,
         # here or in the overlap bouts: a split row is indistinguishable from
         # two real ones, and downstream can always divide what it needs.
-        day0 = out['bout_start'].dt.normalize()
-        out['Date'] = day0.dt.date
-        out['Day'] = (day0 - day0.min()).dt.days + 1
+        # Counted from the first tracked date, as in every other table.
+        first = data['Timestamp'].min()
+        if tz is not None and first.tzinfo is not None:
+            first = first.tz_convert(tz)
+        out['Date'] = out['bout_start'].dt.date
+        out['Day'] = day_numbers(out['bout_start'], first)
         return out.sort_values('bout_start').reset_index(drop=True)
 
     def save_chase_timeline(self, data, output_dir, db_name):
@@ -7609,7 +7636,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self._weather_summary = env.summary()
         return env
 
-    def _export_weather(self, output_dir, db_name, skip_existing=False):
+    def _export_weather(self, output_dir, db_name, skip_existing=False, day1=None):
         """Write {db}_weather.csv and {db}_daylight.csv. Returns False to abort."""
         s = self.site_settings()
         w_name, d_name = f'{db_name}_weather.csv', f'{db_name}_daylight.csv'
@@ -7658,7 +7685,7 @@ class UWBQuickVisualizationWindow(QWidget):
 
         dl = WX.daylight_table(s.latitude, s.longitude,
                                self.combo_timezone.currentText(),
-                               env.start_ns, env.end_ns)
+                               env.start_ns, env.end_ns, day1=day1)
         for col in dl.columns:
             if pd.api.types.is_datetime64_any_dtype(dl[col]):
                 dl[col] = dl[col].dt.round('s')
@@ -11671,7 +11698,7 @@ class UWBQuickVisualizationWindow(QWidget):
         return not bad
 
     def write_roi_bout_csv(self, rows, output_dir, db_name,
-                           skip_existing=False):
+                           skip_existing=False, day1=None):
         """Publish the per-visit bout list. Returns the path, or None."""
         from fnt.uwb import roi_bouts as RB
 
@@ -11690,8 +11717,7 @@ class UWBQuickVisualizationWindow(QWidget):
         # tag cannot bill the same minute twice.
         rows = RB.merge_animal_bouts(rows)
         df = pd.DataFrame(rows)
-        day0 = df['bout_start'].dt.normalize().min()
-        df['Day'] = (df['bout_start'].dt.normalize() - day0).dt.days + 1
+        df['Day'] = day_numbers(df['bout_start'], day1)
         df['_k'] = df['SexID'].map(RB.natural_animal_key)
         df = (df.sort_values(['_k', 'Day', 'bout_start'], kind='mergesort')
                 .drop(columns='_k').reset_index(drop=True))
@@ -11699,7 +11725,7 @@ class UWBQuickVisualizationWindow(QWidget):
                  'n_reads']]
         # Audited on the FINISHED frame, not on the rows that build it: the
         # checks cover Day and the row order, which do not exist until here.
-        self.log_audit(fname, lambda: RB.audit_bouts(df))
+        self.log_audit(fname, lambda: RB.audit_bouts(df, day1))
         df.to_csv(path, index=False)
         self.log_message(
             f"\u2713 Exported {fname} ({len(df)} bout(s), "
@@ -11714,7 +11740,7 @@ class UWBQuickVisualizationWindow(QWidget):
         return path
 
     def write_roi_daily_summary_csv(self, rows, output_dir, db_name,
-                                    skip_existing=False):
+                                    skip_existing=False, day1=None):
         """Publish the per-region-per-day ownership table. Path, or None."""
         from fnt.uwb import roi_bouts as RB
 
@@ -11727,7 +11753,7 @@ class UWBQuickVisualizationWindow(QWidget):
             return path
 
         merged = RB.merge_animal_bouts(rows)
-        summary = RB.daily_summary(merged)
+        summary = RB.daily_summary(merged, day1=day1)
         if not summary:
             return None
         # Audited against the very bouts it was derived from, so the
@@ -14559,7 +14585,8 @@ class UWBQuickVisualizationWindow(QWidget):
         units = self.combo_window_units.currentText() if units is None else units
         # Every method reads the window in Seconds (the same stretch of time on
         # every tag, whatever its read rate) or Samples (a count of reads).
-        return smooth_xy(data, method, win, units)
+        # A window in reads starts again after the "Time gap grouping" silence.
+        return smooth_xy(data, method, win, units, gap_s=self.spin_time_gap.value())
 
     def add_alt_smoothing_columns(self, data, window=None, units=None):
         """Add every method's coordinates (ALT_SMOOTHING_COLUMNS) to ``data``.
@@ -14714,6 +14741,8 @@ class UWBQuickVisualizationWindow(QWidget):
                 (data[xc] - data.groupby(['shortid', 'tw_group'])[xc].shift())**2 +
                 (data[yc] - data.groupby(['shortid', 'tw_group'])[yc].shift())**2
             )
+            data['time_diff'] = data.groupby(['shortid', 'tw_group'])[
+                'Timestamp'].diff().dt.total_seconds()
             data['velocity'] = data['distance'] / np.maximum(
                 data['time_diff'], float(min_dt) if min_dt else 0.0).replace(
                     0, np.nan)
@@ -14874,6 +14903,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self._sync_export_from_preview()
         config = {
             'fnt_version': get_fnt_version(),
+            'data_rules': DATA_RULES,
             'run_timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             'database_path': self.db_path,
             'database_name': os.path.basename(self.db_path) if self.db_path else None,
@@ -18564,6 +18594,8 @@ class UWBQuickVisualizationWindow(QWidget):
             # on drawing while the export proceeds.
             region_sets = self.region_sets() if export_zone_occupancy else []
             roi_bout_rows = []
+            first_fix = None        # earliest fix of any tag: its date is Day 1
+            tz_name = self.combo_timezone.currentText()
 
             # Prepare processed data (needed for smoothed CSV, plots, animation, behaviors)
             needs_processed_data = (export_smoothed_csv or save_plots
@@ -18776,6 +18808,9 @@ class UWBQuickVisualizationWindow(QWidget):
                     # occupancy summary is accumulated here rather than by
                     # re-reading the finished file. Both come from one
                     # point-in-polygon pass over the tag.
+                    if len(tag_data):
+                        _t0 = tag_data['Timestamp'].min()
+                        first_fix = _t0 if first_fix is None else min(first_fix, _t0)
                     if region_sets and len(tag_data):
                         _idx = self.annotate_regions(tag_data, region_sets)
                         roi_bout_rows.extend(self.region_bout_rows(
@@ -18912,11 +18947,13 @@ class UWBQuickVisualizationWindow(QWidget):
                     if export_roi_bouts:
                         self.write_roi_bout_csv(
                             roi_bout_rows, output_dir, db_name,
-                            skip_existing=skip_existing)
+                            skip_existing=skip_existing,
+                            day1=first_tracked(first_fix, csv_path, tz_name))
                     if export_roi_daily:
                         self.write_roi_daily_summary_csv(
                             roi_bout_rows, output_dir, db_name,
-                            skip_existing=skip_existing)
+                            skip_existing=skip_existing,
+                            day1=first_tracked(first_fix, csv_path, tz_name))
                 QApplication.processEvents()
 
             # Write the site-map image (if any) so the analysis folder is a
@@ -19106,7 +19143,9 @@ class UWBQuickVisualizationWindow(QWidget):
                 self.lbl_export_progress.setText("Fetching weather and daylight...")
                 QApplication.processEvents()
                 try:
-                    if not self._export_weather(output_dir, db_name, skip_existing):
+                    if not self._export_weather(
+                            output_dir, db_name, skip_existing,
+                            day1=first_tracked(first_fix, csv_path, tz_name)):
                         return
                 except Exception as e:
                     # The tracks do not depend on it, so the trial is not

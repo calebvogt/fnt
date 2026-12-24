@@ -53,6 +53,8 @@ from datetime import date, datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
+from fnt.uwb.days import local_midnight
+
 NS_PER_S = 1_000_000_000
 NS_PER_MIN = 60 * NS_PER_S
 NS_PER_DAY = 86_400 * NS_PER_S
@@ -447,16 +449,20 @@ def _interp_cross(t_ns, v, i):
     return int(t_ns[i] + frac * (t_ns[i + 1] - t_ns[i]))
 
 
-def daylight_table(lat, lon, tz, start_ns, end_ns):
+def daylight_table(lat, lon, tz, start_ns, end_ns, day1=None):
     """One row per local calendar day of the trial: sunrise, sunset, twilights.
 
     Scans each local day (23 or 25 h on a DST change) at 1-minute steps and
     interpolates the crossings, so times are good to a few seconds. A day with
     no crossing (polar day/night) leaves those cells empty.
+
+    ``Day`` counts from the date of ``day1`` (the trial's first tracked fix), as in
+    the other tables; recorded days before it are 0, -1, ... Default: the first row.
     """
     d0 = pd.Timestamp(int(start_ns), tz="UTC").tz_convert(tz).normalize()
     d1 = pd.Timestamp(int(end_ns), tz="UTC").tz_convert(tz).normalize()
     rows = []
+    before = 0 if day1 is None else (local_midnight(day1) - local_midnight(d0)).days
     for i, day in enumerate(pd.date_range(d0.tz_localize(None),
                                           d1.tz_localize(None), freq="D")):
         lo = pd.Timestamp(day).tz_localize(tz, ambiguous=True,
@@ -479,7 +485,7 @@ def daylight_table(lat, lon, tz, start_ns, end_ns):
         k = int(np.argmax(el))
         row = {
             "Date": day.date(),
-            "Day": i + 1,
+            "Day": i + 1 - before,
             "sunrise": _first(rise),
             "sunset": _last(fall),
             "solar_noon": _local(t[k]),

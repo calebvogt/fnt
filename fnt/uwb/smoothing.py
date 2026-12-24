@@ -18,7 +18,10 @@ Every method here therefore takes ``window`` plus ``units``:
   ln(2) * window / 2 s, which is the half-life a span of ``window`` reads has at one read per second
   (0.347 x span), forward then backward on the real times.
 
-All methods are centred / zero-phase, so smoothing adds no lag. Smoothing is per tag.
+All methods are centred / zero-phase, so smoothing adds no lag. Smoothing is per tag. A window in Samples
+also starts again after a gap (``gap_s`` seconds without a read): a count of reads would otherwise join the
+two sides of an outage of hours, and moved positions beside it by metres. A window in Seconds needs no such
+rule: reads an outage away are outside it (EWMA: have next to no weight).
 """
 import math
 
@@ -31,6 +34,7 @@ EWMA_METHOD = "Forward-Backward Exponentially Weighted Moving Average"
 ROLLING_METHODS = ("Rolling Average", "Rolling Median")
 SECONDS, SAMPLES = "Seconds", "Samples"
 SAVGOL_POLYORDER = 2
+GAP_S = 30.0            # a longer silence ends a stretch, for windows in Samples
 
 # What each method used before it had a units choice, and so what a config that names no units means.
 LEGACY_WINDOW = {SAVGOL_METHOD: (31, SAMPLES), EWMA_METHOD: (20, SAMPLES)}
@@ -188,13 +192,22 @@ def savgol_time(t_s, values, window_s, order=SAVGOL_POLYORDER):
     return savgol_time_columns(t_s, values, window_s, order)
 
 
-def rolling_smooth_xy(data, agg, window_value, time_based):
+def stretches(data, gap_s=GAP_S):
+    """Group keys for ``data``: the tag, and its stretch of reads without a gap longer than ``gap_s`` seconds
+    (None: the whole tag is one stretch). Reads must be in time order within each tag."""
+    if gap_s is None or 'Timestamp' not in data.columns:
+        return [data['shortid']]
+    dt = data.groupby('shortid')['Timestamp'].diff().dt.total_seconds()
+    return [data['shortid'], (dt > float(gap_s)).groupby(data['shortid']).cumsum().rename('stretch')]
+
+
+def rolling_smooth_xy(data, agg, window_value, time_based, gap_s=GAP_S):
     """Centred (zero-phase) rolling mean/median of location_x/location_y per tag.
 
     ``time_based``: the window is ``window_value`` seconds, evaluated on each tag's Timestamp, so the
     same stretch of time is smoothed whatever the read rate. Otherwise it is ``window_value``
-    consecutive reads (at least 3). Partial windows at the ends use the reads there (min_periods=1).
-    Writes smoothed_x/smoothed_y into ``data`` and returns it.
+    consecutive reads (at least 3) of one stretch (see ``stretches``). Partial windows at the ends use
+    the reads there (min_periods=1). Writes smoothed_x/smoothed_y into ``data`` and returns it.
     """
     def _agg(roller):
         return roller.mean() if agg == 'mean' else roller.median()
@@ -212,8 +225,9 @@ def rolling_smooth_xy(data, agg, window_value, time_based):
                 data.loc[g_sorted.index, dst] = rolled.to_numpy()
     else:
         window_size = max(3, int(window_value))
+        keys = stretches(data, gap_s)
         for src, dst in (('location_x', 'smoothed_x'), ('location_y', 'smoothed_y')):
-            data[dst] = data.groupby('shortid')[src].transform(
+            data[dst] = data.groupby(keys)[src].transform(
                 lambda x: _agg(x.rolling(window=window_size, center=True, min_periods=1)))
     return data
 
@@ -227,11 +241,12 @@ def _seconds(ts):
     return pd.DatetimeIndex(ts).as_unit("ns").asi8 / 1e9
 
 
-def smooth_xy(data, method, window, units):
+def smooth_xy(data, method, window, units, gap_s=GAP_S):
     """Smooth location_x/location_y per tag into smoothed_x/smoothed_y with ``method``.
 
     ``window``/``units`` as in the module docstring; Seconds needs a Timestamp column. "None" (or an
-    unknown method) leaves ``data`` as it is. Returns ``data``.
+    unknown method) leaves ``data`` as it is. In Samples a gap longer than ``gap_s`` seconds starts the
+    smoothing again. Returns ``data``.
     """
     m = clean_method(method)
     if m not in DEFAULT_WINDOW:
@@ -239,14 +254,15 @@ def smooth_xy(data, method, window, units):
     window = max(1, int(window))
     by_time = units == SECONDS
     if m in ROLLING_METHODS:
-        return rolling_smooth_xy(data, 'mean' if m == "Rolling Average" else 'median', window, by_time)
+        return rolling_smooth_xy(data, 'mean' if m == "Rolling Average" else 'median', window, by_time, gap_s)
     if not by_time:
+        keys = stretches(data, gap_s)
         if m == SAVGOL_METHOD:
             f = lambda s: savgol_samples(s.to_numpy(float), window)  # noqa: E731
         else:
             f = lambda s: forward_backward_ewma(s, window)  # noqa: E731
         for src, dst in (('location_x', 'smoothed_x'), ('location_y', 'smoothed_y')):
-            data[dst] = data.groupby('shortid')[src].transform(f)
+            data[dst] = data.groupby(keys)[src].transform(f)
         return data
     data['smoothed_x'] = np.nan
     data['smoothed_y'] = np.nan

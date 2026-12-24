@@ -40,7 +40,7 @@ Contact bouts are specific to the distance threshold chosen at export (gaps up t
 
 **Exporting again.** With *Overwrite*, the tables of the last export move to `_previous_export/` (one generation is kept) and the smoothed CSV is replaced only when the new one is complete and checked. An export that stops half-way therefore costs nothing. If a file you asked for could not be written, the end of the export names it.
 
-**`Day` counts from a different date in each table**: contacts from the first tracked day, chases from the first chase, region visits from the first visit. Join tables on the date, not on `Day`.
+**`Day` is the same in every table**: Day 1 is the local date of the first fix in the smoothed CSV. In `<db>_daylight.csv`, recorded days before it are 0, -1 and so on. In exports made before 2026-12-24 each table counted from its own first row, and `Day` repeated after the spring clock change: join those on the date.
 
 **A queued export is one record.** The batch queue runs each trial in three passes: data (the tables), then plots, then the animation. Each pass makes only its own products, but `fnt_config.json` and `<db>_messageLog.txt` describe the whole run:
 
@@ -66,7 +66,9 @@ Set N to the rate of the slowest tags, the same for every trial you will compare
 
 Every smoothing method takes a **Smoothing Window** in **Seconds** or **Samples** (reads). A window in reads smooths a different stretch of time on tags with different read rates (31 reads is about 4 s of a 10/1 tag and 40 s of a 1/1 tag); a window in seconds smooths the same stretch of time on every tag. Use Seconds when tags read at different rates.
 
-A window in **Samples** also reaches across gaps: reads on both sides of an hour without data are smoothed together, which can move positions next to the gap by metres. A window in Seconds does not.
+A window in **Samples** starts again after a gap longer than **Time gap grouping** (30 s by default). Before 2026-12-24 it reached across: reads on both sides of an hour without data were smoothed together, which could move positions next to the gap by metres. A window in Seconds never did.
+
+`fnt_config.json` records `data_rules`: 2 for exports made with these rules, no entry for earlier ones. *Skip Existing* is refused on a folder of the earlier kind.
 
 | Method | Samples | Seconds |
 |--------|---------|---------|

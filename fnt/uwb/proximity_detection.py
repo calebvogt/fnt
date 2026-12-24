@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 from itertools import combinations
 
+from fnt.uwb.days import day_numbers, local_midnight
+
 
 def detect_proximity_bouts(df, threshold=0.5, gap_s=5, tag_identities=None,
                            log_callback=None):
@@ -111,9 +113,9 @@ def detect_proximity_bouts(df, threshold=0.5, gap_s=5, tag_identities=None,
     # equivalent (both use the UTC calendar day) and allocates nothing per row.
     # Converted back to plain dates at the very end, on the much smaller bouts
     # table, so the exported CSV is byte-identical.
-    day0 = work['ts_rounded'].dt.normalize()
-    work['Date'] = day0
-    work['Day'] = (day0 - day0.min()).dt.days + 1
+    # Day 1 is the first date in ``df``, as in every other table (fnt.uwb.days).
+    work['Date'] = local_midnight(work['ts_rounded'])
+    work['Day'] = day_numbers(work['ts_rounded'])
 
     # Apply animal labels
     if label_map:

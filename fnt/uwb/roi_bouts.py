@@ -21,8 +21,12 @@ Nothing here imports Qt or matplotlib, so the segmentation and the ranking are
 testable without a GUI.
 """
 
+import datetime
+
 import numpy as np
 import pandas as pd
+
+from fnt.uwb.days import day_numbers, local_midnight
 
 # A lone read inside a region is real evidence of a visit whose duration
 # cannot be observed — its start and stop are the same instant. It is reported
@@ -160,7 +164,11 @@ def split_by_day(t0, t1, duration_s, single_fix=False):
     if d0 == d1:
         yield d0, float(duration_s)
         return
-    edges = pd.date_range(d0, d1 + pd.Timedelta(days=1), freq='D')
+    # Dates first, then their local midnights: a clock-change day has 23 or 25 hours, so adding 24 h to a
+    # local midnight misses the next one.
+    days = pd.date_range(local_midnight(d0), local_midnight(d1) + pd.Timedelta(days=1), freq='D')
+    edges = days if t0.tzinfo is None else [
+        d.tz_localize(t0.tzinfo, ambiguous=True, nonexistent='shift_forward') for d in days]
     for i in range(len(edges) - 1):
         lo = max(t0, edges[i])
         hi = min(t1, edges[i + 1])
@@ -168,7 +176,7 @@ def split_by_day(t0, t1, duration_s, single_fix=False):
             yield edges[i], (hi - lo).total_seconds()
 
 
-def daily_summary(rows, lone_read_s=LONE_READ_S):
+def daily_summary(rows, lone_read_s=LONE_READ_S, day1=None):
     """Per region per day: who held it, for how long, and in what order.
 
     One row per animal per region per day, for animals that were actually in
@@ -220,10 +228,9 @@ def daily_summary(rows, lone_read_s=LONE_READ_S):
           'focal_ROI_time_s': v[0], 'n_reads': int(v[1])}
          for k, v in acc.items()])
 
-    # Day 1 is the first calendar day any animal was in any region, matching
-    # the Day convention every other export uses.
-    day0 = df['day'].min()
-    df['Day'] = (df['day'] - day0).dt.days + 1
+    # ``day1``: any time on the trial's first tracked date, from which every
+    # table counts. Without it, the first date in ``rows``.
+    df['Day'] = day_numbers(df['day'], day1)
 
     totals = df.groupby(['ROI', 'day'])['focal_ROI_time_s'].transform('sum')
     df['total_ROI_time_s'] = totals
@@ -247,7 +254,7 @@ def daily_summary(rows, lone_read_s=LONE_READ_S):
 # Each function returns [(ok, message), ...]. The caller logs them; a False
 # entry is a defect in the export, not a property of the animals.
 
-def audit_bouts(rows):
+def audit_bouts(rows, day1=None):
     """Invariants for the ROI bout list.
 
     Takes the finished frame or the rows behind it. The frame is what the
@@ -293,8 +300,10 @@ def audit_bouts(rows):
                 "no animal is in two regions at once"
                 + ("" if laps == 0 else f" — {laps} overlapping pair(s)")))
 
-    day0 = df['bout_start'].dt.normalize().min()
-    want = (df['bout_start'].dt.normalize() - day0).dt.days + 1
+    # From the dates as text, not with the function that wrote Day.
+    text = df['bout_start'].map(lambda t: t.strftime('%Y-%m-%d'))
+    first = text.min() if day1 is None else pd.Timestamp(day1).strftime('%Y-%m-%d')
+    want = text.map(lambda s: (datetime.date.fromisoformat(s) - datetime.date.fromisoformat(first)).days + 1)
     bad_day = int((want != df['Day']).sum())
     out.append((bad_day == 0,
                 "Day is the calendar day each bout started"
