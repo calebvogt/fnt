@@ -7301,6 +7301,16 @@ class MADMainWindow(QMainWindow):
         header_row.addWidget(self.chk_train_windows, 0, Qt.AlignRight)
         header_row.addWidget(self.chk_trajectories, 0, Qt.AlignRight)
         right_layout.addLayout(header_row)
+        # A call queue's own question: what A / R / Skip mean in it, and how
+        # far along it is (see _update_queue_rules). Hidden outside a queue.
+        self.lbl_queue_rules = QLabel("")
+        self.lbl_queue_rules.setWordWrap(True)
+        self.lbl_queue_rules.setMinimumWidth(1)
+        self.lbl_queue_rules.setStyleSheet(
+            "background: #00363d; color: #e0f7fa; font-size: 13px; "
+            "padding: 4px 8px;")
+        self.lbl_queue_rules.hide()
+        right_layout.addWidget(self.lbl_queue_rules)
         right_layout.addWidget(self.spectrogram, 1)
 
         # The live training graph lives in its own floating window
@@ -16031,6 +16041,42 @@ class MADMainWindow(QMainWindow):
                 out.append((it, None, ''))
         return out
 
+    @staticmethod
+    def _queue_rules_from(items) -> Tuple[str, List[Tuple[str, str]]]:
+        """A call queue's question and what its keys mean, from the ``#`` lines
+        at the top of its file:
+
+        ``# G_calls: is it a trill? A = a trill, R = not a trill, Skip = unsure``
+
+        gives ``("is it a trill?", [("A", "a trill"), ...])``. The name before
+        the colon is dropped. ``("", [])`` when the lines define no key."""
+        for it in items or ():
+            it = str(it).strip().strip('"')
+            if not (it.lower().endswith('.txt') and os.path.isfile(it)):
+                continue
+            head = []
+            with open(it, encoding='utf-8-sig', errors='replace') as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith('#'):
+                        break
+                    head.append(line.lstrip('#').strip())
+            text = " ".join(h for h in head if h)
+            hits = list(re.finditer(
+                r"(?<!\w)(Accept|Reject|Skip|Fragment|A|R|S|F)\s*=\s*", text))
+            if not hits:
+                continue
+            ends = [m.start() for m in hits[1:]] + [len(text)]
+            keys = [({'Accept': 'A', 'Reject': 'R', 'S': 'Skip',
+                      'Fragment': 'F'}.get(m.group(1), m.group(1)),
+                     text[m.end():e].strip(" ,;.\u00b7"))
+                    for m, e in zip(hits, ends)]
+            question = text[:hits[0].start()]
+            if ':' in question:
+                question = question.split(':', 1)[1]
+            return question.strip(), [k for k in keys if k[1]]
+        return "", []
+
     @classmethod
     def _focus_items(cls, items) -> List[str]:
         """The recordings named by focus arguments, in order (see
@@ -16092,6 +16138,8 @@ class MADMainWindow(QMainWindow):
         self._focus_keys = keys
         queue = self._build_call_queue(items)
         if queue:
+            self._queue_question, self._queue_keys = self._queue_rules_from(items)
+            self._show_queue_intro()
             self._read_queue_decisions()
             pos = self._saved_queue_pos(items, len(queue))
             # Resume on a call still to decide: where it was left, else the
@@ -16146,6 +16194,10 @@ class MADMainWindow(QMainWindow):
         self._focus_keys = None
         self._call_queue = []
         self._call_queue_ann_id = None
+        if getattr(self, '_queue_intro', None) is not None:
+            self._queue_intro.close()
+            self._queue_intro = None
+        self._update_queue_rules()
         self.spectrogram.queue_ann_id = None
         self._mark_queue_row()
         self._drop_prefetch()
@@ -16198,6 +16250,76 @@ class MADMainWindow(QMainWindow):
 
     def _queue_active(self) -> bool:
         return bool(getattr(self, '_call_queue', None))
+
+    # A long queue is offered in stretches of this many calls.
+    QUEUE_STOP_EVERY = 100
+
+    def _queue_rules_html(self, sep: str) -> str:
+        """The queue's question and its keys, or '' if its file gives none."""
+        from html import escape
+        keys = getattr(self, '_queue_keys', None) or []
+        if not keys:
+            return ""
+        parts = [f"<b style='color:#00e5ff'>{k}</b> = {escape(v)}"
+                 for k, v in keys]
+        q = getattr(self, '_queue_question', '')
+        return sep.join(([f"<b>{escape(q)}</b>"] if q else []) + parts)
+
+    def _show_queue_intro(self):
+        """Say what the keys mean when a queue opens, if its file defines them:
+        in a queue that asks something else (is it a trill?), Accept and Reject
+        do not mean call / not a call. Not modal, so it blocks nothing."""
+        old = getattr(self, '_queue_intro', None)
+        if old is not None:
+            old.close()
+        self._queue_intro = None
+        rules = self._queue_rules_html("<br>")
+        if not rules:
+            return
+        n = len(self._call_queue)
+        box = QDialog(self)
+        box.setWindowTitle("What the keys mean in this queue")
+        v = QVBoxLayout(box)
+        box.lbl_rules = QLabel(f"<div style='font-size:15px'>{rules}</div>")
+        box.lbl_rules.setTextFormat(Qt.RichText)
+        v.addWidget(box.lbl_rules)
+        note = QLabel(
+            f"{n} calls. Stop whenever you like: the queue reopens where you "
+            "left it.\nThe keys stay listed above the spectrogram.")
+        v.addWidget(note)
+        btn = QPushButton("Start")
+        btn.setDefault(True)
+        btn.clicked.connect(box.close)
+        v.addWidget(btn, 0, Qt.AlignRight)
+        box.setModal(False)
+        self._queue_intro = box
+        box.show()
+
+    def _update_queue_rules(self):
+        """The line above the spectrogram with the queue's keys and, in a long
+        queue, the next good place to stop."""
+        lbl = getattr(self, 'lbl_queue_rules', None)
+        if lbl is None:
+            return
+        queue = getattr(self, '_call_queue', None)
+        text = ""
+        if queue:
+            dot = " &nbsp;\u00b7&nbsp; "
+            text = self._queue_rules_html(dot)
+            n, step = len(queue), self.QUEUE_STOP_EVERY
+            if n > 1.5 * step:
+                done = n - sum(1 for p in range(n) if self._queue_is_open(p))
+                if done and done < n and done % step == 0:
+                    stop = (f"<b style='color:#ffd54f'>{done} of {n} done: a "
+                            "good place to stop</b>")
+                else:
+                    nxt = min((done // step + 1) * step, n)
+                    stop = f"{done} of {n} done"
+                    if nxt < n:
+                        stop += f", next stopping point at {nxt}"
+                text += (dot if text else "") + stop
+        lbl.setText(text)
+        lbl.setVisible(bool(text))
 
     def _queue_window_pending(self) -> List[int]:
         """Pending detections inside the training window that holds the queue's
@@ -17301,6 +17423,7 @@ class MADMainWindow(QMainWindow):
         lbl = getattr(self, 'lbl_view_header', None)
         if lbl is None:
             return
+        self._update_queue_rules()
         if not self.audio_files or not (
                 0 <= self.current_file_idx < len(self.audio_files)):
             lbl.setText("")

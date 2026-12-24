@@ -832,3 +832,70 @@ def test_a_stale_detection_row_does_not_move_the_queue():
     w.file_list.setCurrentRow(row)
     settle(w)
     assert w._call_queue_pos == 4 and selected(w) == ("rec0.wav", "3")
+
+
+def _rules_queue(root, wavs, head, rows):
+    q = os.path.join(root, "rules.txt")
+    with open(q, "w") as f:
+        f.write(head + "\n")
+        for k, b in rows:
+            f.write(f"{wavs[k]}\t{b}\n")
+    return q
+
+
+def test_queue_header_says_what_the_keys_mean():
+    """A queue that asks something else than call / not a call says so when it
+    opens and for as long as it runs."""
+    w, wavs, root = make()
+    q = _rules_queue(root, wavs, "# G_calls: A = a trill (a fast, regular wobble), "
+                     "R = not a trill, Skip = unsure", [(0, 1), (1, 1)])
+    w._settings.remove(f"mad/call_queue_pos/{os.path.normcase(os.path.abspath(q))}")
+    w.focus_recordings([q])
+    settle(w)
+    assert w._queue_keys == [("A", "a trill (a fast, regular wobble)"),
+                             ("R", "not a trill"), ("Skip", "unsure")]
+    assert w._queue_intro is not None and not w._queue_intro.isModal()
+    assert "not a trill" in w._queue_intro.lbl_rules.text()
+    lbl = w.lbl_queue_rules
+    assert not lbl.isHidden() and "not a trill" in lbl.text()
+    w._skip_current_pred()
+    settle(w)
+    assert not lbl.isHidden() and "not a trill" in lbl.text()
+    w.clear_focus()
+    settle(w)
+    assert lbl.isHidden() and w._queue_intro is None
+
+
+def test_a_queue_without_key_meanings_shows_no_rules():
+    w, wavs, root = make()
+    q = queue_file(root, wavs, [(0, 1, ""), (1, 1, "")])       # "# call queue"
+    w.focus_recordings([q])
+    settle(w)
+    assert w._queue_intro is None and w.lbl_queue_rules.isHidden()
+
+
+def test_queue_header_question_and_key_names():
+    d = tempfile.mkdtemp()
+    q = os.path.join(d, "q.txt")
+    with open(q, "w") as f:
+        f.write("# S: is it <one> call?\n# Accept = yes; R = no; S = unsure\n"
+                "a.wav\t1\n# A = ignored\n")
+    assert M.MADMainWindow._queue_rules_from([q]) == (
+        "is it <one> call?", [("A", "yes"), ("R", "no"), ("Skip", "unsure")])
+
+
+def test_a_long_queue_names_its_stopping_points():
+    w, wavs, root = make()
+    q = _rules_queue(root, wavs, "# x", [(k, b) for k in range(3) for b in (1, 2, 3)])
+    w._settings.remove(f"mad/call_queue_pos/{os.path.normcase(os.path.abspath(q))}")
+    w.QUEUE_STOP_EVERY = 2
+    w.focus_recordings([q])
+    settle(w)
+    assert "0 of 9 done, next stopping point at 2" in w.lbl_queue_rules.text()
+    for _ in range(2):
+        w._skip_current_pred()
+        settle(w)
+    assert "2 of 9 done: a good place to stop" in w.lbl_queue_rules.text()
+    w._skip_current_pred()
+    settle(w)
+    assert "3 of 9 done, next stopping point at 4" in w.lbl_queue_rules.text()

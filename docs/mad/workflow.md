@@ -237,6 +237,14 @@ opens its next undecided queued call. Use it to judge a
 random sample of detections (an honest precision) or the calls two models
 disagree on. Lines without a detection keep the ordinary per-recording focus.
 
+A queue can ask something other than call / not a call. Put the question and
+the meaning of the keys in a comment on the first line of its file, for example
+`# Trills: is it a trill? A = a trill, R = not a trill, Skip = unsure`. MAD shows
+them in a small window when the queue opens and keeps them on a line above the
+spectrogram while it runs. In a queue of more than 150 calls the same line says
+how many are done and names a stopping point every 100 calls; the queue reopens
+where you left it.
+
 **Fragment (F)** is for a real call whose mask covers only part of it. The
 detection counts as accepted and is tagged `#fragment`, but it does not train:
 accepting a partial mask would teach the model that the uncovered part of the
