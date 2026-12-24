@@ -44,9 +44,10 @@ from __future__ import annotations
 import argparse
 import csv
 import os
+import shutil
 import sys
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -56,6 +57,7 @@ from PyQt5.QtWidgets import (
     QApplication, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
+from fnt.cli_run import plain_errors
 
 # The ethogram, in key order (KEYS). Follow vs chase, look around, flank investigation and
 # social contact come from the user's narration of review round 2 (2026-10-17).
@@ -164,6 +166,42 @@ def load_review(path: str) -> Dict[str, List[Dict]]:
     for v in out.values():
         v.sort(key=lambda r: int(r.get("seg") or 0))
     return out
+
+
+def matched_review(bouts: List[Dict], decisions: Dict[str, List[Dict]]) -> Tuple[Dict[str, List[Dict]], int]:
+    """The decisions that belong to these bouts, and how many don't. A bout list rebuilt with
+    other rules numbers its bouts anew: a decision goes to the bout with its frames and kind,
+    not to the one that now has its number."""
+    def span(rows):
+        got = [(r.get("frame0"), r.get("frame1")) for r in rows]
+        if any(a in (None, "") or b in (None, "") for a, b in got):
+            return None
+        return min(int(float(a)) for a, _ in got), max(int(float(b)) for _, b in got), rows[0].get("kind", "")
+
+    def of(b):
+        return int(float(b["frame0"])), int(float(b["frame1"])), b["kind"]
+
+    by_id = {b["bout_id"]: b for b in bouts}
+    by_span: Dict[tuple, List[str]] = {}
+    for b in bouts:
+        by_span.setdefault(of(b), []).append(b["bout_id"])
+    out: Dict[str, List[Dict]] = {}
+    moved = []
+    for bid, rows in decisions.items():
+        s = span(rows)
+        if s is None or (bid in by_id and of(by_id[bid]) == s):
+            if bid in by_id:
+                out[bid] = rows
+            continue
+        moved.append((s, rows))
+    left = 0
+    for s, rows in moved:
+        ids = [i for i in by_span.get(s, []) if i not in out]
+        if len(ids) == 1:                                  # several videos can share a span: don't guess
+            out[ids[0]] = [dict(r, bout_id=ids[0]) for r in rows]
+        else:
+            left += 1
+    return out, left
 
 
 def save_review(path: str, decisions: Dict[str, List[Dict]]):
@@ -292,7 +330,13 @@ class BehaviorReviewWindow(QWidget):
         self.bouts = load_bouts(bouts_csv)
         self.ethogram = list(ethogram or ETHOGRAM)[:len(KEYS)]
         self.out_path = review_path(bouts_csv)
-        self.decisions = load_review(self.out_path)
+        self.decisions, self.unmatched = matched_review(self.bouts, load_review(self.out_path))
+        if self.unmatched:                    # the bout list was rebuilt: keep every decision made on the old one
+            stem, ext = os.path.splitext(self.out_path)
+            kept = f"{stem}_before_{time.strftime('%Y%m%d_%H%M%S')}{ext}"
+            shutil.copy2(self.out_path, kept)
+            print(f"[review] {self.unmatched} earlier decision(s) are on bouts no longer in the list; "
+                  f"they are kept in {kept}", flush=True)
         self._kp_cache: Dict[str, _Keypoints] = {}
         self._h5_cache: Dict[str, object] = {}
         self._frames: List[np.ndarray] = []
@@ -588,8 +632,11 @@ class BehaviorReviewWindow(QWidget):
 
     def _start_loading(self, b: Dict, fps: float):
         if self._loader is not None:
-            self._loader.stop()
-            self._loader.wait(3000)
+            # Not waited for (a network drive can hold it for seconds), but kept until it ends:
+            # a running thread that is thrown away takes the program with it.
+            old = self._loader
+            old.stop()
+            self._old_loaders = [x for x in getattr(self, "_old_loaders", []) if x.isRunning()] + [old]
             self._loader = None
         self._gen += 1
         n = int(b["frame1"]) - int(b["frame0"]) + 1 + 2 * int(round(PAD_S * fps))
@@ -970,6 +1017,7 @@ class BehaviorReviewWindow(QWidget):
         super().closeEvent(e)
 
 
+@plain_errors
 def main(argv=None):
     p = argparse.ArgumentParser(prog="behavior-review",
                                 description="Behavior Focus Session: review candidate behaviour bouts, "
@@ -991,4 +1039,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

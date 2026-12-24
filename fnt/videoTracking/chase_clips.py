@@ -92,7 +92,8 @@ class Writer:
     def close(self):
         if self.proc is not None:
             self.proc.stdin.close()
-            self.proc.wait()
+            if self.proc.wait() != 0:
+                raise RuntimeError(f"ffmpeg could not write the clip (exit code {self.proc.returncode})")
         elif self.cv is not None:
             self.cv.release()
 
@@ -513,6 +514,9 @@ def explain_chases(chases: str, out_dir: Optional[str] = None, count: int = 3, w
         return None
     if which:
         pick = [rows[i] for i in which if 0 <= i < len(rows)]
+        if len(pick) < len(which):
+            log(f"no chase {', '.join(str(i) for i in which if not 0 <= i < len(rows))}: "
+                f"the table has 0 to {len(rows) - 1}")
     else:
         pick = sorted(rows, key=lambda r: -float(r["path_bl"]))[::max(1, len(rows) // max(count, 1))][:count]
     out = os.path.join(out_dir or folder, "chase_explained.mp4")
@@ -527,6 +531,7 @@ def explain_chases(chases: str, out_dir: Optional[str] = None, count: int = 3, w
         explain(c["video"], int(c["frame0"]), int(c["frame1"]), W, body, tc.roi_for(roi, c["video"]), exclude,
                 c["_scene"], pad_s, title=f"chase {c['_id']}: {label_of(c)}", fps=fps)
         log(f"explained: {i + 1}/{len(pick)}")
-    if W is not None:
-        W.close()
+    if W is None:
+        return None
+    W.close()
     return out

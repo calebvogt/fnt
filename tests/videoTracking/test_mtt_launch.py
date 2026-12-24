@@ -258,6 +258,9 @@ def test_training_flags_fill_the_panel_and_leave_the_rest(monkeypatch):
 
         def start(self):
             pass
+
+        def isRunning(self):
+            return False
     monkeypatch.setattr(G, "TrainWorker", FakeWorker)
     w._project_dir = tempfile.mkdtemp(prefix="mtt_train_")
     w._launch_training("ann.json", "frames", 3)

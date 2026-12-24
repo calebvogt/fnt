@@ -36,6 +36,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 import numpy as np
+from fnt.cli_run import plain_errors
 
 AVIIF_KEYFRAME = 0x10
 _CHUNK_RE = re.compile(rb'\d\d(?:dc|db|wb)')
@@ -671,6 +672,7 @@ def default_encoder_cmd(crf=20, preset='ultrafast', codec='libx265', width=1920,
     return build
 
 
+@plain_errors
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(

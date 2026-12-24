@@ -20,6 +20,7 @@ import glob
 import os
 import sys
 from typing import List, Optional
+from fnt.cli_run import plain_errors
 
 
 _SKIP_DIRS = {'models', 'datasets', 'batch_runs', '.scratch', 'legacy_pre_h5'}
@@ -1258,6 +1259,7 @@ def _cmd_join_fragments(args) -> int:
     return 1 if failed else 0
 
 
+@plain_errors
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)

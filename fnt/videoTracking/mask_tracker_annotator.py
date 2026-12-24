@@ -8,10 +8,11 @@ module is safe to import from the GUI even when those packages aren't installed.
 """
 from __future__ import annotations
 
-import json
-import shutil
+import contextlib
 import hashlib
+import json
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -293,8 +294,23 @@ class COCOAnnotationManager:
         self.on_changed_on_disk = None
         self._on_disk: Optional[Tuple[str, Tuple[int, int], str]] = None   # path, (mtime, size), digest
 
+    @contextlib.contextmanager
+    def one_save(self):
+        """Many changes, one save at the end (each save writes every label)."""
+        self._hold = getattr(self, "_hold", 0) + 1
+        try:
+            yield
+        finally:
+            self._hold -= 1
+            if not self._hold and getattr(self, "_held", False):
+                self._held = False
+                self._auto_save()
+
     def _auto_save(self):
         if not self.auto_save_path:
+            return
+        if getattr(self, "_hold", 0):
+            self._held = True
             return
         if self._changed_on_disk():
             kept = self._keep_copy(self.auto_save_path)

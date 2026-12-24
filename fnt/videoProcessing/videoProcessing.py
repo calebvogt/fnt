@@ -2237,36 +2237,26 @@ class VideoProcessingGUI(QMainWindow):
         return n
 
     def _prompt_cleanup_folders(self):
-        """After a user stop, offer to delete the proc / proc_failed_copies folders."""
-        proc_dirs, failed_dirs = self._collect_output_folders()
-        if not proc_dirs and not failed_dirs:
+        """After a user stop, offer to delete the proc_failed_copies folders. The proc folders stay: what is
+        in them is whole, and may be an earlier run's or another shard's."""
+        _proc_dirs, failed_dirs = self._collect_output_folders()
+        if not failed_dirs:
             return
 
-        proc_count = self._count_videos_in(proc_dirs)
         failed_count = self._count_videos_in(failed_dirs)
 
         dlg = QDialog(self)
         dlg.setWindowTitle("Clean Up Output Folders")
         lay = QVBoxLayout(dlg)
         lay.addWidget(QLabel(
-            "Processing was stopped. Would you like to delete any of the "
-            "output folders below?\n(Both are kept by default.)"))
+            "Processing was stopped. The finished videos in 'proc' are whole and stay."))
 
-        proc_cb = failed_cb = None
-        if proc_dirs:
-            folder_word = "folder" if len(proc_dirs) == 1 else "folders"
-            proc_cb = QCheckBox(
-                f"Delete 'proc' {folder_word} "
-                f"({len(proc_dirs)} {folder_word}, {proc_count} processed video(s))")
-            proc_cb.setChecked(False)
-            lay.addWidget(proc_cb)
-        if failed_dirs:
-            folder_word = "folder" if len(failed_dirs) == 1 else "folders"
-            failed_cb = QCheckBox(
-                f"Delete 'proc_failed_copies' {folder_word} "
-                f"({len(failed_dirs)} {folder_word}, {failed_count} copy/copies)")
-            failed_cb.setChecked(False)
-            lay.addWidget(failed_cb)
+        folder_word = "folder" if len(failed_dirs) == 1 else "folders"
+        failed_cb = QCheckBox(
+            f"Delete 'proc_failed_copies' {folder_word} "
+            f"({len(failed_dirs)} {folder_word}, {failed_count} copy/copies)")
+        failed_cb.setChecked(False)
+        lay.addWidget(failed_cb)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Apply")
@@ -2278,9 +2268,7 @@ class VideoProcessingGUI(QMainWindow):
             return
 
         to_delete = []
-        if proc_cb is not None and proc_cb.isChecked():
-            to_delete += proc_dirs
-        if failed_cb is not None and failed_cb.isChecked():
+        if failed_cb.isChecked():
             to_delete += failed_dirs
 
         for d in to_delete:
@@ -2333,8 +2321,12 @@ class VideoProcessingGUI(QMainWindow):
         cursor.movePosition(cursor.End)
         self.ffmpeg_log.setTextCursor(cursor)
     
+    #: What the command line returns when the window closes (1: the last run had failures or was stopped).
+    exit_code = 0
+
     def processing_finished(self, success, message):
         """Handle processing completion"""
+        self.exit_code = 0 if success and "failed" not in message.lower() else 1
         # Re-enable controls
         self.start_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
@@ -2463,8 +2455,8 @@ def main(argv=None):
         print("PyQt5 is required for this tool. Please install it with: pip install PyQt5")
         return
 
-    args, qt_args = _launch_parser().parse_known_args(
-        sys.argv[1:] if argv is None else argv)
+    from fnt.cli_run import parse_window_args
+    args, qt_args = parse_window_args(_launch_parser(), argv)
     app = QApplication([sys.argv[0]] + qt_args)
     app.setApplicationName("Video Processing Tool")
     app.setApplicationVersion("1.0")
@@ -2473,7 +2465,7 @@ def main(argv=None):
     window.show()
     apply_launch_args(window, args)
 
-    sys.exit(app.exec_())
+    sys.exit(app.exec_() or window.exit_code)
 
 
 if __name__ == "__main__":

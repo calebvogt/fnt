@@ -81,6 +81,17 @@ def sidecar_done(video: str, name: str, step: int, conf: float, imgsz: int,
         return False
 
 
+def _sidecar_complete(path: str) -> bool:
+    if not os.path.exists(path):
+        return False
+    import h5py
+    try:
+        with h5py.File(path, "r") as f:
+            return bool(f.attrs.get("complete", False))
+    except Exception:
+        return False
+
+
 def drop_fragments(mask: np.ndarray, min_frac: float = 0.03) -> np.ndarray:
     """A mask without its specks: pieces under ``min_frac`` of its area are dropped."""
     n, lbl, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
@@ -234,6 +245,9 @@ def infer_video(model, video: str, name: str, step: int, conf: float, imgsz: int
             on_frame(si, len(targets), frame, masks)
     cap.release()
     out = sidecar_path(video)
+    if not complete and _sidecar_complete(out):       # stopped: the earlier whole one stays
+        return {"video": video, "samples": len(f_idx), "detections": len(d_frame),
+                "complete": False, "sidecar": out}
     tmp = out + ".part"
     with h5py.File(tmp, "w") as f:
         a = f.attrs
@@ -275,16 +289,18 @@ def infer_video(model, video: str, name: str, step: int, conf: float, imgsz: int
 
 
 def find_videos(items: Sequence[str]) -> List[str]:
-    """Videos from files, folders (recursively) and .txt lists (one path per line)."""
+    """Videos from files, folders (recursively) and .txt lists (one path per line; # starts a
+    comment). In folders, what tracking wrote (``*_MaskTracker``, ``_TO_DELETE*``) is left out."""
     out = []
     for it in items:
         if os.path.isdir(it):
-            for root, _, files in os.walk(it):
+            for root, dirs, files in os.walk(it):
+                dirs[:] = [d for d in dirs if not d.endswith("_MaskTracker") and not d.startswith("_TO_DELETE")]
                 out += [os.path.join(root, f) for f in sorted(files) if f.lower().endswith(VIDEO_EXTS)]
         elif it.lower().endswith(".txt"):
             # utf-8-sig: Windows tools (PowerShell 5) start lists with a BOM.
             with open(it, encoding="utf-8-sig") as fh:
-                out += [ln.strip() for ln in fh if ln.strip()]
+                out += [ln.strip() for ln in fh if ln.strip() and not ln.lstrip().startswith("#")]
         else:
             out.append(it)
     seen, uniq = set(), []

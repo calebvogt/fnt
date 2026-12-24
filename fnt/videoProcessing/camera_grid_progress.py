@@ -32,6 +32,7 @@ import os
 import re
 import sys
 import time
+from fnt.cli_run import plain_errors
 
 STAGES = ("waiting", "reading clocks", "encoding", "checking", "done", "failed", "stopped")
 _TIME = re.compile(r"time=(\d+):(\d\d):(\d\d(?:\.\d+)?)")
@@ -384,6 +385,7 @@ def launch(trial_folder=None, days=(), queue=None, root=None, watch_pid=None, ti
         return None
 
 
+@plain_errors
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("trial", nargs="?", help="trial folder (with grid/clock/)")

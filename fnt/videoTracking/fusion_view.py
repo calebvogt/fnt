@@ -49,6 +49,7 @@ from .identity_view import Overlays, Scene
 from .mtt_identity import NOT_ANIMAL, corrections_path, read_corrections
 
 from fnt.theme import make_small
+from fnt.cli_run import plain_errors
 
 CAM_COLOURS = [(90, 160, 255), (255, 170, 60), (120, 210, 120), (230, 110, 200), (200, 200, 90), (110, 220, 230)]
 JUMPS = ["unsure name", "name change on a track", "handoff between cameras", "long unnamed track", "correction"]
@@ -1243,6 +1244,7 @@ class ReviewWindow(QMainWindow):
         super().closeEvent(e)
 
 
+@plain_errors
 def main(argv=None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])

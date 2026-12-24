@@ -119,11 +119,14 @@ class FlatField:
 
     def for_source(self, path: Optional[str]) -> Optional[CameraFlat]:
         """The correction for frames of the video at ``path``: its camera's map. When the source
-        is unknown (no path) and there is only one camera, that one; else None (left as it is)."""
+        is unknown (no path) and there is only one camera, that one; else None (left as it is),
+        or greyscale alone when the flat-field is grey."""
         key = camera_key(path)
         cam = self.cameras.get(key)
         if cam is None and not key and len(self.cameras) == 1:
             cam = next(iter(self.cameras.values()))
+        if cam is None and self.grey:
+            return GreyOnly()
         return cam
 
     def apply(self, img: np.ndarray, path: Optional[str]) -> np.ndarray:
@@ -134,6 +137,16 @@ class FlatField:
 
     def describe(self) -> str:
         return f"flat-field for {len(self.cameras)} camera(s)" + (", greyscale" if self.grey else "")
+
+
+class GreyOnly(CameraFlat):
+    """Greyscale and nothing else: a camera without a map in a grey flat-field."""
+
+    def __init__(self):
+        super().__init__(gain=np.ones((2, 2), np.float32), lo=0.0, hi=255.0, grey=True)
+
+    def apply(self, img: np.ndarray) -> np.ndarray:
+        return to_grey(img)
 
 
 def to_grey(img: np.ndarray) -> np.ndarray:

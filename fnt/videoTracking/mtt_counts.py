@@ -54,6 +54,7 @@ from typing import Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 import pandas as pd
+from fnt.cli_run import plain_errors
 
 
 @dataclass
@@ -147,6 +148,7 @@ def load_detections(out_dir: str) -> Detections:
         a = f.attrs
         fps, w, h = float(a.get("fps", 30.0)), int(a["width"]), int(a["height"])
         frame = f["frame"][:]
+        ids = f["object_id"][:] if "object_id" in f else None
         rle_start, rle_len = f["rle_start"][:], f["rle_len"][:]
         counts_ds = f["rle_counts"]
         all_counts = counts_ds[:] if counts_ds.size < 400_000_000 else None
@@ -165,7 +167,7 @@ def load_detections(out_dir: str) -> Detections:
         n_frames = int(a.get("frame_count", 0))
     else:
         tj = pd.read_csv(os.path.join(out_dir, "trajectories.csv"))
-        frame = tj["frame"].to_numpy()
+        frame, ids = tj["frame"].to_numpy(), None
         fps = float(settings.get("fps", 30.0))
         w, h = int(settings.get("width", 1920)), int(settings.get("height", 1080))
         det = Detections(fps=fps, width=w, height=h, frames=np.array([]), rows={},
@@ -174,6 +176,8 @@ def load_detections(out_dir: str) -> Detections:
                          centroid=tj[["x", "y"]].to_numpy(float), source=os.path.join(out_dir, "trajectories.csv"))
         n_frames = int(settings.get("frames", frame.max() + 1 if frame.size else 0))
     order = np.argsort(frame, kind="stable")
+    if ids is not None and (ids > 0).any():
+        order = order[ids[order] > 0]              # 0: deleted in the proofreader
     fr_sorted = frame[order]
     bounds = np.flatnonzero(np.diff(fr_sorted)) + 1
     for chunk in np.split(order, bounds):
@@ -714,6 +718,7 @@ def presence_for_video(video: str, uwb: pd.DataFrame, box, offset_s: float = 0.0
     return out
 
 
+@plain_errors
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m fnt.videoTracking.mtt_counts", description=__doc__.split("\n\n")[0])
     p.add_argument("targets", nargs="+", help="Tracked videos or their _MaskTracker folders.")

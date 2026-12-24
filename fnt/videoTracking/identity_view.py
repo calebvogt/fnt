@@ -461,6 +461,8 @@ class Scene:
         for row in r.rows_for_frame(frame):
             if (cam, int(frame), int(r.object_id[row])) in getattr(self, "dups", ()):
                 continue                               # a second mask on an animal already detected
+            if int(r.object_id[row]) <= 0:
+                continue                               # deleted in the proofreader
             bb = r.bbox[row]
             x0, y0 = max(int(bb[0]) - 2, 0), max(int(bb[1]) - 2, 0)
             x1, y1 = min(int(bb[2]) + 3, r.width), min(int(bb[3]) + 3, r.height)

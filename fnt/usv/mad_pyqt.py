@@ -23260,9 +23260,9 @@ def _host_like_startup():
 
 def main(argv=None):
     parser = _launch_parser()
-    # parse_known_args: Qt has command-line options of its own.
-    args, qt_args = parser.parse_known_args(
-        sys.argv[1:] if argv is None else argv)
+    # Qt has command-line options of its own.
+    from fnt.cli_run import parse_window_args
+    args, qt_args = parse_window_args(parser, argv)
     if (args.train or args.focus) and not args.project:
         parser.error("--train and --focus need --project")
     if args.training_window_only and (not args.train or args.infer_after

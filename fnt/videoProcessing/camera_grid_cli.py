@@ -44,6 +44,7 @@ from fnt.videoProcessing import camera_clock as cc
 from fnt.videoProcessing.camera_grid_encode import (
     EncodeSettings, GridLayout, build_chunk_command)
 from fnt.videoProcessing.camera_timeline import CameraTrack, VIDEO_EXTS
+from fnt.cli_run import plain_errors
 
 #: The mesocosm layout: cam2 top-left, cam3 top-right, cam5 centre, cam1
 #: bottom-left, cam4 bottom-right, other cells black.
@@ -345,6 +346,7 @@ def _on_console() -> bool:
     except Exception:
         return False
 
+@plain_errors
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("trial", help="trial folder with one sub-folder per camera")
@@ -393,6 +395,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     trial = os.path.abspath(args.trial)
+    if not os.path.isdir(trial):
+        ap.error(f"no such trial folder: {trial}")
     trial_name = args.name or trial_id(trial)
     if not trial_name:
         ap.error(f"'{os.path.basename(trial)}' is not a trial ID (VC-T005_..., T005_...): "
@@ -415,6 +419,8 @@ def main(argv=None):
             log(f"  {cam}: {len(t.segments)} files, {t.start} to {t.end}, "
                 f"{t.gap_seconds / 60:.0f} min missing")
     missing = [c for c in layout.cameras if c not in tracks]
+    if not tracks:
+        ap.error(f"no camera footage in {trial} for {', '.join(layout.cameras)}")
     if missing:
         log(f"  no footage for {missing}: their cells stay black")
 
@@ -448,9 +454,16 @@ def main(argv=None):
     days = []
     for d in args.day:
         if d.isdigit():
+            if not 1 <= int(d) <= len(all_days):
+                ap.error(f"--day {d}: the trial has days 1 to {len(all_days)}")
             days.append(all_days[int(d) - 1])
         else:
-            days.append(datetime.datetime.strptime(d, "%Y-%m-%d").date())
+            try:
+                days.append(datetime.datetime.strptime(d, "%Y-%m-%d").date())
+            except ValueError:
+                ap.error(f"--day {d}: give a date (YYYY-MM-DD) or a day number")
+            if days[-1] not in all_days:
+                ap.error(f"--day {d}: the footage runs from {first} to {last}")
     if args.all_days:
         days = all_days
     if not days:

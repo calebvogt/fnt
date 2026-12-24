@@ -35,7 +35,8 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
+from fnt.cli_run import plain_errors
 
 #: Same as the GUI's extraction: lossless, fast to write.
 PNG_LEVEL = 1
@@ -75,8 +76,8 @@ def add_inference_settings(g) -> None:
     g.add_argument("--max-objects", dest="max_objects", type=int, default=None,
                    help="Max objects per frame (0 = unlimited).")
     g.add_argument("--conf", type=float, default=None, help="Confidence threshold.")
-    g.add_argument("--max-disappear", dest="max_disappear", default=None, metavar="N",
-                   help="Analysed frames a track may go undetected before it ends: 'auto' (bytetrack: 6, "
+    g.add_argument("--max-disappear", dest="max_disappear", default=None, metavar="N", type=_disappear,
+                   help="Analysed frames a track may go undetected before it ends: 'auto' (bytetrack: 5, "
                         "never with --max-objects 1; centroid: never), 'never' or N.")
     g.add_argument("--frame-step", dest="frame_step", type=int, default=None, metavar="N",
                    help="Detect and track every Nth frame (1 = every frame). Frame numbers "
@@ -263,9 +264,9 @@ def relink_folders(items: List[str]) -> List[str]:
     return list(dict.fromkeys(out))
 
 
-def frame_name(video: str, index: int) -> str:
+def frame_name(video: str, index: int, stem: Optional[str] = None) -> str:
     """The training-frame filename the GUI gives frame ``index`` of ``video``."""
-    return f"{Path(video).stem}_frame_{int(index):06d}.png"
+    return f"{stem or Path(video).stem}_frame_{int(index):06d}.png"
 
 
 def read_frame_list(path: str) -> List[Tuple[str, int]]:
@@ -277,13 +278,14 @@ def read_frame_list(path: str) -> List[Tuple[str, int]]:
     return [(r["video"], int(float(r["frame"]))) for r in rows]
 
 
-def _extract_video(video: str, indices: List[int], out_dir: str) -> Tuple[List[str], List[str]]:
+def _extract_video(video: str, indices: List[int], out_dir: str,
+                   stem: Optional[str] = None) -> Tuple[List[str], List[str]]:
     """Write the listed frames of one video; returns (frame names, problems)."""
     import cv2
     names, problems = [], []
     todo = []
     for idx in sorted(set(indices)):
-        name = frame_name(video, idx)
+        name = frame_name(video, idx, stem)
         if os.path.exists(os.path.join(out_dir, name)):
             names.append(name)
         else:
@@ -339,19 +341,43 @@ def extract_frames(project: str, pairs: List[Tuple[str, int]], workers: int = 4)
     by_video: Dict[str, List[int]] = {}
     for video, idx in pairs:
         by_video.setdefault(video, []).append(idx)
+    from .mtt_roi import frame_stem
+    with open(config_path, encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    known = [v for v in list(cfg.get("source_videos") or []) + list(cfg.get("video_paths") or [])
+             if isinstance(v, str)] + list(by_video)
+    stems = {v: frame_stem(v, known) for v in by_video}
     written, problems = set(), []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-        futs = [ex.submit(_extract_video, v, ix, out_dir) for v, ix in by_video.items()]
+        futs = [ex.submit(_extract_video, v, ix, out_dir, stems[v]) for v, ix in by_video.items()]
         for fut in concurrent.futures.as_completed(futs):
             names, probs = fut.result()
             written.update(names)
             problems.extend(probs)
     ok_videos = [v for v in by_video
-                 if any(frame_name(v, i) in written for i in by_video[v])]
+                 if any(frame_name(v, i, stems[v]) in written for i in by_video[v])]
     registered = register_source_videos(config_path, ok_videos)
-    ordered = [frame_name(v, i) for v, i in pairs if frame_name(v, i) in written]
+    ordered = [n for n in (frame_name(v, i, stems[v]) for v, i in pairs) if n in written]
     return {"frames": list(dict.fromkeys(ordered)), "problems": problems,
             "registered": registered}
+
+
+def _disappear(text: str) -> str:
+    """auto, never or a number of frames."""
+    if text.lower() in ("auto", "never") or text.isdigit():
+        return text
+    raise argparse.ArgumentTypeError(f"{text!r} is not 'auto', 'never' or a number of frames")
+
+
+def _tiles(text: str):
+    """COLSxROWS."""
+    try:
+        cols, rows = (int(v) for v in text.lower().split("x"))
+        if cols > 0 and rows > 0:
+            return cols, rows
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"{text!r} is not COLSxROWS, e.g. 4x3")
 
 
 def _parser():
@@ -503,7 +529,7 @@ def _parser():
     cc.add_argument("--chases", required=True, help="A motion-chases output folder, or its chases.csv.")
     cc.add_argument("--out", default=None, help="Folder for the films (default: the chases' folder).")
     cc.add_argument("--pad", type=float, default=2.0, help="Seconds shown before and after a chase (default 2).")
-    cc.add_argument("--tiles", default="4x3", metavar="COLSxROWS", help="Tiles per screen (default 4x3).")
+    cc.add_argument("--tiles", type=_tiles, default="4x3", metavar="COLSxROWS", help="Tiles per screen (default 4x3).")
     cc.add_argument("--max", dest="limit", type=int, default=None, help="Only the first so many chases.")
     cc.add_argument("--add-pairs", dest="add_pairs", action="store_true",
                     help="First fill the pairs column of a folder counted before there was one (from its tracks), "
@@ -576,7 +602,7 @@ def _parser():
                          "one, showing the old ids, moves aside with the other outputs.")
     l_.add_argument("--no-window", dest="no_window", action="store_true",
                     help="Print progress here instead of showing the progress window.")
-    l_.add_argument("--max-disappear", dest="max_disappear", default=None, metavar="N",
+    l_.add_argument("--max-disappear", dest="max_disappear", default=None, metavar="N", type=_disappear,
                     help="'auto' (default), 'never' or N analysed frames.")
     add_linker_settings(l_.add_argument_group("linker"))
     x_ = sub.add_parser("exits",
@@ -659,6 +685,7 @@ def exits_suggest_main(args) -> int:
     return 1 if fails == len(cams) else 0
 
 
+@plain_errors
 def main(argv=None) -> int:
     args = _parser().parse_args(argv)
     if args.cmd == "track":
@@ -711,9 +738,9 @@ def main(argv=None) -> int:
         if args.device == "cpu":
             os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")
         project = os.path.dirname(args.project) if args.project.endswith(".json") else args.project
-        predict_frames(project, args.model, read_focus(args.focus) if args.focus else None,
-                       args.conf, args.max_det, args.device)
-        return 0
+        res = predict_frames(project, args.model, read_focus(args.focus) if args.focus else None,
+                             args.conf, args.max_det, args.device)
+        return 1 if res.get("problem") else 0
     if args.cmd == "flatfield-build":
         import json as _json
         from .mtt_flatfield import build, project_sources, save_project_flatfield
@@ -847,7 +874,7 @@ def main(argv=None) -> int:
             from . import trail_chase
             folder = os.path.dirname(args.chases) if args.chases.lower().endswith(".csv") else args.chases
             say(f"pairs filled for {trail_chase.add_pairs(folder)} chases")
-        cols, rows = (int(v) for v in args.tiles.lower().split("x"))
+        cols, rows = args.tiles
         paths = chase_clips.render(args.chases, args.out, args.pad, (cols, rows), args.limit, args.body_px,
                                    not args.no_reel, not args.no_tiles, args.speed, say)
         if args.explain or args.explain_ids:
@@ -860,6 +887,9 @@ def main(argv=None) -> int:
                                            args.explain_ids, roi, exclude, args.body_px, args.pad, say)
             if p:
                 paths["explained"] = p
+            else:
+                print("no chases to explain" + (f": there is no {args.explain_ids}" if args.explain_ids else ""),
+                      file=sys.stderr)
         for k, v in paths.items():
             print(f"{k}: {v}")
         return 0

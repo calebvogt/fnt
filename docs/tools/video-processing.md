@@ -13,7 +13,7 @@ Batch video preprocessing combining downsampling, re-encoding, and format conver
 - **Format conversion** — write `.mp4` or `.avi`
 - **Quality presets** — CRF-based quality control
 - **Batch processing** — process entire folders with progress tracking
-- **Safe to stop** — each video is encoded to `<name>.mp4.partial` and renamed only once it is complete. **Stop**, a closed window or a crash throws away the video in progress (a leftover `.partial` is ignored), and the next run with skip-existing encodes it again; an existing output that can't be read is re-encoded too.
+- **Safe to stop** — each video is encoded to `<name>.mp4.partial` and renamed only once it is complete. **Stop**, a closed window or a crash throws away the video in progress (a leftover `.partial` is ignored), and the next run with skip-existing encodes it again; an existing output that can't be read is re-encoded too. The clean-up offered at the end never includes the `proc` folder after a stopped run.
 - **Full speed in the background** — on Windows each ffmpeg is opted out of power throttling, which otherwise holds a windowless encode on the efficiency cores once the display turns off (about 40% slower on an i9-14900K).
 - **Damaged videos keep their real length, lost frames black** — on by default (*Keep damaged videos at their real length*). See below.
 - **Videos that need no re-encoding are copied** — on by default (*Copy videos that need no re-encoding*; `--no-stream-copy` at launch turns it off). See below.

@@ -26,6 +26,7 @@ from multiprocessing import Array, Process
 import numpy as np
 
 from fnt.videoTracking.identity_view import KP_ORDER, PALETTE, GREY, Overlays, load_config  # noqa: F401
+from fnt.cli_run import plain_errors
 
 _plan = load_config
 
@@ -124,6 +125,7 @@ def render(cfg_path, size="4k", workers=8, frames=None, hold=None, out=None, win
     return out
 
 
+@plain_errors
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("config", help="the identity.json mtt_identity ran on")

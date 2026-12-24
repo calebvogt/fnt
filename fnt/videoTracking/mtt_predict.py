@@ -111,13 +111,14 @@ def unreviewed_frames(coco, names: Iterable[str]) -> List[str]:
 
 def clear_predictions(coco, names: Iterable[str]) -> None:
     """Remove the pending (not rejected) predictions on these frames."""
-    for name in names:
-        img_id = coco._image_id_map.get(name)
-        if img_id is None:
-            continue
-        for ann in coco.get_annotations_for_image(img_id):
-            if ann.get("inferred", False) and not ann.get("rejected"):
-                coco.remove_annotation(ann["id"])
+    with coco.one_save():
+        for name in names:
+            img_id = coco._image_id_map.get(name)
+            if img_id is None:
+                continue
+            for ann in coco.get_annotations_for_image(img_id):
+                if ann.get("inferred", False) and not ann.get("rejected"):
+                    coco.remove_annotation(ann["id"])
 
 
 def ensure_categories(coco, project_dir: str, model_dir: Optional[str] = None) -> List[str]:
@@ -203,11 +204,12 @@ def predict_frames(project: str, model_dir: str, frames: Optional[Iterable[str]]
         log(f"[predict] the annotations had no categories; added {', '.join(added)}")
     if not coco.categories:
         log("[predict] no categories in the annotations, the project or the model: nothing to save the masks as")
+        out["problem"] = "no categories"
         return out
     engine = load_engine(model_dir, device)
     log(f"[predict] {os.path.basename(os.path.normpath(model_dir))}: {len(todo)} unreviewed frame(s), "
         f"confidence >= {confidence:.2f}")
-    clear_predictions(coco, todo)
+    found = {}
     # Per-trial ROIs: each frame is prepared with its source video's trial's.
     from .mtt_roi import frame_source, frame_sources
     sources = frame_sources(pdir) if hasattr(engine, "use_source") else {}
@@ -220,15 +222,25 @@ def predict_frames(project: str, model_dir: str, frames: Optional[Iterable[str]]
         if img is None:
             continue
         dets = frame_detections(engine, cv2.cvtColor(img, cv2.COLOR_BGR2RGB), confidence, max_det)
+        found[name] = (img.shape[1], img.shape[0], dets)
+        if (i + 1) % 25 == 0:
+            log(f"[predict] {i + 1}/{len(todo)}")
+    # Labels made meanwhile (an open window saves on every action) stay, and win over predictions.
+    if os.path.exists(ann_path):
+        coco = COCOAnnotationManager()
+        coco.load(ann_path)
+        ensure_categories(coco, pdir, model_dir)
+    done = [n for n in unreviewed_frames(coco, list(found))]
+    clear_predictions(coco, done)
+    for name in done:
+        w, h, dets = found[name]
         if dets:
             n0 = len(coco.annotations)
-            add_predictions(coco, name, img.shape[1], img.shape[0], dets)
+            add_predictions(coco, name, w, h, dets)
             saved = len(coco.annotations) - n0          # a rejected spot is not offered again
             if saved:
                 out["predicted"] += 1
                 out["masks"] += saved
-        if (i + 1) % 25 == 0:
-            log(f"[predict] {i + 1}/{len(todo)}")
     if os.path.exists(ann_path):
         out["backup"] = ann_path + f".bak-{datetime.now():%Y%m%d_%H%M%S}-predict"
         shutil.copy2(ann_path, out["backup"])

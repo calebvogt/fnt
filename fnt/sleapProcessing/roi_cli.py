@@ -21,6 +21,7 @@ import re
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from fnt.cli_run import plain_errors
 
 
 SKIP_DIRS = re.compile(r"backup|delete", re.I)     # 0_Backups_delete, _TO_DELETE_tracking, ...
@@ -121,6 +122,7 @@ def run_pass(configs, part, workers, log_dir):
     return failed
 
 
+@plain_errors
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("paths", nargs="+", help="roiConfig.json files and/or folders to search for them")

@@ -95,6 +95,16 @@ def load_predictions(csv_path: str) -> List[Dict]:
     return rows
 
 
+def _frame_step(per_obj: Dict[int, List[Dict]]) -> int:
+    """The commonest distance between an animal's successive rows."""
+    from collections import Counter
+    steps: Counter = Counter()
+    for rows in per_obj.values():
+        frames = sorted(r["frame"] for r in rows)
+        steps.update(b - a for a, b in zip(frames, frames[1:]) if b > a)
+    return steps.most_common(1)[0][0] if steps else 1
+
+
 def bouts_from_frames(rows: List[Dict]) -> List[Bout]:
     """Collapse per-frame predictions into bouts.
 
@@ -105,6 +115,7 @@ def bouts_from_frames(rows: List[Dict]) -> List[Bout]:
     per_obj: Dict[int, List[Dict]] = {}
     for r in rows:
         per_obj.setdefault(r["object_id"], []).append(r)
+    step = _frame_step(per_obj)           # 1, or N for a run that analysed every Nth frame
 
     bouts: List[Bout] = []
     for oid, obj_rows in per_obj.items():
@@ -113,14 +124,14 @@ def bouts_from_frames(rows: List[Dict]) -> List[Bout]:
         beh = obj_rows[0]["behavior"]
         confs = [obj_rows[0]["confidence"]]
         for r in obj_rows[1:]:
-            contiguous = r["frame"] == prev + 1
+            contiguous = r["frame"] <= prev + step
             if r["behavior"] != beh or not contiguous:
-                bouts.append(Bout(oid, beh, start, prev,
+                bouts.append(Bout(oid, beh, start, prev + step - 1,
                                   float(np.mean(confs)) if confs else 0.0))
                 start, beh, confs = r["frame"], r["behavior"], []
             confs.append(r["confidence"])
             prev = r["frame"]
-        bouts.append(Bout(oid, beh, start, prev,
+        bouts.append(Bout(oid, beh, start, prev + step - 1,
                           float(np.mean(confs)) if confs else 0.0))
     bouts.sort(key=lambda b: (b.object_id, b.start))
     return bouts
@@ -824,9 +835,10 @@ class EthogramDialog(QDialog):
     def keyPressEvent(self, event):
         k, m = event.key(), event.modifiers()
         step = 100 if m & Qt.ControlModifier else (10 if m & Qt.ShiftModifier else 1)
-        if k == Qt.Key_Left:
+        ctrl = bool(m & Qt.ControlModifier)
+        if k == Qt.Key_Left or (k == Qt.Key_A and not ctrl):
             self._step(-step)
-        elif k == Qt.Key_Right:
+        elif k == Qt.Key_Right or (k == Qt.Key_D and not ctrl):
             self._step(step)
         elif k == Qt.Key_Z and m & Qt.ControlModifier:
             self._undo_last()
@@ -864,9 +876,6 @@ class EthogramDialog(QDialog):
                 pass
             self.reader = None
 
-    def closeEvent(self, event):
-        self._cleanup()
-        super().closeEvent(event)
 
 
 class _Legend(QWidget):

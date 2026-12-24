@@ -491,8 +491,12 @@ class CompressWavsWindow(QMainWindow):
             self.btn_stop.setEnabled(False)
             self.txt_output_display.append("\nStopping processing...")
     
+    #: What the command line returns when the window closes (1: the last run had failures).
+    exit_code = 0
+
     def compression_finished(self, success, message):
         """Handle compression completion"""
+        self.exit_code = 0 if success else 1
         # Re-enable buttons
         self.btn_select.setEnabled(True)
         self.btn_clear.setEnabled(True)
@@ -547,13 +551,13 @@ def apply_launch_args(window, args) -> None:
 
 
 def main(argv=None):
-    args, qt_args = _launch_parser().parse_known_args(
-        sys.argv[1:] if argv is None else argv)
+    from fnt.cli_run import parse_window_args
+    args, qt_args = parse_window_args(_launch_parser(), argv)
     app = QApplication([sys.argv[0]] + qt_args)
     window = CompressWavsWindow()
     window.show()
     apply_launch_args(window, args)
-    sys.exit(app.exec_())
+    sys.exit(app.exec_() or window.exit_code)
 
 
 if __name__ == "__main__":

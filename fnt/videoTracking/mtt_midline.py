@@ -35,6 +35,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from typing import Dict, List, Optional
 
 import numpy as np
+from fnt.cli_run import plain_errors
 
 N_MID = 41                     # resampled body-midline points
 KP_FRAC = {"nose": 0.0, "neck": 0.25, "mid": 0.5, "hip": 0.75, "tailbase": 1.0}
@@ -429,6 +430,7 @@ def _one(args):
         return video, None, str(e), time.time() - t0
 
 
+@plain_errors
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("videos", nargs="+", help="tracked videos (with masks saved), folders or .txt lists")

@@ -2369,6 +2369,7 @@ class InferenceWorker(QThread):
     progress = pyqtSignal(int, int)  # frame_idx, total_frames
     frame_ready = pyqtSignal(object, int)  # annotated_rgb (np.ndarray), frame_idx
     video_finished = pyqtSignal(object)  # result dict
+    video_failed = pyqtSignal(str)       # "<video>: why"; the queue goes on
     all_done = pyqtSignal()
     error = pyqtSignal(str)
     log = pyqtSignal(str)
@@ -2443,17 +2444,25 @@ class InferenceWorker(QThread):
             for video_path in self.video_paths:
                 if self._stop_flag:
                     break
-                result = infer_one_video(
-                    video_path, self.model_dir, config, cls_info,
-                    cls_window=self.cls_window, nc_threshold=self.nc_threshold,
-                    uncertain_gap=self.uncertain_gap, min_bout=self.min_bout,
-                    create_tracked_video=self.create_tracked_video,
-                    progress=lambda f, t: self.progress.emit(f, t),
-                    should_stop=_check_stop,
-                    stop_requested=lambda: self._stop_flag,
-                    frame_callback=_on_frame,
-                    run_info={"classifier": self.classifier_dir},
-                )
+                try:
+                    result = infer_one_video(
+                        video_path, self.model_dir, config, cls_info,
+                        cls_window=self.cls_window, nc_threshold=self.nc_threshold,
+                        uncertain_gap=self.uncertain_gap, min_bout=self.min_bout,
+                        create_tracked_video=self.create_tracked_video,
+                        progress=lambda f, t: self.progress.emit(f, t),
+                        should_stop=_check_stop,
+                        stop_requested=lambda: self._stop_flag,
+                        frame_callback=_on_frame,
+                        run_info={"classifier": self.classifier_dir},
+                    )
+                except Exception as e:           # one bad video must not end the queue
+                    if len(self.video_paths) == 1:
+                        raise
+                    import traceback
+                    traceback.print_exc()
+                    self.video_failed.emit(f"{os.path.basename(video_path)}: {e}")
+                    continue
                 if result.get("stopped"):
                     break
                 self.video_finished.emit(result)
@@ -3547,8 +3556,9 @@ class FrameExtractWorker(QThread):
     # with only a modest size increase (frames stay lossless for annotation).
     _PNG_PARAMS = [cv2.IMWRITE_PNG_COMPRESSION, 1]
 
-    def __init__(self, video_paths, output_dir, method, count, max_workers=None):
+    def __init__(self, video_paths, output_dir, method, count, max_workers=None, stems=None):
         super().__init__()
+        self.stems = stems or {}          # {video: name of its frames}, where that is not its own name
         self.video_paths = list(video_paths)
         self.output_dir = output_dir
         self.method = method
@@ -3629,7 +3639,7 @@ class FrameExtractWorker(QThread):
             return saved, skipped
         try:
             total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-            stem = Path(vpath).stem
+            stem = self.stems.get(vpath) or Path(vpath).stem
             if self.method == 3:
                 indices = self._diverse_indices(cap, total, self.count)
             else:
@@ -7309,11 +7319,9 @@ class MaskTrackerWindow(QMainWindow):
         The registry is the authority and the working set is folded in, so a
         video added but not yet extracted from still links its frames.
         """
-        out: Dict[str, str] = {}
-        for p in list(self._source_videos) + list(self.video_paths):
-            if p and os.path.exists(p):
-                out.setdefault(Path(p).stem, p)
-        return out
+        from .mtt_roi import source_stems
+        return source_stems(p for p in list(self._source_videos) + list(self.video_paths)
+                            if p and os.path.exists(p))
 
     def _clip_source_videos(self) -> List[str]:
         """Source video of every behavior clip saved in this project."""
@@ -7995,7 +8003,7 @@ class MaskTrackerWindow(QMainWindow):
         btn.setText("Marked Empty ✓ (E)" if empty else "Mark as Empty Frame (E)")
 
     def _extract_frame_from_video(self):
-        if self._video_cap is None or self.current_video_idx < 0:
+        if self._video_cap is None or not self._video_cap_path:
             return
         if self._project_dir is None:
             QMessageBox.information(
@@ -8011,9 +8019,10 @@ class MaskTrackerWindow(QMainWindow):
             self.lbl_output_dir.setStyleSheet("color: #e9eaec; font-size: 10px;")
         os.makedirs(self._output_dir, exist_ok=True)
 
-        vpath = self.video_paths[self.current_video_idx]
+        vpath = self._video_cap_path          # the video on screen, in the list or not
         fidx = self._video_frame_idx
-        stem = Path(vpath).stem
+        from .mtt_roi import frame_stem
+        stem = frame_stem(vpath, list(self._source_videos) + list(self.video_paths))
         fname = f"{stem}_frame_{fidx:06d}.png"
         out_path = os.path.join(self._output_dir, fname)
 
@@ -8101,8 +8110,10 @@ class MaskTrackerWindow(QMainWindow):
         self.extract_progress.setVisible(True)
         self.btn_generate.setEnabled(False)
 
+        from .mtt_roi import frame_stem
+        known = list(self._source_videos) + list(self.video_paths) + list(vids)
         self._extract_worker = FrameExtractWorker(
-            vids, self._output_dir, method, count
+            vids, self._output_dir, method, count, stems={v: frame_stem(v, known) for v in vids}
         )
         self._extract_worker.progress.connect(lambda d, t: self.extract_progress.setValue(d))
         self._extract_worker.finished.connect(self._on_extract_finished)
@@ -8574,8 +8585,9 @@ class MaskTrackerWindow(QMainWindow):
         if filename in self._coco._image_id_map:
             img_id = self._coco._image_id_map[filename]
             anns = self._coco.get_annotations_for_image(img_id)
-            for ann in anns:
-                self._coco.remove_annotation(ann["id"])
+            with self._coco.one_save():
+                for ann in anns:
+                    self._coco.remove_annotation(ann["id"])
             self._coco.images = [
                 img for img in self._coco.images if img["id"] != img_id
             ]
@@ -8692,9 +8704,9 @@ class MaskTrackerWindow(QMainWindow):
         if reply != QMessageBox.Yes:
             return
 
-        ids_to_remove = [a["id"] for a in inferred_anns]
-        for ann_id in ids_to_remove:
-            self._coco.remove_annotation(ann_id)
+        with self._coco.one_save():
+            for ann_id in [a["id"] for a in inferred_anns]:
+                self._coco.remove_annotation(ann_id)
 
         self._frame_confidence.clear()
 
@@ -8704,7 +8716,7 @@ class MaskTrackerWindow(QMainWindow):
             self._load_frame_annotations(path)
         self._update_ann_stats()
         self.status_bar.showMessage(
-            f"Cleared {len(ids_to_remove)} inferred annotation(s) from {n_frames} frame(s)."
+            f"Cleared {len(inferred_anns)} inferred annotation(s) from {n_frames} frame(s)."
         )
 
     def _flat_correct(self, img: np.ndarray, path: Optional[str]) -> np.ndarray:
@@ -8719,9 +8731,8 @@ class MaskTrackerWindow(QMainWindow):
         srcs = project_sources(self._project_config)
         cache = getattr(self, "_flat_cache", None)
         if cache is None or cache[0] is not d or cache[1] != len(srcs):
-            by_stem = {}
-            for p in srcs:
-                by_stem.setdefault(os.path.splitext(os.path.basename(p))[0], p)
+            from .mtt_roi import source_stems
+            by_stem = source_stems(srcs)
             cache = self._flat_cache = (d, len(srcs), FlatField.from_dict(d), by_stem)
         ff, by_stem = cache[2], cache[3]
         if ff is None:
@@ -11639,6 +11650,7 @@ class MaskTrackerWindow(QMainWindow):
             "source_video": self._cls_video_path,
             "start_frame": self._cls_clip_start,
             "clip_length": meta["clip_length"],
+            "fps": meta.get("fps", 30.0),
             "status": "labeled",
             "objects": meta.get("objects", {}),
         })
@@ -11700,6 +11712,7 @@ class MaskTrackerWindow(QMainWindow):
                 "source_video": source,
                 "start_frame": start,
                 "clip_length": meta.get("clip_length", 15),
+                "fps": meta.get("fps", 30.0),
                 "status": status,
                 "objects": objects,
             }
@@ -11988,6 +12001,7 @@ class MaskTrackerWindow(QMainWindow):
             "status": "pending",
             "objects": meta.get("objects", {}),
             "clip_length": meta.get("clip_length", 15),
+            "fps": meta.get("fps", 30.0),
         })
         # Batch extraction writes clips from a worker thread, so registration
         # happens here rather than in _save_clip_to_disk.
@@ -12332,7 +12346,7 @@ class MaskTrackerWindow(QMainWindow):
             if target is not None:
                 self.list_clip_queue.setCurrentItem(target)
         else:
-            self.preview.setPixmap(QPixmap())
+            self.preview.clear()
 
         self._refresh_cls_annotation_stats()
 
@@ -13226,6 +13240,8 @@ class MaskTrackerWindow(QMainWindow):
             QMessageBox.warning(self, "No Videos", "Add videos to the queue first.")
             return
 
+        if not self._behavior_ready():        # before the old tracks are moved aside
+            return
         model_dir = self._track_model_dirs[model_idx]
         video_paths = []
         for i in range(self.list_track_videos.count()):
@@ -13333,6 +13349,7 @@ class MaskTrackerWindow(QMainWindow):
 
         self._track_video_paths = video_paths
         self._track_videos_done = 0
+        self._track_videos_failed = 0
         self._track_total_videos = len(video_paths)
         self.list_track_results.clear()
 
@@ -13356,16 +13373,8 @@ class MaskTrackerWindow(QMainWindow):
         if self.chk_behavior_cls.isChecked():
             cls_idx = self.combo_behavior_model.currentIndex()
             dirs = getattr(self, "_behavior_model_dirs", [])
-            if 0 <= cls_idx < len(dirs) and dirs[cls_idx] is not None:
+            if 0 <= cls_idx < len(dirs):
                 classifier_dir = dirs[cls_idx]
-            else:
-                QMessageBox.warning(
-                    self, "No Classifier Model",
-                    "Behavior classification is enabled but no classifier model\n"
-                    "is selected. Train a model in the Behavior tab first,\n"
-                    "or uncheck 'Enable behavior classification'."
-                )
-                return
 
         if self.chk_parallel_videos.isChecked() and len(video_paths) > 1:
             self._start_parallel_tracking(video_paths, model_dir, config_dict,
@@ -13386,6 +13395,7 @@ class MaskTrackerWindow(QMainWindow):
         self._inference_worker.progress.connect(self._on_tracking_progress)
         self._inference_worker.frame_ready.connect(self._on_tracking_frame)
         self._inference_worker.video_finished.connect(self._on_video_finished)
+        self._inference_worker.video_failed.connect(self._on_video_failed)
         self._inference_worker.all_done.connect(self._on_all_tracking_done)
         self._inference_worker.error.connect(self._on_tracking_error)
         self._inference_worker.log.connect(self._on_infer_log)
@@ -13393,6 +13403,37 @@ class MaskTrackerWindow(QMainWindow):
         self._infer_log_text.clear()
         self._infer_log_panel.setVisible(True)
         self._inference_worker.start()
+
+    def _behavior_ready(self) -> bool:
+        """Behavior classification is off, or can run; else says why not."""
+        if not self.chk_behavior_cls.isChecked():
+            return True
+        i, dirs = self.combo_behavior_model.currentIndex(), getattr(self, "_behavior_model_dirs", [])
+        if not (0 <= i < len(dirs)) or dirs[i] is None:
+            why = ("Behavior classification is on but no classifier model is selected. Train a model in the "
+                   "Behavior tab first, or uncheck 'Enable behavior classification'.")
+        elif self.spin_track_step.value() > 1:
+            why = ("Behavior classification needs every frame: the classifier learnt from consecutive ones. "
+                   "Set 'Analyze every' to 1, or uncheck 'Enable behavior classification'.")
+        else:
+            return True
+        if getattr(self, "_from_command_line", False):
+            self._launch_failed(why)
+        else:
+            QMessageBox.warning(self, "Behavior classification", why)
+        return False
+
+    #: What a command-line start returns when the window closes (1: something failed).
+    exit_code = 0
+
+    def _launch_failed(self, why: str, code: int = 1):
+        """A command-line run that could not start says why, and closes if it was to close at the end."""
+        print(f"[MTT] --infer: {why}", flush=True)
+        self.lbl_track_status.setText(why)
+        self.status_bar.showMessage(why)
+        self.exit_code = code
+        if getattr(self, "_quit_when_done", False):
+            QTimer.singleShot(1500, self.close)
 
     def _launch_inference(self, args, _waited: float = 0.0):
         """--infer: fill the Inference tab from the command line and run it.
@@ -13404,6 +13445,8 @@ class MaskTrackerWindow(QMainWindow):
         if probe is not None and probe.isRunning() and _waited < 30:
             QTimer.singleShot(250, lambda: self._launch_inference(args, _waited + 0.25))
             return
+        self._from_command_line = True
+        self._quit_when_done = bool(getattr(args, "quit_when_done", False))
         # The tab fills its model list when shown.
         self.tab_widget.setCurrentIndex(self._inference_tab_idx)
         self._refresh_model_list()
@@ -13411,7 +13454,7 @@ class MaskTrackerWindow(QMainWindow):
         model = args.infer_model or settings.get("model_dir")
         if model:
             if not self._select_track_model(model):
-                print(f"[MTT] --infer-model is not a trained model folder: {model}", flush=True)
+                self._launch_failed(f"not a trained model folder: {model}")
                 return
         from .mtt_runs import find_track_videos
         videos = []
@@ -13429,7 +13472,7 @@ class MaskTrackerWindow(QMainWindow):
             print(f"[MTT] --infer: {len(videos) - len(todo)} video(s) already have "
                   f"output, left out", flush=True)
         if not todo:
-            print("[MTT] --infer: nothing to track", flush=True)
+            self._launch_failed("nothing to track", 0 if videos else 1)
             return
         self.list_track_videos.clear()
         for v in todo:
@@ -13439,7 +13482,6 @@ class MaskTrackerWindow(QMainWindow):
         applied = self._apply_inference_settings(settings)
         if applied:
             print(f"[MTT] inference settings: {', '.join(applied)}", flush=True)
-        self._quit_when_done = bool(getattr(args, "quit_when_done", False))
         self.tab_widget.setCurrentIndex(self._inference_tab_idx)
         self._update_tracking_button_state()
         print(f"[MTT] --infer: {len(todo)} video(s)", flush=True)
@@ -13672,8 +13714,9 @@ class MaskTrackerWindow(QMainWindow):
     def _on_tracking_progress(self, frame_idx: int, total_frames: int):
         self.track_progress.setMaximum(total_frames)
         self.track_progress.setValue(frame_idx)
-        vid_num = self._track_videos_done + 1
-        vid_name = os.path.basename(self._track_video_paths[self._track_videos_done])
+        at = min(self._track_videos_done + self._track_videos_failed, len(self._track_video_paths) - 1)
+        vid_num = at + 1
+        vid_name = os.path.basename(self._track_video_paths[at])
         status_text = (
             f"Processing video {vid_num} of {self._track_total_videos}: {vid_name}\n"
             f"Frame {frame_idx}/{total_frames}"
@@ -13683,9 +13726,18 @@ class MaskTrackerWindow(QMainWindow):
             f"Frame {frame_idx}/{total_frames}  —  {vid_name}"
         )
 
+    def _on_video_failed(self, msg: str):
+        """One video of a queue tracked one after another failed; the next one follows."""
+        self._track_videos_failed += 1
+        self.track_queue_progress.setValue(self._track_videos_done + self._track_videos_failed)
+        print(f"[MTT] FAILED {msg}", flush=True)
+        item = QListWidgetItem(f"FAILED {msg}")
+        item.setForeground(QColor("#ef5350"))
+        self.list_track_results.addItem(item)
+
     def _on_video_finished(self, result: dict):
         self._track_videos_done += 1
-        self.track_queue_progress.setValue(self._track_videos_done)
+        self.track_queue_progress.setValue(self._track_videos_done + self._track_videos_failed)
         video_name = os.path.basename(result.get("video_path", ""))
         n_tracks = result.get("num_tracks", 0)
         output_dir = result.get("output_dir", "")
@@ -13712,12 +13764,11 @@ class MaskTrackerWindow(QMainWindow):
             self._track_parallel_frames += total_frames
             if "worker" in result:
                 self._infer_grid.video_done(result["worker"], f"finished: {n_tracks} tracks")
-        elif self._track_videos_done < self._track_total_videos:
-            next_name = os.path.basename(
-                self._track_video_paths[self._track_videos_done]
-            )
+        elif self._track_videos_done + self._track_videos_failed < self._track_total_videos:
+            at = self._track_videos_done + self._track_videos_failed
+            next_name = os.path.basename(self._track_video_paths[at])
             self.lbl_track_status.setText(
-                f"Processing video {self._track_videos_done + 1} of "
+                f"Processing video {at + 1} of "
                 f"{self._track_total_videos}: {next_name}"
             )
             self.track_progress.setValue(0)
@@ -13745,12 +13796,12 @@ class MaskTrackerWindow(QMainWindow):
             self.lbl_track_status.setText(line.replace("[MTT Parallel] ", ""))
             self._track_parallel = False
             self._show_infer_grid(False)
-        self.lbl_tracking_info.setText(
-            f"Inference complete — {self._track_videos_done} video(s) processed"
-        )
-        self.status_bar.showMessage(
-            f"Inference complete: {self._track_videos_done} video(s)"
-        )
+        failed = self._track_videos_failed + getattr(self, "_track_parallel_failed", 0)
+        self._track_parallel_failed = 0
+        self.exit_code = 1 if failed else 0
+        said = f"{self._track_videos_done} video(s) processed" + (f", {failed} FAILED" if failed else "")
+        self.lbl_tracking_info.setText(f"Inference complete — {said}")
+        self.status_bar.showMessage(f"Inference complete: {said}")
         if getattr(self, "_quit_when_done", False):
             QTimer.singleShot(1500, self.close)
 
@@ -13783,6 +13834,7 @@ class MaskTrackerWindow(QMainWindow):
         self.preview.setEnabled(True)
         self.lbl_track_status.setText(f"Error: {msg}")
         print(f"[MTT] tracking error: {msg}", flush=True)
+        self.exit_code = 1
         if getattr(self, "_quit_when_done", False):
             QTimer.singleShot(1500, self.close)
             return
@@ -14112,7 +14164,40 @@ class MaskTrackerWindow(QMainWindow):
         self._render_frame_item(item, row)
         self._schedule_scrubber_refresh()
 
+    def _may_close(self) -> bool:
+        """No run is under way, or the user agrees to stop it. Training then closes the window once
+        it has wound down and saved; tracking is waited for (it stops after its current frame)."""
+        training = self._run_active() and not getattr(self, "_window_only", False)
+        w = getattr(self, "_inference_worker", None)
+        tracking = w is not None and w.isRunning()
+        if not (training or tracking):
+            return True
+        what = "Training" if training else "Tracking"
+        if QMessageBox.question(
+                self, f"{what} in progress",
+                f"{what} is still running.\nStop it and close Mask Tracker?",
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+            return False
+        if tracking:
+            if isinstance(w, ParallelInferenceWorker):
+                w.shutdown()
+            else:
+                w.request_stop()
+                w.wait(30000)
+        if training:
+            self._quit_when_idle = True
+            self._stop_training()
+            p = getattr(self, "_post_infer_worker", None)
+            if p is not None and p.isRunning():
+                p.request_stop()
+            self.status_bar.showMessage("Stopping the training run; Mask Tracker closes when it has saved.")
+            return False
+        return True
+
     def closeEvent(self, event):
+        if not self._may_close():
+            event.ignore()
+            return
         self.preview.leave_frame()
         self._close_video()
         win = getattr(self, "_seg_train_window", None)
@@ -14403,9 +14488,9 @@ def _host_like_startup():
 
 def main(argv=None) -> int:
     parser = _launch_parser()
-    # parse_known_args: Qt has command-line options of its own.
-    args, qt_args = parser.parse_known_args(
-        sys.argv[1:] if argv is None else argv)
+    # Qt has command-line options of its own.
+    from fnt.cli_run import parse_window_args
+    args, qt_args = parse_window_args(parser, argv)
     if (args.train or args.focus or args.predict or args.infer) and not args.project:
         parser.error("--train, --focus, --predict and --infer need --project")
     try:
@@ -14457,7 +14542,7 @@ def main(argv=None) -> int:
             QTimer.singleShot(500, lambda: win._predict_queue_with_model(args.predict))
         elif args.infer:
             QTimer.singleShot(500, lambda: win._launch_inference(args))
-    return app.exec_()
+    return app.exec_() or win.exit_code
 
 
 if __name__ == "__main__":

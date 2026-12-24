@@ -25,7 +25,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -261,6 +261,44 @@ def project_roi(project: str) -> Optional[ROI]:
         return None
 
 
+def _same_video(a: str, b: str) -> bool:
+    """One file, also when one path is a mapped drive and the other the server's (or both are gone)."""
+    na, nb = (os.path.normcase(os.path.abspath(p)) for p in (a, b))
+    if na == nb:
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        def tail(p):
+            return p.replace("\\", "/").split("/")[-3:]
+        return tail(na) == tail(nb)
+
+
+def _with_folder(path: str) -> str:
+    folder = os.path.basename(os.path.dirname(os.path.abspath(path)))
+    return f"{folder}_{os.path.splitext(os.path.basename(path))[0]}"
+
+
+def source_stems(videos: Iterable[str]) -> Dict[str, str]:
+    """{name used for a video's training frames: its path}. That is the video's own name; a second
+    video of the same name (another folder's) has its folder in front, as in ``day2_cam1``."""
+    videos = [p for p in videos if p]
+    out: Dict[str, str] = {}
+    for p in videos:
+        out.setdefault(os.path.splitext(os.path.basename(p))[0], p)
+    for p in videos:
+        if not _same_video(out[os.path.splitext(os.path.basename(p))[0]], p):
+            out.setdefault(_with_folder(p), p)
+    return out
+
+
+def frame_stem(video: str, videos: Iterable[str]) -> str:
+    """The name ``video``'s frames get in a project that has ``videos`` (see source_stems)."""
+    stem = os.path.splitext(os.path.basename(video))[0]
+    first = next((p for p in videos if p and os.path.splitext(os.path.basename(p))[0] == stem), video)
+    return stem if _same_video(first, video) else _with_folder(video)
+
+
 def frame_sources(project: str) -> Dict[str, str]:
     """{video stem: video path} of a project's registered videos, to find a
     training frame's source (frames are named ``{video stem}_frame_{n}.png``)."""
@@ -270,12 +308,8 @@ def frame_sources(project: str) -> Dict[str, str]:
             cfg = json.load(fh)
     except (OSError, ValueError):
         return {}
-    out: Dict[str, str] = {}
-    for v in list(cfg.get("source_videos") or []) + list(cfg.get("video_paths") or []):
-        p = v if isinstance(v, str) else (v or {}).get("path", "")
-        if p:
-            out.setdefault(os.path.splitext(os.path.basename(p))[0], p)
-    return out
+    return source_stems(v if isinstance(v, str) else (v or {}).get("path", "")
+                        for v in list(cfg.get("source_videos") or []) + list(cfg.get("video_paths") or []))
 
 
 def frame_source(name: str, sources: Dict[str, str]) -> Optional[str]:

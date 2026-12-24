@@ -60,6 +60,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+from fnt.cli_run import plain_errors
 
 FAR = 1e3    # m: where an animal not in the arena is placed (never near anything)
 
@@ -963,6 +964,7 @@ def lookup(identities: pd.DataFrame):
     return get
 
 
+@plain_errors
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("config", help="identity.json (see the module's description)")

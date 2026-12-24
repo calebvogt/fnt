@@ -233,7 +233,12 @@ def infer_one_video(video_path: str, model_dir: str, config, cls_info=None, *,
             pairwise_vector,
         )
 
+    if cls_info and int(getattr(config, "frame_step", 1) or 1) > 1:
+        raise ValueError("behaviour classification needs every frame (the classifier learnt from "
+                         "consecutive ones): set Analyze every to 1, or turn classification off")
+
     mask_buffers: dict = {}
+    first_seen: dict = {}
     current_labels: dict = {}
     behavior_rows: list = []
 
@@ -246,6 +251,8 @@ def infer_one_video(video_path: str, model_dir: str, config, cls_info=None, *,
         # neighbour's position can be read at the same index as the
         # focal animal's. Appending only for detected objects would
         # silently shear the windows apart whenever one is missed.
+        for obj_id in matched:
+            first_seen.setdefault(obj_id, frame_idx)
         for obj_id in set(mask_buffers) | set(matched):
             if obj_id not in mask_buffers:
                 mask_buffers[obj_id] = deque(maxlen=cls_window)
@@ -366,7 +373,7 @@ def infer_one_video(video_path: str, model_dir: str, config, cls_info=None, *,
         backfill = []
         for oid, first_row in per_obj_first.items():
             first_frame = first_row["frame"]
-            for fi in range(first_frame):
+            for fi in range(first_seen.get(oid, first_frame), first_frame):     # not before it was there
                 backfill.append({
                     "frame": fi,
                     "object_id": oid,

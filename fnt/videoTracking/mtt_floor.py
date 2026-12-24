@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+from fnt.cli_run import plain_errors
 
 F_NOMINAL = 1000.0           # focal length the distortion is expressed against (only k1, k2 scale with it)
 
@@ -208,6 +209,7 @@ def _outline_from(path: str) -> Tuple[np.ndarray, Tuple[int, int]]:
     return np.asarray(poly, float), size
 
 
+@plain_errors
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)

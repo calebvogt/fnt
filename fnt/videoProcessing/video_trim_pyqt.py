@@ -2506,8 +2506,12 @@ class VideoTrimTool(QMainWindow):
                 if item:
                     item.setBackground(colour)
 
+    #: What the command line returns when the window closes (1: the last batch had failures).
+    exit_code = 0
+
     def on_batch_finished(self, success, message):
         """Handle batch completion — let the user choose what stays in the queue."""
+        self.exit_code = 0 if success else 1
         self.btn_start_batch.setEnabled(True)
         self.btn_cancel_batch.setEnabled(False)
         self.progress_bar.setValue(100)
@@ -2937,8 +2941,8 @@ def progress_window_for(args) -> Optional["TrimProgressWindow"]:
 
 
 def main(argv=None):
-    args, qt_args = _launch_parser().parse_known_args(
-        sys.argv[1:] if argv is None else argv)
+    from fnt.cli_run import parse_window_args
+    args, qt_args = parse_window_args(_launch_parser(), argv)
     app = QApplication.instance() or QApplication([sys.argv[0]] + qt_args)
     try:
         win = progress_window_for(args)
@@ -2955,11 +2959,11 @@ def main(argv=None):
             pass
         win.show()
         QTimer.singleShot(300, win.start)
-        sys.exit(app.exec_())
+        sys.exit(app.exec_() or (0 if win.ok else 1))
     window = VideoTrimTool()
     window.show()
     apply_launch_args(window, args)
-    sys.exit(app.exec_())
+    sys.exit(app.exec_() or window.exit_code)
 
 
 if __name__ == "__main__":

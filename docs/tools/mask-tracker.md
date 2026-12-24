@@ -260,7 +260,8 @@ python -m fnt.videoTracking.mask_tracker_cli infer-videos --model <model folder>
 
 Segments every `--step`-th frame and writes `<video>_masks.h5` beside each
 video (masks as RLE, scores, boxes, centroids). It resumes where it stopped and
-skips videos already done with the same model and settings; `--order coarse`
+skips videos already done with the same model and settings (folders named
+`*_MaskTracker` and `_TO_DELETE*` are left out, and `#` starts a comment in a list); `--order coarse`
 (the default) spreads the work over every folder and camera first, so a stopped
 run is still an even sample.
 
@@ -296,7 +297,45 @@ yolo11l-seg masks ran at 23 frames/s one at a time and 88 frames/s seven at once
 with the GPU then fully busy. **Stop** ends every worker after its current frame
 and removes what tracking wrote for the unfinished videos; finished videos and
 the ROI Tool's drawings stay. A run that broke off (power cut, crash) is marked
-as not complete, and its video is tracked again next time.
+as not complete, and its video is tracked again next time. A video that cannot be
+tracked is listed as FAILED and the queue goes on. Closing the window during
+training or tracking asks first.
+
+### Checking tracks
+
+Double-click a finished video in **Results** to check its identities. The usual
+mistake is a swap: two animals cross and leave with each other's number.
+
+| Key | Does |
+|---|---|
+| F, Shift+F | next, previous frame where a track starts or ends: where mistakes are |
+| A, D (or arrows) | a frame back, forward; with Shift 10; Ctrl+arrow 100 |
+| S | swap two tracks from this frame on: the two selected, or the two in the frame |
+| Ctrl+Z | undo |
+
+**Merge B into A** is for one animal that got a new number; where both have a
+detection in a frame, the better one stays. **Delete track** drops a reflection or a
+hand. **Save Corrections** writes the numbers into the track file and `trajectories.csv`;
+behaviours already classified (`behavior_predictions.csv`) move with the animals. The
+first save keeps the original tables as `*_original.csv`.
+
+### Behaviour classifier
+
+The **Behavior** tab trains a small image classifier on what an animal's outline does over
+about half a second.
+
+1. **Extract Clips** from the loaded videos, or press **E** at a behaviour you have found.
+2. Give each clip its behaviour (**Edit Behavior Classes** makes the list).
+3. **Train Classifier**. With fewer than 100 clips keep *Freeze backbone* on.
+4. In the **Inference** tab tick **Enable behavior classification** and pick the model.
+
+Clips keep the frame rate of their video, so speeds are right at any rate. Classifiers
+trained before December 2026 on videos that are not 30 frames a second learnt wrong
+speeds: train them again. Classification needs every frame (*Analyze every* 1), as the
+clips had.
+
+Right-click a finished video in **Results** for its ethogram: click a bout and press 1–9 to
+correct it, and export bouts, totals per behaviour and transitions.
 
 From the command line, the same run in the same window:
 

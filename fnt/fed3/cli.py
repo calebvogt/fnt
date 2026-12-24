@@ -13,6 +13,7 @@ from datetime import datetime
 
 from . import protocol as proto
 from . import schedule as sch
+from fnt.cli_run import plain_errors
 
 
 def _read(path):
@@ -94,6 +95,7 @@ def cmd_preview(args):
     return 0
 
 
+@plain_errors
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="fnt-fed", description="Check, compile and preview FED3 protocol files.")

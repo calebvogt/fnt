@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from .processing import PIPELINES
+from fnt.cli_run import plain_errors
 
 
 def _floats(text):
@@ -91,15 +92,22 @@ def cmd_info(args):
 
 def cmd_process(args):
     from .batch import find_recordings, run_batch
+    gone = [p for p in args.paths if not Path(p).exists()]
+    if gone:
+        print(f"error: not found: {', '.join(gone)}", file=sys.stderr)
+        return 2
     recs = find_recordings(args.paths)
     if not recs:
         print("No recordings found.")
         return 1
+    failed = []
     print(f"{len(recs)} recording(s), pipeline {args.pipeline}")
     out = run_batch(recs, settings_from(args), Path(args.output) if args.output else None,
-                    log=lambda m: print(m, flush=True))
-    print(f"Done: {out}")
-    return 0
+                    log=lambda m: print(m, flush=True),
+                    on_file=lambda k, row: failed.append(row["recording"])
+                    if str(row.get("status", "")).startswith("failed") else None)
+    print(f"Done: {out}" + (f"; FAILED: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0
 
 
 def cmd_summary(args):
@@ -122,6 +130,7 @@ def cmd_gui(args):
     return gui_main(args.paths)
 
 
+@plain_errors
 def main(argv=None):
     from fnt.usv.usv_detector.power import keep_full_speed
     keep_full_speed()

@@ -212,6 +212,9 @@ def test_enter_and_post_inference_skip_empty_frames(monkeypatch):
 
         def start(self):
             pass
+
+        def isRunning(self):
+            return False
     monkeypatch.setattr(G, "PostTrainInferenceWorker", FakeWorker)
     w._run_post_train_inference("model_dir")
     assert FRAMES[1] not in captured["paths"] and len(captured["paths"]) == 3

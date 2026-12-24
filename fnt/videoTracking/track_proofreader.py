@@ -34,7 +34,7 @@ import numpy as np
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QListWidget,
     QListWidgetItem, QSlider, QMessageBox, QGroupBox, QWidget, QSizePolicy,
-    QInputDialog, QAbstractItemView, QSplitter,
+    QInputDialog, QAbstractItemView, QScrollArea, QSplitter,
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QRectF, QPointF
 from PyQt5.QtGui import (
@@ -57,6 +57,42 @@ TRACK_COLORS = [
 def track_color(obj_id: int) -> QColor:
     r, g, b = TRACK_COLORS[(int(obj_id) - 1) % len(TRACK_COLORS)]
     return QColor(r, g, b)
+
+
+def remap_behavior(output_dir: str, frame: np.ndarray, old_ids: np.ndarray, new_ids: np.ndarray) -> int:
+    """Give behavior_predictions.csv the corrected identities (rows of deleted tracks go), so a
+    behaviour stays with its animal after a swap or merge. A row on a frame where its animal had
+    no detection takes the identity of the last one before. The file as it was is kept once as
+    behavior_predictions_original.csv. Returns the rows changed or dropped."""
+    import shutil
+
+    import pandas as pd
+    path = os.path.join(output_dir, "behavior_predictions.csv")
+    if not os.path.isfile(path):
+        return 0
+    df = pd.read_csv(path)
+    old = df["object_id"].to_numpy(np.int64)
+    new = old.copy()
+    for oid in np.unique(old):
+        rows = np.flatnonzero(old_ids == oid)
+        if not rows.size:
+            continue
+        rows = rows[np.argsort(frame[rows], kind="stable")]
+        at = old == oid
+        i = np.searchsorted(frame[rows], df["frame"].to_numpy()[at], side="right") - 1
+        new[at] = new_ids[rows[np.maximum(i, 0)]]
+    changed = int((new != old).sum())
+    if not changed:
+        return 0
+    backup = os.path.join(output_dir, "behavior_predictions_original.csv")
+    if not os.path.exists(backup):
+        shutil.copy2(path, backup)
+    df["object_id"] = new
+    df = df[df["object_id"] > 0].drop_duplicates(["object_id", "frame"]).sort_values(["object_id", "frame"])
+    tmp = path + ".tmp"
+    df.to_csv(tmp, index=False)
+    os.replace(tmp, path)
+    return changed
 
 
 class TrackTimeline(QWidget):
@@ -288,7 +324,7 @@ class TrackProofreaderDialog(QDialog):
 
         nav = QHBoxLayout()
         self.btn_prev = QPushButton("◀")
-        self.btn_prev.setToolTip("Previous frame (Left arrow; Shift ±10, Ctrl ±100)")
+        self.btn_prev.setToolTip("Previous frame (A or Left; with Shift 10; Ctrl+Left 100)")
         self.btn_prev.clicked.connect(lambda: self._step(-1))
         nav.addWidget(self.btn_prev)
         self.slider = QSlider(Qt.Horizontal)
@@ -302,9 +338,15 @@ class TrackProofreaderDialog(QDialog):
         )
         nav.addWidget(self.slider, 1)
         self.btn_next = QPushButton("▶")
-        self.btn_next.setToolTip("Next frame (Right arrow; Shift ±10, Ctrl ±100)")
+        self.btn_next.setToolTip("Next frame (D or Right; with Shift 10; Ctrl+Right 100)")
         self.btn_next.clicked.connect(lambda: self._step(1))
         nav.addWidget(self.btn_next)
+        self.btn_change = QPushButton("Next change")
+        self.btn_change.setToolTip(
+            "Go to the next frame where a track starts or ends (F; back: Shift+F).\n"
+            "Identity mistakes are nearly always at one of these.")
+        self.btn_change.clicked.connect(lambda: self._goto_change(1))
+        nav.addWidget(self.btn_change)
         self.lbl_frame = QLabel("0 / 0")
         self.lbl_frame.setMinimumWidth(110)
         self.lbl_frame.setAlignment(Qt.AlignCenter)
@@ -341,7 +383,8 @@ class TrackProofreaderDialog(QDialog):
         self.btn_swap = QPushButton("Swap IDs from this frame →")
         self.btn_swap.setToolTip(
             "Exchange the two selected tracks for every frame from the\n"
-            "playhead onward — the fix for an identity swap at a crossing.\n"
+            "playhead onward (S) — the fix for an identity swap at a crossing.\n"
+            "With none selected and two animals in the frame, S swaps those two.\n"
             "Scrub to the first frame where the labels are wrong, then apply."
         )
         self.btn_swap.clicked.connect(self._swap_from_here)
@@ -391,7 +434,13 @@ class TrackProofreaderDialog(QDialog):
             "A track that stops exactly where another starts is the\n"
             "signature of an identity swap at a crossing."
         )
-        tv.addWidget(self.timeline)
+        rows = QScrollArea()                      # a long run has thousands of identities
+        rows.setWidgetResizable(True)
+        rows.setFrameShape(QScrollArea.NoFrame)
+        rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        rows.setMaximumHeight(TrackTimeline.ROW_H * 12 + 26)
+        rows.setWidget(self.timeline)
+        tv.addWidget(rows)
         root.addWidget(g_tl)
 
         bottom = QHBoxLayout()
@@ -412,6 +461,11 @@ class TrackProofreaderDialog(QDialog):
         bottom.addWidget(btn_close)
         root.addLayout(bottom)
 
+        # The keys belong to the window: a clicked list or button must not take them.
+        for w in (self.track_list, self.slider, btn_close, *self.findChildren(QPushButton)):
+            w.setFocusPolicy(Qt.NoFocus)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
         self._update_buttons()
 
     # -- helpers --------------------------------------------------------
@@ -420,7 +474,8 @@ class TrackProofreaderDialog(QDialog):
                    int(self.reader.frame.max()) + 1 if self.reader.frame.size else 1)
 
     def _live_ids(self) -> List[int]:
-        return sorted({int(v) for v in self._ids if v > 0})
+        ids = np.unique(self._ids)
+        return [int(v) for v in ids[ids > 0]]
 
     def _selected_ids(self) -> List[int]:
         return [it.data(Qt.UserRole) for it in self.track_list.selectedItems()]
@@ -450,14 +505,17 @@ class TrackProofreaderDialog(QDialog):
         n_frames = self._n_frames()
         n_bins = max(120, min(1200, self.timeline.width() - TrackTimeline.LABEL_W))
         grid = np.zeros((len(ids), n_bins), dtype=bool)
-        b = np.arange(n_bins, dtype=np.int64)
-        lo = b * n_frames // n_bins
-        hi = np.maximum((b + 1) * n_frames // n_bins, lo + 1)
-        for i, oid in enumerate(ids):
-            present = np.zeros(n_frames + 1, dtype=np.int32)
-            present[self.reader.frame[self._ids == oid]] = 1
-            cum = np.concatenate(([0], np.cumsum(present)))
-            grid[i] = (cum[np.minimum(hi, n_frames)] - cum[lo]) > 0
+        if ids:
+            live = np.flatnonzero(self._ids > 0)
+            row = np.searchsorted(ids, self._ids[live])
+            fr = np.clip(self.reader.frame[live].astype(np.int64), 0, n_frames - 1)
+            first = np.arange(n_bins, dtype=np.int64) * n_frames // n_bins      # each bin's first frame
+            if n_frames >= n_bins:
+                grid[row, np.searchsorted(first, fr, side="right") - 1] = True
+            else:                                     # fewer frames than bins: a frame fills several
+                present = np.zeros((len(ids), n_frames), dtype=bool)
+                present[row, fr] = True
+                grid = present[:, first]
         self.timeline.set_data(ids, grid, n_frames)
         self.timeline.set_playhead(self._frame_idx)
         self.timeline.set_selected(self._selected_ids())
@@ -487,6 +545,25 @@ class TrackProofreaderDialog(QDialog):
 
     def _step(self, delta: int):
         self._seek(self._frame_idx + delta)
+
+    def _goto_change(self, way: int):
+        """The next (``way`` 1) or previous (-1) frame where a track starts, or is gone."""
+        live = self._ids > 0
+        frames, (_, at) = self.reader.frame[live], np.unique(self._ids[live], return_inverse=True)
+        if not len(frames):
+            return
+        first = np.full(at.max() + 1, np.iinfo(np.int64).max, np.int64)
+        last = np.full(at.max() + 1, -1, np.int64)
+        np.minimum.at(first, at, frames)
+        np.maximum.at(last, at, frames)
+        marks = np.unique(np.concatenate([first, last + 1]))
+        marks = marks[(marks > 0) & (marks < self._n_frames())]
+        marks = marks[marks > self._frame_idx] if way > 0 else marks[marks < self._frame_idx]
+        if len(marks):
+            self._seek(int(marks[0] if way > 0 else marks[-1]))
+        else:
+            self.lbl_status.setText("No further track starts or ends " + ("after" if way > 0 else "before")
+                                    + " this frame.")
 
     def _goto_track_start(self, item):
         oid = item.data(Qt.UserRole)
@@ -550,7 +627,11 @@ class TrackProofreaderDialog(QDialog):
     # -- repairs --------------------------------------------------------
     def _swap_from_here(self):
         sel = self._selected_ids()
+        if not sel:
+            here = np.unique(self._ids[self.reader.frame == self._frame_idx])
+            sel = [int(v) for v in here[here > 0]]
         if len(sel) != 2:
+            self.lbl_status.setText("Select two tracks to swap.")
             return
         a, b = sel
         at = self.reader.frame >= self._frame_idx
@@ -577,18 +658,35 @@ class TrackProofreaderDialog(QDialog):
             self, "Merge Tracks",
             f"Relabel every detection of track {b} as track {a}?\n\n"
             f"This applies across the whole video and cannot be split again "
-            f"except by Undo.",
+            f"except by Undo.{self._both_present(b, a)}",
             QMessageBox.Yes | QMessageBox.Cancel,
         ) != QMessageBox.Yes:
             return
         self._push_undo()
-        n = int((self._ids == b).sum())
-        self._ids[self._ids == b] = a
+        n = self._join(b, a)
         self._refresh_tracks(keep=[a])
         self._show_frame(self._frame_idx)
         self.lbl_status.setText(
             f"Merged track {b} into {a} ({n} detections) — unsaved"
         )
+
+    def _shared(self, old: int, new: int) -> np.ndarray:
+        """Rows of track ``old`` in frames where track ``new`` is present too."""
+        return (self._ids == old) & np.isin(self.reader.frame, self.reader.frame[self._ids == new])
+
+    def _both_present(self, old: int, new: int) -> str:
+        n = int(self._shared(old, new).sum())
+        if not n:
+            return ""
+        return (f"\n\nBoth are present in {n} frame(s): two animals, or one marked twice. "
+                f"There only track {new} is kept. For two animals, use Swap instead.")
+
+    def _join(self, old: int, new: int) -> int:
+        """Track ``old`` becomes ``new``; where both are present ``new``'s own detection stays."""
+        self._ids[self._shared(old, new)] = 0
+        rows = self._ids == old
+        self._ids[rows] = new
+        return int(rows.sum())
 
     def _rename(self):
         sel = self._selected_ids()
@@ -603,12 +701,12 @@ class TrackProofreaderDialog(QDialog):
         if new in self._live_ids():
             if QMessageBox.question(
                 self, "Id In Use",
-                f"Track {new} already exists. Merge track {old} into it?",
+                f"Track {new} already exists. Merge track {old} into it?{self._both_present(old, new)}",
                 QMessageBox.Yes | QMessageBox.Cancel,
             ) != QMessageBox.Yes:
                 return
         self._push_undo()
-        self._ids[self._ids == old] = new
+        self._join(old, new)
         self._refresh_tracks(keep=[new])
         self._show_frame(self._frame_idx)
         self.lbl_status.setText(f"Renamed track {old} → {new} — unsaved")
@@ -658,6 +756,7 @@ class TrackProofreaderDialog(QDialog):
             categories = self._load_categories()
             df = trajectories_dataframe(self.reader, self._ids, categories)
             df.to_csv(csv_path, index=False)
+            remap_behavior(self.output_dir, self.reader.frame, self.reader.object_id, self._ids)
             self.reader.write_object_ids(self._ids)
         except Exception as e:
             QMessageBox.critical(
@@ -699,10 +798,15 @@ class TrackProofreaderDialog(QDialog):
         mods = event.modifiers()
         step = 100 if mods & Qt.ControlModifier else (
             10 if mods & Qt.ShiftModifier else 1)
-        if k == Qt.Key_Left:
+        ctrl = bool(mods & Qt.ControlModifier)
+        if k == Qt.Key_Left or (k == Qt.Key_A and not ctrl):
             self._step(-step)
-        elif k == Qt.Key_Right:
+        elif k == Qt.Key_Right or (k == Qt.Key_D and not ctrl):
             self._step(step)
+        elif k == Qt.Key_F and not ctrl:
+            self._goto_change(-1 if mods & Qt.ShiftModifier else 1)
+        elif k == Qt.Key_S and not ctrl:
+            self._swap_from_here()
         elif k == Qt.Key_Z and mods & Qt.ControlModifier:
             self._undo_last()
         else:
@@ -733,6 +837,3 @@ class TrackProofreaderDialog(QDialog):
         except Exception:
             pass
 
-    def closeEvent(self, event):
-        self._cleanup()
-        super().closeEvent(event)

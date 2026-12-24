@@ -17,6 +17,7 @@ import argparse
 import os
 import subprocess
 import sys
+from fnt.cli_run import plain_errors
 
 
 def _model(prefs, backend):
@@ -202,6 +203,7 @@ def _job_runner(a):
     return jobs._run(a.meta)
 
 
+@plain_errors
 def main(argv=None):
     p = argparse.ArgumentParser(prog="fnt assistant", description="FNT-AI, the offline assistant inside FNT.")
     sub = p.add_subparsers(dest="cmd")
