@@ -214,15 +214,23 @@ def camera_videos(source_videos: Iterable[str]) -> Dict[str, List[str]]:
 
 
 def build(source_videos: Iterable[str], frames_per_camera: int = 40, seed: int = 0,
-          log: Callable[[str], None] = print) -> FlatField:
-    """Maps for every camera the videos come from, each from frames across all its videos."""
+          log: Callable[[str], None] = print, preview=None) -> FlatField:
+    """Maps for every camera the videos come from, each from frames across all its videos.
+    ``preview``: a fnt.live_preview window shown each camera's middle frame before | after."""
     ff = FlatField(frames_per_camera=frames_per_camera, built=date.today().isoformat())
-    for cam, vids in camera_videos(source_videos).items():
+    cams = camera_videos(source_videos)
+    for k, (cam, vids) in enumerate(cams.items()):
+        if preview is not None:
+            preview.status(f"Camera {k + 1} of {len(cams)}: {cam}", [f"reading frames from {len(vids)} video(s)"])
+            preview.progress(k, len(cams), "cameras")
         frames = sample_frames(vids, frames_per_camera, seed)
         if len(frames) < 3:
             log(f"[flatfield] {cam}: only {len(frames)} readable frame(s); skipped")
             continue
         ff.cameras[cam] = c = build_camera(frames)
+        if preview is not None:
+            raw = frames[len(frames) // 2]
+            preview.show(np.hstack([raw, c.apply(raw)]), force=True)
         centre, corner = c.gain[GRID[1] // 2, GRID[0] // 2], c.gain[1, 1]
         log(f"[flatfield] {cam}: {len(frames)} frames from {len(vids)} video(s); "
             f"centre {1 / centre:.2f}x / corner {1 / corner:.2f}x of the mean light")

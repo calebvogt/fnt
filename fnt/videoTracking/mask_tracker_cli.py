@@ -36,6 +36,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from fnt import live_preview
 from fnt.cli_run import plain_errors
 
 #: Same as the GUI's extraction: lossless, fast to write.
@@ -62,6 +63,19 @@ def _on_off(group, name: str, help_on: str, help_off: str) -> None:
     dest = name.replace("-", "_")
     group.add_argument(f"--{name}", dest=dest, action="store_true", default=None, help=help_on)
     group.add_argument(f"--no-{name}", dest=dest, action="store_false", help=help_off)
+
+
+def _window_flag(parser, help_off: str) -> None:
+    """``--no-window``, and ``--live-preview on|off`` for the same choice, as in the other commands."""
+    parser.add_argument("--no-window", dest="no_window", action="store_true",
+                        default=live_preview.default() == "off", help=help_off)
+    parser.add_argument("--live-preview", dest="no_window", action=_OnOff, choices=["on", "off"],
+                        help="off: the same as --no-window (default: on).")
+
+
+class _OnOff(argparse.Action):
+    def __call__(self, parser, ns, value, option=None):
+        setattr(ns, self.dest, value == "off")
 
 
 def add_inference_settings(g) -> None:
@@ -279,8 +293,9 @@ def read_frame_list(path: str) -> List[Tuple[str, int]]:
 
 
 def _extract_video(video: str, indices: List[int], out_dir: str,
-                   stem: Optional[str] = None) -> Tuple[List[str], List[str]]:
-    """Write the listed frames of one video; returns (frame names, problems)."""
+                   stem: Optional[str] = None, on_frame=None) -> Tuple[List[str], List[str]]:
+    """Write the listed frames of one video; returns (frame names, problems).
+    ``on_frame(name, picture)`` is called with each frame written."""
     import cv2
     names, problems = [], []
     todo = []
@@ -309,6 +324,8 @@ def _extract_video(video: str, indices: List[int], out_dir: str,
             cv2.imwrite(os.path.join(out_dir, name), frame,
                         [cv2.IMWRITE_PNG_COMPRESSION, PNG_LEVEL])
             names.append(name)
+            if on_frame is not None:
+                on_frame(name, frame)
     finally:
         cap.release()
     return names, problems
@@ -330,7 +347,7 @@ def register_source_videos(config_path: str, videos: List[str]) -> int:
     return len(added)
 
 
-def extract_frames(project: str, pairs: List[Tuple[str, int]], workers: int = 4) -> Dict:
+def extract_frames(project: str, pairs: List[Tuple[str, int]], workers: int = 4, preview=None) -> Dict:
     """Cut ``pairs`` into ``project``/training_frames; register their videos.
 
     Returns {"frames": names in input order, "problems": [...], "registered": n}.
@@ -348,12 +365,27 @@ def extract_frames(project: str, pairs: List[Tuple[str, int]], workers: int = 4)
              if isinstance(v, str)] + list(by_video)
     stems = {v: frame_stem(v, known) for v in by_video}
     written, problems = set(), []
+    last = []                                       # the newest frame, left here by the reading threads
+
+    def on_frame(name, img):
+        last[:] = [(name, img)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-        futs = [ex.submit(_extract_video, v, ix, out_dir, stems[v]) for v, ix in by_video.items()]
-        for fut in concurrent.futures.as_completed(futs):
-            names, probs = fut.result()
-            written.update(names)
-            problems.extend(probs)
+        futs = {ex.submit(_extract_video, v, ix, out_dir, stems[v], on_frame if preview is not None else None)
+                for v, ix in by_video.items()}
+        n_videos = len(futs)
+        while futs:
+            done, futs = concurrent.futures.wait(futs, timeout=0.2 if preview is not None else None,
+                                                 return_when=concurrent.futures.FIRST_COMPLETED)
+            for fut in done:
+                names, probs = fut.result()
+                written.update(names)
+                problems.extend(probs)
+            if preview is not None:
+                if last and preview.due():
+                    preview.show(last[0][1])
+                    preview.status(last[0][0], [f"{len(written)} frames written, {len(problems)} problem(s)"])
+                preview.progress(n_videos - len(futs), n_videos, "videos")
+                preview.pump()
     ok_videos = [v for v in by_video
                  if any(frame_name(v, i, stems[v]) in written for i in by_video[v])]
     registered = register_source_videos(config_path, ok_videos)
@@ -394,6 +426,7 @@ def _parser():
                    help="Write the frame names here, one per line, for --focus.")
     e.add_argument("--workers", type=int, default=4,
                    help="Videos read in parallel (default 4).")
+    live_preview.add_argument(e)
     b = sub.add_parser("infer-videos",
                        help="Segment every Nth frame of whole videos with a trained model; "
                             "one <video>_masks.h5 per video (resumes where it stopped).")
@@ -405,23 +438,22 @@ def _parser():
     b.add_argument("--conf", type=float, default=0.25, help="Confidence threshold (default 0.25).")
     b.add_argument("--imgsz", type=int, default=None,
                    help="Input size (default: the model's training size).")
-    b.add_argument("--device", default="", help="e.g. 0 or cpu (default: auto).")
+    b.add_argument("--device", "--infer-device", default="", help="e.g. 0 or cpu (default: auto).")
     b.add_argument("--order", choices=["coarse", "name"], default="coarse",
                    help="coarse (default): spread over every folder and camera from the "
                         "start, so a stopped run is an even sample; name: alphabetical.")
-    b.add_argument("--no-window", action="store_true",
-                   help="Run without the progress window (log to the console).")
-    b.add_argument("--gate", action="store_true",
+    _window_flag(b, "Run without the progress window (log to the console).")
+    b.add_argument("--gate", "--activity-gate", dest="gate", action="store_true",
                    help="Choose frames by activity instead of --step: every frame where something "
                         "moves, a few a second where it may, keyframes elsewhere (MP4/MOV; read "
                         "from each file's frame sizes, see frame_activity).")
-    b.add_argument("--gate-hi", type=float, default=None,
+    b.add_argument("--gate-hi", "--activity-hi", dest="gate_hi", type=float, default=None,
                    help="Moving: a second's frames this many times the camera's still level (default 2).")
-    b.add_argument("--gate-lo", type=float, default=None,
+    b.add_argument("--gate-lo", "--activity-lo", dest="gate_lo", type=float, default=None,
                    help="Uncertain above this ratio (default 1.3).")
     b.add_argument("--gate-pad", type=float, default=None,
                    help="Seconds added before and after each moving second (default 1).")
-    b.add_argument("--gate-low-fps", type=float, default=None,
+    b.add_argument("--gate-low-fps", "--activity-low-fps", dest="gate_low_fps", type=float, default=None,
                    help="Frames a second in uncertain seconds (default 2).")
     b.add_argument("--gate-busy-fps", type=float, default=None,
                    help="Frames a second in moving seconds (default: every frame).")
@@ -436,6 +468,7 @@ def _parser():
     q.add_argument("--max-det", type=int, default=100, help="At most this many masks per frame.")
     q.add_argument("--device", default="auto",
                    help="auto (default), cpu (leaves the GPU to another job) or cuda.")
+    live_preview.add_argument(q)
     f_ = sub.add_parser("flatfield-build",
                         help="Even out each camera's uneven lighting: build a flat-field map per camera "
                              "(the folder of the project's videos) and save it in the project; the "
@@ -447,6 +480,7 @@ def _parser():
     f_.add_argument("--clear", action="store_true", help="Remove the project's flat-field instead.")
     f_.add_argument("--grey", action="store_true",
                     help="Also make every frame grey first (IR cameras that turn colour by day).")
+    live_preview.add_argument(f_)
     g_ = sub.add_parser("flatfield-grey",
                         help="Turn greyscale on (or with --off, off) for the project's existing flat-field: "
                              "every frame is made grey before it is corrected, in the labelling window, "
@@ -474,6 +508,7 @@ def _parser():
                         "moving animals it missed.")
     w.add_argument("--body-px", dest="body_px", type=float, default=None,
                    help="With --detector motion/both: body length in pixels (default: guessed from the video).")
+    live_preview.add_argument(w)
     mc = sub.add_parser("motion-chases",
                         help="Count chases in fixed-camera video with no model: moving animals are found as "
                              "motion particles and a chase is one running the trail another just ran.")
@@ -500,7 +535,6 @@ def _parser():
     mc.add_argument("--threads", type=int, default=None,
                     help="Processor threads for the picture work (default: all). Give 1 when several runs share the "
                          "machine: the tracks are the same and each run costs about a third less processor time.")
-    from .. import live_preview
     live_preview.add_argument(mc)
     rc = sub.add_parser("recount-chases",
                         help="Count a motion-chases folder again from its saved tracks, with the rules as they are "
@@ -548,6 +582,7 @@ def _parser():
                     help="With --explain: the ROI the chases were counted with.")
     cc.add_argument("--exclude", action="append", default=[], metavar="X0,Y0,X1,Y1",
                     help="With --explain: the boxes that were ignored.")
+    live_preview.add_argument(cc)
     s_ = sub.add_parser("behavior-session",
                         help="Pool windows' candidate bouts into one behavior_review session CSV.")
     s_.add_argument("--bouts", nargs="+", required=True, help="*_bouts.csv files.")
@@ -600,8 +635,7 @@ def _parser():
     l_.add_argument("--tracked-video", dest="tracked_video", action="store_true",
                     help="Draw the tracked video again from the source video (slow); otherwise the old "
                          "one, showing the old ids, moves aside with the other outputs.")
-    l_.add_argument("--no-window", dest="no_window", action="store_true",
-                    help="Print progress here instead of showing the progress window.")
+    _window_flag(l_, "Print progress here instead of showing the progress window.")
     l_.add_argument("--max-disappear", dest="max_disappear", default=None, metavar="N", type=_disappear,
                     help="'auto' (default), 'never' or N analysed frames.")
     add_linker_settings(l_.add_argument_group("linker"))
@@ -702,7 +736,11 @@ def main(argv=None) -> int:
                               "max_disappeared_frames")}
         return run_relink(folders, overrides, args.tracked_video, window=not args.no_window)
     if args.cmd == "extract-frames":
-        res = extract_frames(args.project, read_frame_list(args.frames), args.workers)
+        pv = live_preview.open(args.live_preview, "Extract frames")
+        try:
+            res = extract_frames(args.project, read_frame_list(args.frames), args.workers, preview=pv)
+        finally:
+            pv.close()
         if args.focus_out:
             with open(args.focus_out, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(res["frames"]) + "\n")
@@ -738,8 +776,12 @@ def main(argv=None) -> int:
         if args.device == "cpu":
             os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")
         project = os.path.dirname(args.project) if args.project.endswith(".json") else args.project
-        res = predict_frames(project, args.model, read_focus(args.focus) if args.focus else None,
-                             args.conf, args.max_det, args.device)
+        pv = live_preview.open(args.live_preview, "Predict frames")
+        try:
+            res = predict_frames(project, args.model, read_focus(args.focus) if args.focus else None,
+                                 args.conf, args.max_det, args.device, preview=pv)
+        finally:
+            pv.close()
         return 1 if res.get("problem") else 0
     if args.cmd == "flatfield-build":
         import json as _json
@@ -754,7 +796,11 @@ def main(argv=None) -> int:
         if not videos:
             print("no videos registered in the project: extract frames first")
             return 1
-        ff = build(videos, args.frames, args.seed)
+        pv = live_preview.open(args.live_preview, "Flat-field")
+        try:
+            ff = build(videos, args.frames, args.seed, preview=pv)
+        finally:
+            pv.close()
         if not ff.cameras:
             print("no camera had enough readable frames; nothing saved")
             return 1
@@ -780,8 +826,10 @@ def main(argv=None) -> int:
         fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
         cap.release()
         n = int(round(args.seconds * fps))
+        pv = live_preview.open(args.live_preview, "Behaviour window")
 
         def progress(i, total):
+            pv.progress(i, total, "frames")
             if i % 150 == 0 or i == total:
                 print(f"  {i}/{total} frames", flush=True)
 
@@ -807,7 +855,8 @@ def main(argv=None) -> int:
             detector = moving if detector is None else mop.add_moving(detector, moving)
         paths = run_window(args.video, args.start, n, args.out, detector,
                            os.path.basename(os.path.normpath(args.model)) if args.model else "motion particles",
-                           args.crops, progress)
+                           args.crops, progress, preview=pv)
+        pv.close()
         for k, v in paths.items():
             print(f"{k}: {v}")
         return 0
@@ -831,7 +880,6 @@ def main(argv=None) -> int:
         if args.threads:
             import cv2
             cv2.setNumThreads(max(1, args.threads))
-        from .. import live_preview
         pv = live_preview.open(args.live_preview, "Motion chases")
         try:
             paths = trail_chase.run(windows, args.out, args.body_px, args.scene, roi, exclude, not args.no_tracks,
@@ -847,7 +895,6 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "motion-behaviors":
         from . import motion_behaviors
-        from .. import live_preview
         pv = live_preview.open(args.live_preview, "Motion behaviours")
         try:
             paths = motion_behaviors.run(args.tracks, args.out, review=args.review, seed=args.seed, species=args.species,
@@ -875,8 +922,12 @@ def main(argv=None) -> int:
             folder = os.path.dirname(args.chases) if args.chases.lower().endswith(".csv") else args.chases
             say(f"pairs filled for {trail_chase.add_pairs(folder)} chases")
         cols, rows = args.tiles
-        paths = chase_clips.render(args.chases, args.out, args.pad, (cols, rows), args.limit, args.body_px,
-                                   not args.no_reel, not args.no_tiles, args.speed, say)
+        pv = live_preview.open(args.live_preview, "Chase clips")
+        try:
+            paths = chase_clips.render(args.chases, args.out, args.pad, (cols, rows), args.limit, args.body_px,
+                                       not args.no_reel, not args.no_tiles, args.speed, say, preview=pv)
+        finally:
+            pv.close()
         if args.explain or args.explain_ids:
             roi = None
             if args.roi:

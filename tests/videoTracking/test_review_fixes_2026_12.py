@@ -264,6 +264,36 @@ def test_predictions_do_not_undo_labels_made_meanwhile(tmp_path, monkeypatch):
         ("a.png", False), ("b.png", True)]
 
 
+def test_held_frames_stay_marked_after_proofreading(tmp_path):
+    from fnt.videoTracking.track_store import TrackMaskReader, TrackMaskWriter, trajectories_dataframe
+    path = str(tmp_path / "v_tracks.h5")
+    with TrackMaskWriter(path, video_path="v.mp4", frame_count=6, width=64, height=48, has_masks=False) as w:
+        for i in range(6):
+            w.add_frame(i, {1: {"bbox": [1, 1, 6, 6], "centroid": (3, 3), "score": 0.9}})
+    old = tmp_path / "trajectories.csv"
+    old.write_text("frame,held\n0,0\n1,1\n2,1\n3,0\n")
+    with TrackMaskReader(path) as rd:
+        df = trajectories_dataframe(rd, held_from=str(old))
+        assert list(df["held"]) == [0, 1, 1, 0, 0, 0]
+        old.write_text("frame\n0\n")                              # a run without the gate
+        assert "held" not in trajectories_dataframe(rd, held_from=str(old))
+        assert "held" not in trajectories_dataframe(rd)
+
+
+def test_the_window_switch_has_one_name_everywhere(monkeypatch):
+    from fnt.videoTracking import mask_tracker_batch as mb
+    from fnt.videoTracking import mask_tracker_cli as cli
+    monkeypatch.setenv("FNT_LIVE_PREVIEW", "on")
+    monkeypatch.setattr(mb, "find_videos", lambda v: ["a.mp4"])
+    monkeypatch.setattr(mb, "order_coarse_to_fine", lambda v: v)
+    got = []
+    monkeypatch.setattr(mb, "run_batch", lambda *a, gate=None, **k: got.append(gate) or {"done": 1, "videos": 1})
+    base = ["infer-videos", "--model", "m", "--videos", "a.mp4"]
+    assert cli.main([*base, "--live-preview", "off", "--activity-gate", "--activity-hi", "3"]) == 0
+    assert cli.main([*base, "--no-window", "--gate", "--gate-hi", "3"]) == 0
+    assert got == [{"hi": 3.0}, {"hi": 3.0}]
+
+
 def test_the_proofreaders_left_hand_keys(tmp_path):
     from PyQt5.QtCore import Qt
     from PyQt5.QtTest import QTest

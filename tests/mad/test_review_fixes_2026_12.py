@@ -308,3 +308,92 @@ def test_a_quiet_recording_is_done_when_its_store_says_so(tmp_path):
                            last_infer_min_blob=50, last_infer_merge=0.0)
     assert MB.file_already_done(w, _settings("A"))
     assert not MB.file_already_done(w, _settings("B"))
+
+
+# ------------------------------------------------------------------ keys, banner, quick inference
+def test_one_class_is_not_asked_for(gui, monkeypatch):
+    gui, _h5 = gui
+
+    def paint(f0, t0):
+        sg = gui.spectrogram
+        sg._pending[f0:f0 + 10, t0:t0 + 30] = M.MASK_POSITIVE
+        sg._note_pending_region(f0, f0 + 10, t0, t0 + 30)
+    asked = []
+    monkeypatch.setattr(gui, "_ask_class_for_confirm", lambda n, c, last: asked.append(c) or None)
+    monkeypatch.setattr(gui._project, "classes", ["USV"])
+    monkeypatch.setattr(gui._project, "last_class", "USV")
+    paint(10, 100)
+    gui._confirm_pending()
+    assert not asked and MS.td_count(MS.masks_sibling_path(gui.audio_files[0])) == 1
+    monkeypatch.setattr(gui._project, "classes", ["USV", "squeak"])
+    paint(30, 200)
+    gui._confirm_pending()
+    assert asked == [["USV", "squeak"]]
+    gui._clear_pending()
+
+
+def test_a_failed_save_stays_on_screen_until_one_works(gui, monkeypatch):
+    gui, _h5 = gui
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(MS, "UNSAVED", {})
+    h5 = MS.masks_sibling_path(gui.audio_files[0])
+
+    @MS._reporting_write
+    def write(path, ok):
+        if not ok:
+            raise OSError("unable to lock file")
+    for _ in range(2):
+        with pytest.raises(OSError):
+            write(h5, False)
+    gui._show_unsaved()
+    assert not gui.lbl_unsaved.isHidden() and os.path.basename(h5) + " (2)" in gui.lbl_unsaved.text()
+    write(h5, True)
+    gui._show_unsaved()
+    assert gui.lbl_unsaved.isHidden()
+
+
+def test_quick_inference_uses_the_panels_settings(gui, monkeypatch):
+    gui, _h5 = gui
+    got = {}
+
+    class Worker:
+        def __init__(self, **kw):
+            got.update(kw)
+
+            class Sig:
+                def connect(self, *_):
+                    pass
+            self.progress_signal = self.finished_signal = self.error_signal = Sig()
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+    monkeypatch.setattr(M, "MADViewInferenceWorker", Worker)
+    monkeypatch.setattr(gui, "_selected_deploy_model_path", lambda: "m/weights.pt")
+    monkeypatch.setattr(gui, "_log_model_info_for_q", lambda *a, **k: None)
+    before = gui.spin_infer_threshold.value(), gui.spin_infer_min_blob.value()
+    gui.spin_infer_threshold.setValue(0.3)
+    gui.spin_infer_min_blob.setValue(20)
+    gui._quick_inference_current_file()
+    gui.spin_infer_threshold.setValue(before[0])
+    gui.spin_infer_min_blob.setValue(before[1])
+    gui.spectrogram._infer_loading = False
+    gui.btn_quick_infer.setEnabled(True)
+    gui._view_infer_worker = None
+    assert got["threshold"] == pytest.approx(0.3) and got["min_blob_pixels"] == 20
+
+
+# ------------------------------------------------------------------ the command line
+def test_a_mistyped_input_stops_the_command(tmp_path, capsys):
+    from fnt.usv.usv_detector import cli
+    wav = _wav(str(tmp_path / "rec" / "a.wav"), 1)
+    gone = str(tmp_path / "rek")
+    for args in (["wheel", "--input", wav, gone], ["add-specs", "--input", gone], ["add-ridge", "--input", wav, gone],
+                 ["analyze", "--model", gone, "--input", wav],
+                 ["embeddings", "--model", gone, "--input", wav, "--out", str(tmp_path / "e.npz")]):
+        assert cli.main(args) == 2, args
+        assert "rek" in capsys.readouterr().err
+    assert cli.main(["wheel", "--input", wav]) == 2                 # there, but never analysed
+    assert os.listdir(str(tmp_path)) == ["rec"]          # no run folder for a missing model

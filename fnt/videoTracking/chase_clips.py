@@ -296,9 +296,10 @@ def _chases(folder_or_csv: str) -> Tuple[List[Dict], str]:
 
 def render(chases: str, out_dir: Optional[str] = None, pad_s: float = 2.0, grid: Tuple[int, int] = (4, 3),
            limit: Optional[int] = None, body_px: Optional[float] = None, reel: bool = True, tiles: bool = True,
-           speed: bool = False, log=print) -> Dict[str, str]:
+           speed: bool = False, log=print, preview=None) -> Dict[str, str]:
     """The reel and the tiles of a ``motion-chases`` folder (or its ``chases.csv``).
-    ``limit``: the first so many chases only. Returns the files written."""
+    ``limit``: the first so many chases only. ``preview``: a fnt.live_preview
+    window shown the film as it is made. Returns the files written."""
     from . import motion_particles as mp
 
     rows, folder = _chases(chases)
@@ -341,7 +342,12 @@ def render(chases: str, out_dir: Optional[str] = None, pad_s: float = 2.0, grid:
         body = float(body_px or c["_body"] or 40.0)
         rule = tc.BOX if c["_scene"] == "box" else tc.OPEN
         tile: List[bytes] = []
+        if preview is not None:
+            preview.status(f"Chase {i + 1} of {len(rows)}", [os.path.basename(str(c["video"]))])
+            preview.progress(i, len(rows), "chases")
         for img, fi in clip(c, cache[1], body, fps, (960, 720), pad_s, rule):
+            if preview is not None and preview.due():
+                preview.show(img)
             if W_tile is not None:
                 small = cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA)
                 caption(small, c, fi, c["_id"], len(rows), fps, pad_s, small=True)

@@ -73,7 +73,7 @@ For SAM-based video tracking, GPU acceleration provides ~50x speedup. Install Py
 
 ```bash
 conda activate fnt
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 ```
 
 **Note**: This requires an NVIDIA GPU with CUDA support. The tracker will work on CPU but will be significantly slower (~10s per SAM frame vs ~0.1s on GPU).

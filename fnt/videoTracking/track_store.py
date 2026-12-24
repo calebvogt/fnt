@@ -458,6 +458,7 @@ def trajectories_dataframe(
     reader: "TrackMaskReader",
     object_ids: Optional[np.ndarray] = None,
     categories: Optional[Dict] = None,
+    held_from: str = "",
 ):
     """Rebuild the trajectories table from a track store.
 
@@ -465,6 +466,8 @@ def trajectories_dataframe(
     is a drop-in replacement for the original. ``object_ids`` overrides the
     stored identities, letting the proofreader preview corrections before
     committing them. Ids <= 0 mark deleted detections and are dropped.
+    ``held_from``: an earlier trajectories.csv, whose ``held`` column (frames the
+    activity gate did not run the model on) the store does not carry.
     """
     import pandas as pd
 
@@ -497,8 +500,21 @@ def trajectories_dataframe(
     order = ["frame", "time_s", "object_id", "object_name", "label",
              "x", "y", "bbox_x1", "bbox_y1", "bbox_x2", "bbox_y2",
              "mask_area", *SHAPE_FIELDS,
-             "confidence", "vx", "vy", "speed"]
+             "confidence", "vx", "vy", "speed", "held"]
+    held = held_frames(held_from)
+    if held is not None:
+        df["held"] = df["frame"].isin(held).astype(int)
     return df[[c for c in order if c in df.columns]]
+
+
+def held_frames(csv_path: str):
+    """The frames a trajectories.csv marks held (activity gate), or None without that column."""
+    import pandas as pd
+    try:
+        old = pd.read_csv(csv_path, usecols=["frame", "held"])
+    except (OSError, ValueError):            # no file, or a run without the gate
+        return None
+    return set(old.loc[old["held"] == 1, "frame"].astype(int))
 
 
 def apply_identity_edits(path: str, new_object_ids: np.ndarray):

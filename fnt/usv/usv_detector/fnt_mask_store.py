@@ -115,6 +115,9 @@ def _require_h5():
 # caller that swallows the error cannot swallow the notification with it.
 _WRITE_FAILURE_HOOK = None
 
+#: {store: writes that failed since the last one that worked}. A window can show it until it is empty.
+UNSAVED = {}
+
 
 def set_write_failure_hook(fn) -> None:
     """Register ``fn(operation, path, exception)``, called on every failed write.
@@ -132,13 +135,16 @@ def _reporting_write(fn):
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
+        path = args[0] if args and isinstance(args[0], str) else ""
         try:
-            return fn(*args, **kwargs)
+            out = fn(*args, **kwargs)
+            UNSAVED.pop(path, None)
+            return out
         except Exception as exc:
+            UNSAVED[path] = UNSAVED.get(path, 0) + 1
             hook = _WRITE_FAILURE_HOOK
             if hook is not None:
                 try:
-                    path = args[0] if args and isinstance(args[0], str) else ""
                     hook(fn.__name__, path, exc)
                 except Exception:
                     pass          # a broken hook must not mask the real error

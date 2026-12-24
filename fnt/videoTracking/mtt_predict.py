@@ -57,6 +57,20 @@ def load_engine(model_dir: str, device: str = "auto"):
     return engine
 
 
+def outlined(img_bgr: np.ndarray, dets: List[Dict]) -> np.ndarray:
+    """The frame with each found animal outlined and its confidence beside it."""
+    from .mask_tracker_annotator import segmentation_to_mask
+    out = img_bgr.copy()
+    for d in dets:
+        m = segmentation_to_mask(d["segmentation"], out.shape[0], out.shape[1]).astype(np.uint8)
+        cv2.drawContours(out, cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], -1,
+                         (233, 180, 86), 3)
+        x, y = (int(v) for v in d["bbox"][:2])
+        cv2.putText(out, f"{d['score']:.2f}", (x, max(16, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                    (233, 180, 86), 2, cv2.LINE_AA)
+    return out
+
+
 def frame_detections(engine, img_rgb: np.ndarray, confidence: float, max_det: int) -> List[Dict]:
     """The model's masks on one frame, as COCO detections ({segmentation (RLE),
     bbox, area, category_id (1-based class index), score}): specks dropped,
@@ -181,7 +195,7 @@ def add_predictions(coco, filename: str, width: int, height: int, detections: Li
 def predict_frames(project: str, model_dir: str, frames: Optional[Iterable[str]] = None,
                    confidence: float = 0.25, max_det: int = 100, device: str = "auto",
                    log: Callable[[str], None] = print,
-                   should_stop: Optional[Callable[[], bool]] = None) -> Dict:
+                   should_stop: Optional[Callable[[], bool]] = None, preview=None) -> Dict:
     """Predict a project's unreviewed frames (``frames``: names in its
     training_frames/, default all) and save the predictions into its
     annotations.json (backed up first). Returns counts."""
@@ -207,6 +221,8 @@ def predict_frames(project: str, model_dir: str, frames: Optional[Iterable[str]]
         out["problem"] = "no categories"
         return out
     engine = load_engine(model_dir, device)
+    from ..live_preview import NoPreview
+    pv = preview if preview is not None else NoPreview()
     log(f"[predict] {os.path.basename(os.path.normpath(model_dir))}: {len(todo)} unreviewed frame(s), "
         f"confidence >= {confidence:.2f}")
     found = {}
@@ -223,6 +239,11 @@ def predict_frames(project: str, model_dir: str, frames: Optional[Iterable[str]]
             continue
         dets = frame_detections(engine, cv2.cvtColor(img, cv2.COLOR_BGR2RGB), confidence, max_det)
         found[name] = (img.shape[1], img.shape[0], dets)
+        if pv.due():
+            pv.show(outlined(img, dets))
+            pv.status(name, [f"{len(dets)} animal(s) found on this frame",
+                             f"{sum(len(v[2]) for v in found.values())} on {len(found)} frames"])
+        pv.progress(i + 1, len(todo), "frames")
         if (i + 1) % 25 == 0:
             log(f"[predict] {i + 1}/{len(todo)}")
     # Labels made meanwhile (an open window saves on every action) stay, and win over predictions.

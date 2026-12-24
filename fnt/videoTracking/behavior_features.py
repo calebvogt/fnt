@@ -627,9 +627,9 @@ def write_track_store(path: str, video: str, fps: float, shape, frames, tracks, 
 
 def run_window(video: str, start_frame: int, n_frames: int, out_dir: str,
                detector: Detector, model_name: str = "", crop_size: int = 0,
-               progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, str]:
+               progress: Optional[Callable[[int, int], None]] = None, preview=None) -> Dict[str, str]:
     """Detect, track, measure and propose bouts for frames ``start_frame`` onward.
-    Returns the paths written."""
+    Returns the paths written. ``preview``: a fnt.live_preview window shown the masks."""
     os.makedirs(out_dir, exist_ok=True)
     cap = cv2.VideoCapture(video)
     fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
@@ -644,7 +644,17 @@ def run_window(video: str, start_frame: int, n_frames: int, out_dir: str,
             break
         shape = img.shape[:2]
         frames.append(fi)
-        dets.append([d for d in (_as_det(m, s) for m, s in detector(img)) if d is not None])
+        masks = list(detector(img))
+        dets.append([d for d in (_as_det(m, s) for m, s in masks) if d is not None])
+        if preview is not None and preview.due():
+            pic = img.copy()
+            for m, _s in masks:
+                m = np.ascontiguousarray(np.asarray(m) > 0).astype(np.uint8)
+                if m.shape == pic.shape[:2]:
+                    cv2.drawContours(pic, cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0], -1,
+                                     (233, 180, 86), 3)
+            preview.show(pic)
+            preview.status(f"Frame {fi} of {os.path.basename(video)}", [f"{len(dets[-1])} animal(s) on this frame"])
         if progress:
             progress(i + 1, end - start_frame)
     cap.release()

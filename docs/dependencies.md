@@ -17,7 +17,7 @@ package has one.
 | SciPy | | filtering, smoothing, signal processing, assignment | Virtanen et al. 2020, [10.1038/s41592-019-0686-2](https://doi.org/10.1038/s41592-019-0686-2) |
 | Matplotlib | | figures and quality-control plots | Hunter 2007, [10.1109/MCSE.2007.55](https://doi.org/10.1109/MCSE.2007.55) |
 | pytz | | time zones | |
-| PyQt5 | | the graphical interface | Riverbank Computing |
+| PyQt5 | not 5.15.12 | the graphical interface (5.15.12, of 2026-12-22, crashes or hangs at start) | Riverbank Computing |
 | pyqtgraph | | fast live plots (UWB preview, MAD, ABMA, fiber photometry) | |
 | PyOpenGL | | ABMA's 3D arena view | |
 | h5py | | HDF5 files (Mask Tracker masks, MAD data) | |

@@ -3253,9 +3253,9 @@ class RunInferenceDialog(QDialog):
             "Off (default): a re-run keeps hand-labels and Accepted/Rejected\n"
             "calls, and the model won't re-detect over them — only pending\n"
             "predictions are regenerated.\n"
-            "On: ignore every prior decision and re-detect everywhere (pending,\n"
-            "Accepted and Rejected are all discarded); hand-label rows are kept\n"
-            "as data but the model may predict over them too."
+            "On: detect everywhere, also where you have already decided. Your\n"
+            "labels and decisions stay; new pending detections can lie on top\n"
+            "of them, and count twice until you reject them."
         )
         vbox.addWidget(self.chk_redetect)
 
@@ -7271,6 +7271,19 @@ class MADMainWindow(QMainWindow):
             "padding: 4px 8px;")
         self.lbl_queue_rules.hide()
         right_layout.addWidget(self.lbl_queue_rules)
+        # Stays until a write to that file works (see _show_unsaved).
+        self.lbl_unsaved = QLabel("")
+        self.lbl_unsaved.setWordWrap(True)
+        self.lbl_unsaved.setMinimumWidth(1)
+        self.lbl_unsaved.setStyleSheet(
+            "background: #7f1d1d; color: #ffffff; font-size: 13px; padding: 4px 8px;")
+        self.lbl_unsaved.linkActivated.connect(self._hide_unsaved)
+        self.lbl_unsaved.hide()
+        right_layout.addWidget(self.lbl_unsaved)
+        self._unsaved_timer = QTimer(self)
+        self._unsaved_timer.setInterval(1000)
+        self._unsaved_timer.timeout.connect(self._show_unsaved)
+        self._unsaved_timer.start()
         right_layout.addWidget(self.spectrogram, 1)
 
         # The live training graph lives in its own floating window
@@ -8578,10 +8591,9 @@ class MADMainWindow(QMainWindow):
             "<b>Off (default):</b> a re-run keeps your work — hand-labels and "
             "Accepted/Rejected calls are preserved and the model won't re-detect "
             "over them; only pending predictions are regenerated.<br>"
-            "<b>On:</b> ignore every prior decision and re-detect everywhere. "
-            "Pending, Accepted and Rejected predictions are all discarded and "
-            "regenerated; hand-label rows are still kept as data, but the model "
-            "is allowed to predict over them too.")
+            "<b>On:</b> detect everywhere, also where you have already decided. "
+            "Your labels and decisions stay; new pending detections can lie on "
+            "top of them, and count twice until you reject them.")
         ibody.addWidget(self.chk_infer_redetect)
 
         # Single context-aware action button: "Run Inference" with an existing
@@ -14518,8 +14530,8 @@ class MADMainWindow(QMainWindow):
         redetect = bool(getattr(self, 'chk_infer_redetect', None)
                         and self.chk_infer_redetect.isChecked())
         if redetect:
-            # 'Re-detect from scratch' discards Accepted and Rejected too, so
-            # any file with predictions is at risk, not just unreviewed ones.
+            # 'Re-detect from scratch' puts new detections on decided calls, so
+            # it concerns any file with predictions, not just unreviewed ones.
             existing = [w for w in wavs if self._file_has_predictions(w)]
             return not existing or self._confirm_redetect(wavs, existing)
 
@@ -15134,6 +15146,8 @@ class MADMainWindow(QMainWindow):
         make(QKeySequence.Undo, self._undo_review_action)
         make(Qt.Key_Return, self._confirm_pending)
         make(Qt.Key_Enter, self._confirm_pending)
+        make("Shift+Return", self._confirm_pending)     # asks for the class, with one class too
+        make("Shift+Enter", self._confirm_pending)
         make(Qt.Key_Escape, self._clear_pending)
         make(Qt.Key_Space, self._shortcut_toggle_playback)
         make("Shift+Space", self._shortcut_toggle_het_playback)
@@ -15154,6 +15168,22 @@ class MADMainWindow(QMainWindow):
         make("=", self._shortcut_speed_up)
         make("-", self._shortcut_speed_down)
         make("Q", self._quick_inference_current_file)
+        make("C", self._shortcut_next_pending_file)
+        make("X", self._shortcut_prev_file)
+
+    def _shortcut_next_pending_file(self):
+        """C: the next recording that has something to review (in a call queue, its next one)."""
+        if self._focus_is_edit():
+            return
+        if getattr(self, '_call_queue', None):
+            self._next_file()
+        else:
+            self._advance_to_next_pending_file()
+
+    def _shortcut_prev_file(self):
+        """X: back to the recording before."""
+        if not self._focus_is_edit():
+            self._prev_file()
 
     def _shortcut_pred_prev(self):
         if not self._focus_is_edit():
@@ -18827,7 +18857,10 @@ class MADMainWindow(QMainWindow):
             last = self._session_last_class or classes[0]
         if last not in classes:
             classes = [last] + classes
-        name = self._ask_class_for_confirm(len(comps), classes, last)
+        # One class: nothing to ask. Shift+Enter asks, which is also how a second class is made.
+        shift = bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)
+        name = (classes[0] if len(classes) == 1 and not shift
+                else self._ask_class_for_confirm(len(comps), classes, last))
         if not name:
             return
         if self._project is not None:
@@ -20014,6 +20047,26 @@ class MADMainWindow(QMainWindow):
                 pass
         self._refresh_annotation_list()
         sg.update()
+
+    def _show_unsaved(self):
+        """The red line above the spectrogram: which files a decision could not be saved to. It
+        goes when a write to the file works, not after a few seconds like the status bar."""
+        from fnt.usv.usv_detector.fnt_mask_store import UNSAVED
+        left = {p: n for p, n in dict(UNSAVED).items() if p}
+        if not left:
+            if not self.lbl_unsaved.isHidden():
+                self.lbl_unsaved.hide()
+            return
+        self.lbl_unsaved.setText(
+            "NOT SAVED: " + ", ".join(f"{os.path.basename(p)} ({n})" for p, n in left.items())
+            + ". If another program has the file open, close it; then make the change again. "
+            "<a href='hide' style='color: #ffffff'>Hide</a>")
+        self.lbl_unsaved.show()
+
+    def _hide_unsaved(self, _link=""):
+        from fnt.usv.usv_detector.fnt_mask_store import UNSAVED
+        UNSAVED.clear()
+        self.lbl_unsaved.hide()
 
     def _on_store_write_failed(self, op: str, path: str, exc: Exception):
         """A write to the label store failed. Say so, loudly.
@@ -22066,7 +22119,10 @@ class MADMainWindow(QMainWindow):
             self.status_bar.showMessage(
                 "No trained model selected — train or load a model first")
             return
-        self._log_model_info_for_q(model, threshold=0.5, min_blob=8)
+        # The Run Inference panel's settings, so the view shows what a full run would.
+        threshold = self.spin_infer_threshold.value()
+        min_blob = self.spin_infer_min_blob.value()
+        self._log_model_info_for_q(model, threshold=threshold, min_blob=min_blob)
         wav_path = self._active_wav_path()
         if wav_path is None or not self._file_ready():
             return
@@ -22101,6 +22157,8 @@ class MADMainWindow(QMainWindow):
             view_start=v_start,
             view_end=v_end,
             spec_params=sp,
+            threshold=threshold,
+            min_blob_pixels=min_blob,
             parent=self,
         )
 
@@ -22120,7 +22178,8 @@ class MADMainWindow(QMainWindow):
                           "meanwhile, so its result was dropped")
                 return
             self._apply_view_inference_results(
-                rows, vs, ve, prob, frame_off, model_name=label)
+                rows, vs, ve, prob, frame_off, model_name=label,
+                threshold=threshold, min_blob=min_blob)
 
         def on_error(msg):
             sg._infer_loading = False
@@ -22137,7 +22196,7 @@ class MADMainWindow(QMainWindow):
 
     def _apply_view_inference_results(self, rows, view_start, view_end,
                                       prob_mask=None, frame_offset=0,
-                                      model_name=None):
+                                      model_name=None, threshold=0.5, min_blob=8):
         """Turn view-inference blob rows into prediction annotations with
         pixel-level masks extracted from the probability map."""
         sg = self.spectrogram
@@ -22145,7 +22204,6 @@ class MADMainWindow(QMainWindow):
         hop = sp['nperseg'] - sp['noverlap']
         dt = hop / float(self.sample_rate)
         df = (self.sample_rate / 2.0) / (sp['nfft'] // 2)
-        threshold = 0.5
         wav_path = (self._active_wav_path() or
                     self.audio_files[self.current_file_idx])
         wav_name = os.path.basename(wav_path)
@@ -22232,7 +22290,7 @@ class MADMainWindow(QMainWindow):
                               'score': r.get('score'),
                               'class': sg.annotations[-1]['category'],
                               'model_name': model_name,
-                              'threshold': threshold, 'min_blob_pixels': 8})
+                              'threshold': threshold, 'min_blob_pixels': min_blob})
             next_id += 1
             n_added += 1
 
@@ -22418,8 +22476,8 @@ class MADMainWindow(QMainWindow):
         return run or stem
 
     def _confirm_redetect(self, wav_paths, existing) -> bool:
-        """The destructive branch: 'Re-detect from scratch' discards every
-        prediction on these files, Accepted and Rejected included.
+        """'Re-detect from scratch' replaces the pending detections of these files and
+        detects over what has been decided too. Labels and decisions stay in the .mad.
 
         No resume question is asked alongside it — redoing everything is the
         whole point of the tick-box, so "already analyzed" is not a reason to
@@ -22433,14 +22491,13 @@ class MADMainWindow(QMainWindow):
             f"'Re-detect from scratch' is on. {len(existing):,} of "
             f"{len(wav_paths):,} file(s) carry predictions from a previous "
             f"run:\n\n{shown}{more}\n\n"
-            "This will discard ALL of those predictions — including every "
-            "Accepted and Rejected decision — and re-detect everywhere.\n"
-            "Your painted / SAM labels are kept as data, but the model is "
-            "allowed to predict over them too.\n\n"
+            "Their pending detections are replaced, and the model detects "
+            "everywhere, also over calls you have accepted, rejected or drawn. "
+            "Those stay, so such a call counts twice until you reject the new "
+            "detection on it.\n\n"
             "Continue?",
             QMessageBox.Yes | QMessageBox.No,
-            # A destructive default one keystroke away is how a morning of
-            # review disappears.
+            # Hundreds of duplicates to clear are not to be one Enter away.
             QMessageBox.No,
         )
         return reply == QMessageBox.Yes

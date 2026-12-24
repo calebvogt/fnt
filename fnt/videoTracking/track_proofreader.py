@@ -754,7 +754,8 @@ class TrackProofreaderDialog(QDialog):
                 shutil.copy2(csv_path, backup)
 
             categories = self._load_categories()
-            df = trajectories_dataframe(self.reader, self._ids, categories)
+            df = trajectories_dataframe(self.reader, self._ids, categories,
+                                        held_from=backup if os.path.exists(backup) else csv_path)
             df.to_csv(csv_path, index=False)
             remap_behavior(self.output_dir, self.reader.frame, self.reader.object_id, self._ids)
             self.reader.write_object_ids(self._ids)

@@ -103,6 +103,21 @@ def test_keys_record_decisions_and_save_each_time():
         win.close()
 
 
+def test_z_takes_back_the_last_decision():
+    with tempfile.TemporaryDirectory() as tmp:
+        bouts = make_session(tmp)
+        win = br.BehaviorReviewWindow(bouts)
+        press(win, Qt.Key_A)
+        press(win, Qt.Key_R)
+        assert len(read_review(bouts)) == 2 and win.idx == 2
+        press(win, Qt.Key_Z)
+        assert len(read_review(bouts)) == 1 and win.idx == 1
+        press(win, Qt.Key_Z)
+        press(win, Qt.Key_Z)                      # nothing left: nothing happens
+        assert not read_review(bouts) and win.idx == 0
+        win.close()
+
+
 def test_a_reopened_session_resumes_at_the_first_unreviewed_bout():
     with tempfile.TemporaryDirectory() as tmp:
         bouts = make_session(tmp)

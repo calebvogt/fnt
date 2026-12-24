@@ -17,6 +17,7 @@ Runs under pytest, or directly.
 import csv
 import json
 import os
+import shutil
 import tempfile
 import time
 
@@ -396,12 +397,17 @@ def test_labelled_calls_are_measured_from_the_audio_with_their_images(monkeypatc
 def test_labelled_calls_without_the_audio_keep_their_rows():
     root = tempfile.mkdtemp(prefix="mad_export_lab_")
     wav, h5, _ = _labelled_recording(os.path.join(root, TRIAL))
-    os.remove(wav)                                   # moved: the .mad still says enough
+    shutil.move(wav, wav + ".away")                  # the .mad still says enough
     out = os.path.join(root, "out")
     rep, _ = _export(root, out, detections=False, labels=True, harmonics=True)
     assert rep["labels_no_audio"] == 1 and rep["label_rows"] == 3
     _, rows = _table(os.path.join(out, mx.LABELS_CSV))
     assert all(r["peak_freq_hz"] == "" and r["f_mean_khz"] != "" for r in rows)
+    # the drive is back: measured again, though the .mad has not changed
+    shutil.move(wav + ".away", wav)
+    rep, _ = _export(root, out, detections=False, labels=True, harmonics=True)
+    assert rep["labels_reused"] == 0
+    assert all(r["peak_freq_hz"] != "" for r in _table(os.path.join(out, mx.LABELS_CSV))[1])
 
 
 def test_labels_still_export_when_no_recording_was_analysed():

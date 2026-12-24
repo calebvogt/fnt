@@ -79,6 +79,31 @@ def test_export_and_export_again(tmp_path):
     assert not [f for f in os.listdir(csvs) if f.endswith(".partial")]
 
 
+def test_skip_is_refused_when_the_settings_have_changed(tmp_path):
+    db = database(str(tmp_path))
+    folder = settings(db)
+    assert export(db)[0] == 0
+    assert export(db, "--if-exists", "skip")[0] == 0                   # the same settings
+    cfg = json.load(open(cli.own_config(db)))
+    cfg["smoothing_method"], cfg["rolling_window"] = "Rolling Average", 10
+    json.dump(U.live_config(json.load(open(cli.own_config(db))), {k: v for k, v in cfg.items() if k != "passes"}),
+              open(cli.own_config(db), "w"))                           # changed in the window, not exported
+    before = os.path.getmtime(os.path.join(folder, "csvs", "T900_smoothed.csv"))
+    code, said = export(db, "--if-exists", "skip")
+    assert code == 1 and "other settings" in said and "smoothing_method" in said
+    assert os.path.getmtime(os.path.join(folder, "csvs", "T900_smoothed.csv")) == before
+    assert export(db)[0] == 0                                          # Overwrite is the way
+
+
+def test_a_new_folder_is_one_folder_for_every_pass():
+    W, D = U.UWBQuickVisualizationWindow, U.ExportConflictDialog
+    it = {"path": "x/T1.sqlite", "conflict_choice": D.NEW_FOLDER}
+    first = W._job_output_dir(it)
+    assert "T1_FNT_analysis_20" in first and W._job_output_dir(it) == first
+    assert [W._phase_conflict_choice(None, it, p) for p in ("data", "plots", "animation")] == [D.OVERWRITE] * 3
+    assert W._job_output_dir({"path": "x/T1.sqlite", "conflict_choice": D.SKIP}) is None
+
+
 def test_what_cannot_start_is_said(tmp_path):
     db = database(str(tmp_path))
     code, said = export(db)

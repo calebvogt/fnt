@@ -62,7 +62,8 @@ intermediate.
 
 ## Storage layout (and the big performance decision)
 
-The **CSV is canonical** for tabular output. Pixel data lives in HDF5 siblings.
+Each recording's `<wav>_FNT.mad` (HDF5) is the record: masks, detections, decisions,
+harmonics. A CSV is an export of it, written when you ask.
 
 Per recording `<wav>`:
 
@@ -70,7 +71,7 @@ Per recording `<wav>`:
   file: hand-labels **and** model predictions, one row each. The first 16 columns
   mirror CAD's `_FNT_CAD_detections.csv` (so the two tools are cross-readable);
   the rest are MAD's richer per-call quantification. CAD's harmonic columns and
-  `dsp_params_json` are omitted (MAD has no harmonic linker and trains a model).
+  `dsp_params_json` are omitted; MAD's own harmonic links are in `harmonic_n` (`mad_harmonics.py`).
 
   Every metric is computed by **one shared function** (`compute_call_metrics`)
   for both predictions (over the blob) and hand-labels (over the painted mask),
@@ -172,7 +173,7 @@ Per recording `<wav>`:
   **Provenance** (predictions only; blank for hand-labels)
   - `model_name` — checkpoint that produced the prediction.
   - `threshold`, `min_blob_pixels` — the inference settings used.
-- `<wav>_FNT_masks.h5` — pixel data:
+- `<wav>_FNT.mad` (`<wav>_FNT_masks.h5` before mid-2026) — pixel data:
   - `/calls/<id>` — confirmed (human-labeled) call mask crops. Joined to the CSV
     by `call_id`.
   - `/pred_calls/<blob_id>` — **predicted call mask crops** (small,
@@ -356,7 +357,7 @@ paths stream to the worker.
   JSON line per file, flushed immediately. A crash at file 2,800 of 3,000 leaves
   a manifest valid up to 2,799; a torn final line is skipped on read.
 - **Provenance skipping** asks whether a recording already carries detections
-  from *this* model at *these* settings. That lives in the recording's own CSV
+  from *this* model at *these* settings. That lives in the recording's own `.mad`
   (`model_name`, `threshold`, `min_blob_pixels`), so it survives losing the
   manifest and works across runs when two folders overlap.
 
@@ -484,7 +485,7 @@ the model finds and it learns to stop.
 
 ## Knowing when a model is ready
 
-### The train/val split holds out whole recordings
+### What the train/val split holds out
 
 Validation is only a measurement if the model has never seen the data. A
 segmentation pipeline makes that easy to get wrong: one long call is sliced into
@@ -495,7 +496,9 @@ spanning 3 tiles), a tile-level shuffle left **100%** of validation tiles coming
 from a recording the model trained on and **55%** from a call it had already
 seen other tiles of. Validation Dice then measures memorization.
 
-MAD splits by **group**, strongest level the labels support:
+MAD splits by **group**, never by tile when it can help it. The default is `call`, so that new
+corrections are trained on; its score is optimistic. `--split-mode file` (*By recording*) gives the
+honest one, and `auto` takes the strongest level the labels support:
 
 | Level | What's held out | When it's used |
 |---|---|---|
@@ -670,9 +673,9 @@ of sync.
 - **Min blob pixels** (default `8`) — drop detections smaller than this; filters
   noise specks. Raise to suppress pinpoint false positives; lower to catch very
   short calls.
-- **Preserve user-painted labels** — inference zeroes the probability in time
-  columns you've already labeled, so predictions never overwrite confirmed
-  calls.
+- **Preserve user-painted labels** — inference zeroes the probability on the
+  pixels you have labeled and 3 around them, so predictions never overwrite
+  confirmed calls. A different call at the same moment is still found.
 - **Device** — `auto` picks CUDA (NVIDIA) / MPS (Apple Silicon) if available,
   else CPU.
 

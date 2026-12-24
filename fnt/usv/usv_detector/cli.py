@@ -16,6 +16,7 @@ underlying pipeline, so ``mad --help`` stays fast.
 from __future__ import annotations
 
 import argparse
+import errno
 import glob
 import os
 import sys
@@ -45,8 +46,12 @@ def _expand_inputs(inputs: List[str], recursive: bool = True) -> List[str]:
     Folders are walked recursively by default — 24/7 multi-mic sets are nested
     (experiment / mic / day), so a flat scan finds nothing at the level a user
     naturally points at. Pass ``recursive=False`` for the old flat behavior.
+
+    A file, folder or pattern that matches nothing is an error (FileNotFoundError,
+    exit code 2): one mistyped folder among several used to be left out silently.
     """
     out: List[str] = []
+    missing = []
     seen = set()
     for item in inputs:
         if os.path.isdir(item):
@@ -59,12 +64,25 @@ def _expand_inputs(inputs: List[str], recursive: bool = True) -> List[str]:
             paths = [item]
         else:
             paths = sorted(glob.glob(item))  # allow shell-style globs
+            if not paths:
+                missing.append(item)
         for p in paths:
             ap = os.path.abspath(p)
             if ap not in seen:
                 seen.add(ap)
                 out.append(p)
+    if missing:
+        raise FileNotFoundError(errno.ENOENT, "not found", ", ".join(missing))
     return out
+
+
+def _model_file(path: str) -> str:
+    """A model given as its folder or its weights.pt. FileNotFoundError if neither is there."""
+    if os.path.isdir(path):
+        path = os.path.join(path, 'weights.pt')
+    if not os.path.isfile(path):
+        raise FileNotFoundError(errno.ENOENT, "not found", path)
+    return path
 
 
 def _add_sampling_args(p: argparse.ArgumentParser) -> None:
@@ -174,8 +192,7 @@ def _print_ridge_fill(r: dict) -> None:
 def _cmd_analyze(args: argparse.Namespace) -> int:
     from .mad_inference import MADInferenceConfig, run_inference_on_files
 
-    if os.path.isdir(args.model):
-        args.model = os.path.join(args.model, 'weights.pt')
+    args.model = _model_file(args.model)
     wavs = _expand_inputs(args.input) if args.input else []
     if args.project:
         from .mad_project import MADProjectConfig
@@ -620,7 +637,7 @@ def _cmd_embeddings(args: argparse.Namespace) -> int:
     if not wavs:
         print("No .wav files found in the given input(s).", file=sys.stderr, flush=True)
         return 2
-    cfg = MADInferenceConfig(model_path=args.model, device=args.device)
+    cfg = MADInferenceConfig(model_path=_model_file(args.model), device=args.device)
     model, ckpt, device = load_model(cfg.model_path, cfg.device)
     print(f"Embedding detections from {len(wavs)} file(s) on {device}", flush=True)
 
@@ -637,7 +654,7 @@ def _cmd_embeddings(args: argparse.Namespace) -> int:
 
     n = write_embeddings_npz(args.out, results)
     print(f"Wrote {n} embedding(s) → {args.out}", flush=True)
-    return 0
+    return 1 if len(results) < len(wavs) else 0
 
 
 # ----------------------------------------------------------------------
@@ -1010,7 +1027,10 @@ def _cmd_add_specs(args) -> int:
     from .mad_inference import backfill_pred_specs
     wavs = [w for w in _expand_inputs(args.input)
             if has_pred_masks(masks_sibling_path(w))]
-    n_files = n_crops = 0
+    if not wavs:
+        print("No recording with stored detections in the given input(s).", file=sys.stderr, flush=True)
+        return 2
+    n_files = n_crops = failed = 0
     for i, w in enumerate(wavs, 1):
         try:
             k = backfill_pred_specs(w, db_min=args.db_min, db_max=args.db_max,
@@ -1019,13 +1039,15 @@ def _cmd_add_specs(args) -> int:
         except Exception as e:
             print(f"[{i}/{len(wavs)}] {os.path.basename(w)}: failed ({e})",
                   flush=True)
+            failed += 1
             continue
         n_files += bool(k)
         n_crops += k
         print(f"[{i}/{len(wavs)}] {os.path.basename(w)}: {k} detection(s)",
               flush=True)
-    print(f"added spectrograms to {n_crops} detection(s) in {n_files} file(s)")
-    return 0
+    print(f"added spectrograms to {n_crops} detection(s) in {n_files} file(s)"
+          + (f"; {failed} FAILED" if failed else ""))
+    return 1 if failed else 0
 
 
 def _cmd_add_ridge(args) -> int:
@@ -1042,8 +1064,7 @@ def _cmd_add_ridge(args) -> int:
     if args.model:
         from .mad_inference import MADInferenceConfig, _spec_params
         import torch
-        path = (os.path.join(args.model, 'weights.pt') if os.path.isdir(args.model)
-                else args.model)
+        path = _model_file(args.model)
         ckpt = torch.load(path, map_location='cpu', weights_only=False)
         _, _, _, args.db_min, args.db_max, args.db_norm = _spec_params(
             MADInferenceConfig(model_path=path), ckpt)
@@ -1053,7 +1074,10 @@ def _cmd_add_ridge(args) -> int:
               and p.lower().endswith(('.h5', '.mad'))]
     wavs = [w for w in _expand_inputs([p for p in args.input if p not in stores])
             if os.path.isfile(masks_sibling_path(w))]
-    n_files = n_calls = n_labels = 0
+    if not (wavs or stores):
+        print("No analysed recording in the given input(s).", file=sys.stderr, flush=True)
+        return 2
+    n_files = n_calls = n_labels = failed = 0
     for i, w in enumerate(wavs, 1):
         h5 = masks_sibling_path(w)
         k = e = 0
@@ -1075,6 +1099,7 @@ def _cmd_add_ridge(args) -> int:
                     mark_ridges_complete(h5)
         except Exception as ex:
             print(f"[{i}/{len(wavs)}] {os.path.basename(w)}: failed ({ex})", flush=True)
+            failed += 1
             continue
         n_files += bool(k or e)
         n_calls += k
@@ -1087,14 +1112,15 @@ def _cmd_add_ridge(args) -> int:
             e = add_example_ridges(s, overwrite=args.overwrite)
         except Exception as ex:
             print(f"{os.path.basename(s)}: failed ({ex})", flush=True)
+            failed += 1
             continue
         n_files += bool(k or e)
         n_calls += k
         n_labels += e
         print(f"{os.path.basename(s)}: {k} detection(s), {e} label(s)", flush=True)
     print(f"added ridges to {n_calls} detection(s) and {n_labels} label(s) "
-          f"in {n_files} file(s)")
-    return 0
+          f"in {n_files} file(s)" + (f"; {failed} FAILED" if failed else ""))
+    return 1 if failed else 0
 
 
 def _wheel_one(args):
@@ -1136,13 +1162,22 @@ def _cmd_wheel(args) -> int:
     import time
     from .fnt_mask_store import masks_sibling_path
     wavs = []
+    n_new = n_found = 0
     for w in _expand_inputs(args.input):
         h5 = masks_sibling_path(w)
+        n_found += 1
         if not os.path.isfile(h5):
             continue
         if args.settle_minutes and time.time() - os.path.getmtime(h5) < 60 * args.settle_minutes:
+            n_new += 1
             continue
         wavs.append(w)
+    if n_new:
+        print(f"Leaving out {n_new} .mad file(s) written in the last "
+              f"{args.settle_minutes:g} min (--settle-minutes)", flush=True)
+    elif not wavs:
+        print(f"None of {n_found} recording(s) has been analysed.", file=sys.stderr, flush=True)
+        return 2
     jobs = [(w, args.overwrite, args.low_priority, args.model) for w in wavs]
     if args.workers > 1:
         from multiprocessing import Pool
@@ -1155,7 +1190,7 @@ def _cmd_wheel(args) -> int:
         results = pool.imap_unordered(_wheel_one, jobs)
     else:
         pool, results = None, map(_wheel_one, jobs)
-    n_files = n_dets = n_sq = 0
+    n_files = n_dets = n_sq = failed = 0
     try:
         for i, (w, r) in enumerate(results, 1):
             if r['status'] == 'ok':
@@ -1166,21 +1201,32 @@ def _cmd_wheel(args) -> int:
                       f"squeak(s), wheel running {r['running_s']:.0f} s", flush=True)
             elif r['status'] not in ('done', 'other_model'):
                 print(f"[{i}/{len(jobs)}] {os.path.basename(w)}: {r['status']}", flush=True)
+                failed += str(r['status']).startswith('failed')
     finally:
         if pool is not None:
             pool.close()
             pool.join()
-    print(f"flagged {n_sq} of {n_dets} detection(s) as wheel squeaks in {n_files} file(s)")
-    return 0
+    print(f"flagged {n_sq} of {n_dets} detection(s) as wheel squeaks in {n_files} file(s)"
+          + (f"; {failed} FAILED" if failed else ""))
+    return 1 if failed else 0
 
 
 def _cmd_excerpts(args) -> int:
     """Build an excerpt session (mad_excerpts.build_session)."""
     import pandas as pd
     from .mad_excerpts import ExcerptPlan, build_session
-    det = pd.read_csv(args.detections)
+    try:
+        det = pd.read_csv(args.detections)
+    except ValueError as e:           # empty, or not a table
+        print(f"error: {args.detections} is not a table: {e}", file=sys.stderr, flush=True)
+        return 2
     if args.query:
-        det = det.query(args.query)
+        try:
+            det = det.query(args.query)
+        except Exception as e:        # a wrong column, or not an expression
+            print(f"error: --query {args.query!r}: {e}\ncolumns: {', '.join(map(str, det.columns))}",
+                  file=sys.stderr, flush=True)
+            return 2
     plan = ExcerptPlan(group_col=args.group_col, n_random=args.n_random,
                        n_gap=args.n_gap, window_s=args.window_s,
                        gap_ms=tuple(args.gap_ms), max_df_khz=args.max_df_khz,

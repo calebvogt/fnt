@@ -97,7 +97,7 @@ fnt uwb export T001.sqlite T002.sqlite
 fnt uwb export T003.sqlite --settings T001_FNT_analysis/fnt_config.json
 ```
 
-Exports each database with the settings saved beside it, as the queue does: one after another, each in its own process and window (`--live-preview off`: no window). `--settings` takes how to analyse (filters, smoothing, which files) from another trial; tags, identities, arena and regions still come from the database's own file. Open a new database once in the window to set those. `--if-exists skip` or `new-folder` leaves existing files alone.
+Exports each database with the settings saved beside it, as the queue does: one after another, each in its own process and window (`--live-preview off`: no window). `--settings` takes how to analyse (filters, smoothing, which files) from another trial; tags, identities, arena and regions still come from the database's own file. Open a new database once in the window to set those. `--if-exists skip` or `new-folder` leaves existing files alone. Skip is refused when the settings differ from those the existing files were made with (it says which): the folder would hold two exports.
 
 !!! tip "Positions for analysis"
     Use `smoothed_x` and `smoothed_y` from `<db>_smoothed.csv`, at 1 Hz or finer. Tag read rates can differ several-fold between animals, so time spent anywhere is a sum of per-fix durations, never a count of fixes.

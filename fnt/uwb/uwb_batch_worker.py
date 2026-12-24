@@ -148,6 +148,7 @@ def _run(job_path):
             cb.setChecked(True)
 
     win._batch_conflict_choice = job.get("conflict_choice", ExportConflictDialog.OVERWRITE)
+    win._batch_output_dir = job.get("output_dir")
     win._batch_temp_frames_dir = job.get("temp_frames_dir")
     # Animation pass of a two-phase batch: render from the smoothed CSV the data
     # pass already wrote instead of re-smoothing every tag from the database.

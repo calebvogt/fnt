@@ -406,6 +406,7 @@ class AnnotationPreviewWidget(QWidget):
         # False keeps them pending. And whether the tool stays on after a save.
         self.before_finish = None
         self.keep_tool_after_save = False
+        self._keep_tool_once = False                   # Space: saves and stays on the tool
         self.setMouseTracking(True)
 
         self._image_rgb: Optional[np.ndarray] = None
@@ -1399,10 +1400,33 @@ class AnnotationPreviewWidget(QWidget):
             self._drag_obj_idx = None
             self._drag_pt_idx = None
 
+    def _save_pending_before_leaving(self) -> bool:
+        """Space with masks pending saves them first; the tool stays on. False: they could
+        not be saved (SAM still working, no class picked), so stay on this frame."""
+        if not (self.drawing_mode in self.OBJECT_TOOLS and self._drawing_active and self.has_ai_pending()
+                and self._editing_obj_idx is None):
+            return True
+        if self.before_finish is not None and not self.before_finish():
+            return False
+        self._keep_tool_once = True
+        try:
+            self._finish_annotation()
+        finally:
+            self._keep_tool_once = False
+        return True
+
+    #: The left hand's spare keys for tools and steps that sit under the right.
+    LEFT_HAND = {Qt.Key_Q: Qt.Key_M, Qt.Key_W: Qt.Key_P, Qt.Key_C: Qt.Key_N, Qt.Key_Z: Qt.Key_B}
+
     def keyPressEvent(self, event: QKeyEvent):
         if not self.annotation_keys_enabled:
             super().keyPressEvent(event)
             return
+        if event.key() in self.LEFT_HAND:
+            if event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+                super().keyPressEvent(event)
+                return
+            event = QKeyEvent(event.type(), self.LEFT_HAND[event.key()], event.modifiers())
         if event.key() in (Qt.Key_Return, Qt.Key_Enter):
             if self._editing_obj_idx is not None:
                 idx = self._editing_obj_idx
@@ -1432,6 +1456,8 @@ class AnnotationPreviewWidget(QWidget):
         elif event.key() == Qt.Key_Space:
             # Enter walks the queue (next unlabeled frame); Space walks the
             # timeline of the current source video, tick to tick.
+            if not self._save_pending_before_leaving():
+                return
             backwards = bool(event.modifiers() & Qt.ShiftModifier)
             self.timeline_advance_requested.emit(-1 if backwards else 1)
         elif event.key() == Qt.Key_A and not self._drawing_active:
@@ -1499,7 +1525,7 @@ class AnnotationPreviewWidget(QWidget):
                 self._drawing_accepted = True
                 self.annotation_accepted.emit()       # the window saves it
             self._clear_drawing()
-            if not self.keep_tool_after_save:
+            if not (self.keep_tool_after_save or self._keep_tool_once):
                 self.drawing_mode = "navigate"        # Enter turns the tool off
                 self.mode_changed.emit("Navigate")
 
@@ -3821,7 +3847,9 @@ class MaskTrackerWindow(QMainWindow):
     _LABELING_KEYS = (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter, Qt.Key_N,
                       Qt.Key_B, Qt.Key_E, Qt.Key_M, Qt.Key_U, Qt.Key_S, Qt.Key_A,
                       Qt.Key_P, Qt.Key_X, Qt.Key_R, Qt.Key_D, Qt.Key_Delete,
-                      Qt.Key_V, Qt.Key_F, Qt.Key_L, Qt.Key_Escape)
+                      Qt.Key_V, Qt.Key_F, Qt.Key_L, Qt.Key_Escape,
+                      Qt.Key_Q, Qt.Key_W, Qt.Key_C, Qt.Key_Z,
+                      *range(Qt.Key_0, Qt.Key_9 + 1))
 
     def eventFilter(self, obj, event):
         """Send the labeling keys to the preview from anywhere in this window.
@@ -3835,6 +3863,7 @@ class MaskTrackerWindow(QMainWindow):
         if (event.type() == event.KeyPress and isinstance(obj, QWidget)
                 and obj is not self.preview and obj.window() is self
                 and event.key() in self._LABELING_KEYS
+                and not event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
                 and self.tab_widget.currentIndex() == 0
                 and self.preview.annotation_keys_enabled
                 and not isinstance(obj, (QLineEdit, QAbstractSpinBox, QTextEdit))
@@ -4155,6 +4184,14 @@ class MaskTrackerWindow(QMainWindow):
         self.preview.edit_cancelled.connect(self._on_edit_cancelled)
         self.preview.category_hotkey.connect(self._on_category_hotkey)
         self.preview.reassign_annotation_requested.connect(self._on_reassign_annotation)
+        self.lbl_video_mode = QLabel(
+            "Source video, not a training frame: press E to add this frame to the queue, then label it.")
+        self.lbl_video_mode.setWordWrap(True)
+        self.lbl_video_mode.setMinimumWidth(1)
+        self.lbl_video_mode.setStyleSheet(
+            "background: #4a3b00; color: #ffe9a8; font-size: 12px; padding: 4px 8px;")
+        self.lbl_video_mode.hide()
+        right_layout.addWidget(self.lbl_video_mode)
         right_layout.addWidget(self.preview, 1)
 
         # Tiles for "Several videos at once": in the preview's place while it runs.
@@ -4221,7 +4258,7 @@ class MaskTrackerWindow(QMainWindow):
             "What a click does right now.\n"
             "Navigate: drag pans, scroll zooms.\n"
             "Manual Mask: click places polygon vertices, Enter accepts.\n"
-            "AI-Assisted Mask: double-click adds a SAM point, right-click excludes.\n"
+            "AI-Assisted Mask: a click adds a SAM point, right-click excludes.\n"
             "Editing Mask: drag vertices of one mask; Enter commits, Esc cancels."
         )
         info_layout.addWidget(self.lbl_mode)
@@ -4255,11 +4292,11 @@ class MaskTrackerWindow(QMainWindow):
         self.combo_active_class.setMinimumWidth(90)
         self._tools_class_row.addWidget(self.combo_active_class, 1)
 
-        self.btn_sam_toggle = QPushButton("SAM (M)")
+        self.btn_sam_toggle = QPushButton("SAM (Q)")
         self.btn_sam_toggle.setCheckable(True)
         self.btn_sam_toggle.setChecked(False)
         self.btn_sam_toggle.setToolTip(
-            "SAM2-assisted labeling, as in MAD (shortcut M).\n\n"
+            "SAM2-assisted labeling, as in MAD (shortcut Q or M).\n\n"
             "Click each mouse. A click on or near a pending mouse adds to it\n"
             "(a foot or tail SAM missed); elsewhere it starts a new mouse.\n"
             "Shift+click starts a new mouse even where two touch. Right-click\n"
@@ -4279,13 +4316,13 @@ class MaskTrackerWindow(QMainWindow):
         self.btn_sam_model.clicked.connect(self._choose_sam2_model)
         self._tools_row.addWidget(self.btn_sam_model)
 
-        self.btn_paint = QPushButton("Paint (P)")
+        self.btn_paint = QPushButton("Paint (W)")
         self.btn_paint.setCheckable(True)
         self.btn_paint.setToolTip(
             "Paint pixels into a pending object (left-drag; starts a new object\n"
             "off any object; Ctrl+drag adds a separate piece to the object being\n"
             "edited, e.g. a tail on the far side of a plank). Right-drag erases. Wheel = brush size, Ctrl+wheel\n"
-            "zooms. Enter saves each object as its own mask. Shortcut: P")
+            "zooms. Enter saves each object as its own mask. Shortcut: W or P")
         self.btn_paint.clicked.connect(
             lambda checked: self._set_object_tool("paint" if checked else None))
         self._tools_row.addWidget(self.btn_paint)
@@ -4317,8 +4354,8 @@ class MaskTrackerWindow(QMainWindow):
 
         self.btn_skip_frame = QPushButton("Skip (S)")
         self.btn_skip_frame.setToolTip(
-            "Leave this frame as it is and go to the next frame still to\n"
-            "label (no decision recorded; unsaved SAM objects are dropped).\n"
+            "Leave this frame undecided and go to the next one still to label.\n"
+            "The queue notes it as skipped; unsaved SAM objects are dropped.\n"
             "Past the last one it starts again at the first. Shortcut: S"
         )
         self.btn_skip_frame.clicked.connect(lambda _=False: self._skip_frame())
@@ -4332,7 +4369,7 @@ class MaskTrackerWindow(QMainWindow):
             "image (negative example), Enter skips it, and post-training\n"
             "inference leaves it alone. Marking drops the frame's pending\n"
             "masks; a frame with an accepted mask cannot be marked. Click\n"
-            "again (or N) to unmark."
+            "again (or press E, or Ctrl+Z) to unmark."
         )
         self.btn_empty_frame.clicked.connect(lambda _=False: self._toggle_empty_frame())
         self._queue_review_row.addWidget(self.btn_empty_frame)
@@ -4585,9 +4622,9 @@ class MaskTrackerWindow(QMainWindow):
         info = QLabel(
             "Right-click preview to add Manual Mask or Edit/Delete masks.\n"
             "Manual: click to place vertices, Enter to accept.\n"
-            "SAM (M): click each mouse; a click on or near a pending one adds to\n"
+            "SAM (Q or M): click each mouse; a click on or near a pending one adds to\n"
             "  it (Shift+click = new one), right-click excludes; Enter saves each as\n"
-            "  its own mask. Paint (P) / Eraser (X): drag, wheel = brush size; a\n"
+            "  its own mask. Paint (W or P) / Eraser (X): drag, wheel = brush size; a\n"
             "  stroke away from the mask being edited starts a new one (Shift: always;\n"
             "  Ctrl: a separate piece of the mask being edited, e.g. a tail past a plank).\n"
             "  U undoes a click or stroke; Shift+right-click drops an object.\n"
@@ -4595,8 +4632,9 @@ class MaskTrackerWindow(QMainWindow):
             "  it back (dashed) to reshape; Enter saves and turns the tool off.\n"
             "Left-click + drag to pan. Scroll (or − / + / Fit, bottom right) to zoom. "
             "Enter = next unlabeled frame.\n"
-            "Space = next frame in the queue, via this video's timeline (Shift+Space = back).\n"
-            "N / B = next / back in the queue. E = mark the frame empty (trains as a background).\n"
+            "Space = save what is pending, then the next frame in the queue, via this video's\n"
+            "  timeline (Shift+Space = back).\n"
+            "C / Z (or N / B) = next / back in the queue. E = mark the frame empty (trains as a background).\n"
             "Review: A accepts the bold prediction (click one to pick it), R rejects\n"
             "  it, Shift+A accepts all on the frame. A SAM click on a prediction\n"
             "  replaces it with SAM's mask.\n"
@@ -6605,6 +6643,22 @@ class MaskTrackerWindow(QMainWindow):
         self._frame_confidence: dict = {}
         self._shuffle_mode = False
 
+        show_row = QHBoxLayout()
+        show_row.setSpacing(4)
+        show_row.addWidget(QLabel("Show:"))
+        self.combo_frame_filter = QComboBox()
+        for text, key in (("All frames", ""), ("Still to do", "todo"), ("Predictions to review", "pending"),
+                          ("Partly reviewed", "partly"), ("Skipped", "skipped"), ("Finished", "done")):
+            self.combo_frame_filter.addItem(text, key)
+        self.combo_frame_filter.setToolTip(
+            "Which frames the queue lists; Enter, Space, C and Z then step through those only.\n"
+            "Partly reviewed: some masks accepted, some predictions still waiting. A frame\n"
+            "you finish stays listed until you choose again.\n"
+            "For the model's least sure frames first, click the Conf heading.")
+        self.combo_frame_filter.activated.connect(lambda _=0: self._apply_frame_filter())
+        show_row.addWidget(self.combo_frame_filter, 1)
+        vbox.addLayout(show_row)
+
         self.frame_list = QTreeWidget()
         self.frame_list.setMaximumHeight(320)
         # Shorten names in the middle: the frame number at the end is what
@@ -6614,7 +6668,7 @@ class MaskTrackerWindow(QMainWindow):
         self.frame_list.setHeaderLabels(["Frame", "Annotations", "Conf"])
         self.frame_list.setToolTip(
             "Frames available for labeling and training.\n"
-            "Green name = has accepted masks, yellow = inferred masks awaiting\n"
+            "Blue name = has accepted masks, yellow = inferred masks awaiting\n"
             "review, grey = unlabeled. Conf is the lowest model confidence on\n"
             "the frame — sort by it to find the frames the model struggles with.\n"
             "Italic = no source video linked; still trainable, but Show in\n"
@@ -7747,8 +7801,14 @@ class MaskTrackerWindow(QMainWindow):
                 return vpath, fidx
         return None
 
+    def _sync_video_banner(self):
+        """The line above the preview while a source video, not a queue frame, is shown."""
+        self.lbl_video_mode.setVisible(self._annot_in_video_mode and self._video_cap is not None
+                                       and self.tab_widget.currentIndex() == 0)
+
     def _sync_scrubber(self):
         """Point the timeline at the current source video and frame."""
+        self._sync_video_banner()
         src = self._scrubber_source()
         if src is not None and not self._ensure_source_video_open(src[0]):
             src = None
@@ -7908,19 +7968,21 @@ class MaskTrackerWindow(QMainWindow):
     def _step_queue(self, direction: int):
         """Select the next (direction > 0) or previous queue row, in the order
         the list shows; wraps at the ends with a status message."""
-        n = self.frame_list.topLevelItemCount()
+        rows = [it for it in (self.frame_list.topLevelItem(i)
+                              for i in range(self.frame_list.topLevelItemCount()))
+                if not it.isHidden() or it.data(0, Qt.UserRole) == self.current_frame_idx]
+        n = len(rows)
         if n == 0:
             return
-        pos = next((i for i in range(n)
-                    if self.frame_list.topLevelItem(i).data(0, Qt.UserRole)
-                    == self.current_frame_idx), -1)
+        pos = next((i for i, it in enumerate(rows)
+                    if it.data(0, Qt.UserRole) == self.current_frame_idx), -1)
         nxt = pos + (1 if direction >= 0 else -1)
         if nxt >= n or nxt < 0:
             nxt = 0 if direction >= 0 else n - 1
             self.status_bar.showMessage(
                 "Wrapped to the start of the queue" if direction >= 0
                 else "Wrapped to the end of the queue", 2500)
-        row = self.frame_list.topLevelItem(nxt).data(0, Qt.UserRole)
+        row = rows[nxt].data(0, Qt.UserRole)
         if row is not None:
             self._select_frame_row(row)
 
@@ -7967,6 +8029,7 @@ class MaskTrackerWindow(QMainWindow):
         _, _, fp = self._extracted_frames[self.current_frame_idx]
         filename = os.path.basename(fp)
         advance = False
+        before = self._coco.empty_state(filename)
         if self._coco.is_image_empty(filename):
             self._coco.set_image_empty(filename, 0, 0, empty=False)
             self.status_bar.showMessage(f"{filename}: no longer marked empty", 4000)
@@ -7980,6 +8043,9 @@ class MaskTrackerWindow(QMainWindow):
                 return
             self.status_bar.showMessage(f"{filename}: marked empty", 3000)
             advance = True
+        self._push_undo({"type": "empty", "path": fp, "file": filename, "before": before,
+                         "after": self._coco.empty_state(filename),
+                         "label": "Mark as Empty" if advance else "unmark empty"})
         self._frame_confidence.pop(filename, None)
         self._load_frame_annotations(fp)
         self._update_frame_list_item(self.current_frame_idx)
@@ -8282,8 +8348,46 @@ class MaskTrackerWindow(QMainWindow):
         # A focus session shows its list's order (the queue's), not the names'.
         self.frame_list.setSortingEnabled(self._focus_names is None)
         self.frame_list.blockSignals(False)
+        self._apply_frame_filter()
         self._update_nav_state()
         self._schedule_scrubber_refresh()
+
+    def _frame_state(self, filename: str) -> set:
+        """Which of the queue's "Show" choices a frame belongs to."""
+        total, pending = self._count_annotations_for_file(filename)
+        out = set()
+        if self._coco.is_image_empty(filename) or (total and not pending):
+            out.add("done")
+        else:
+            out.add("todo")
+        if pending:
+            out.add("pending")
+            if total > pending:
+                out.add("partly")
+        if self._coco.skip_count(filename):
+            out.add("skipped")
+        return out
+
+    def _apply_frame_filter(self):
+        """Hide the queue's rows that "Show" leaves out."""
+        key = self.combo_frame_filter.currentData()
+        shown = 0
+        for i in range(self.frame_list.topLevelItemCount()):
+            item = self.frame_list.topLevelItem(i)
+            idx = item.data(0, Qt.UserRole)
+            hide = bool(key) and key not in self._frame_state(os.path.basename(self._extracted_frames[idx][2]))
+            item.setHidden(hide)
+            shown += not hide
+        if key:
+            self.status_bar.showMessage(f"{shown} of {len(self._extracted_frames)} frames: "
+                                        f"{self.combo_frame_filter.currentText().lower()}", 4000)
+
+    def _hidden_frames(self) -> set:
+        """Indices of the frames "Show" leaves out."""
+        if not self.combo_frame_filter.currentData():
+            return set()
+        items = (self.frame_list.topLevelItem(i) for i in range(self.frame_list.topLevelItemCount()))
+        return {it.data(0, Qt.UserRole) for it in items if it.isHidden()}
 
     def _recalc_current_frame_confidence(self):
         """Recalculate confidence for the current frame after approval/deletion."""
@@ -8296,35 +8400,27 @@ class MaskTrackerWindow(QMainWindow):
             self._update_frame_list_item(self.current_frame_idx)
             return
         img_id = self._coco._image_id_map[filename]
-        max_score = 0.0
-        has_inferred = False
-        for ann in self._coco.get_annotations_for_image(img_id):
-            if ann.get("inferred", False) and not ann.get("rejected"):
-                s = ann.get("score", 0.0)
-                if s > max_score:
-                    max_score = s
-                has_inferred = True
-        if has_inferred:
-            self._frame_confidence[filename] = max_score
+        scores = [ann["score"] for ann in self._coco.get_annotations_for_image(img_id)
+                  if ann.get("inferred") and not ann.get("rejected") and ann.get("score") is not None]
+        if scores:
+            self._frame_confidence[filename] = min(scores)
         else:
             self._frame_confidence.pop(filename, None)
         self._update_frame_list_item(self.current_frame_idx)
 
     def _rebuild_frame_confidence(self):
-        """Rebuild _frame_confidence dict from stored annotation scores."""
+        """Rebuild _frame_confidence (each frame's least sure pending mask) from the stored scores."""
         self._frame_confidence.clear()
         img_id_to_name = {img["id"]: img["file_name"] for img in self._coco.images}
         for ann in self._coco.annotations:
-            if not ann.get("inferred", False):
+            if not ann.get("inferred", False) or ann.get("rejected"):
                 continue
             score = ann.get("score")
             if score is None:
                 continue
             fname = img_id_to_name.get(ann["image_id"], "")
             if fname:
-                cur = self._frame_confidence.get(fname, 0.0)
-                if score > cur:
-                    self._frame_confidence[fname] = score
+                self._frame_confidence[fname] = min(score, self._frame_confidence.get(fname, score))
 
     def _count_annotations_for_file(self, filename: str) -> Tuple[int, int]:
         """Return (total_annotations, inferred_count) for a file."""
@@ -8529,8 +8625,9 @@ class MaskTrackerWindow(QMainWindow):
 
         # Collect all frames that need review: unlabeled or inferred-only
         candidates = []
+        hidden = self._hidden_frames()
         for i in range(n):
-            if i == self.current_frame_idx:
+            if i == self.current_frame_idx or i in hidden:
                 continue
             _, _, fp = self._extracted_frames[i]
             filename = os.path.basename(fp)
@@ -9358,6 +9455,8 @@ class MaskTrackerWindow(QMainWindow):
                 self._coco.set_inferred(op["ann_id"], True, op.get("score"))
             else:
                 self._coco.set_inferred(op["ann_id"], False)
+        elif t == "empty":
+            self._coco.restore_empty_state(op["file"], op["before"] if reverse else op["after"])
         elif t == "reclass":
             cat_id = op["before"] if reverse else op["after"]
             self._coco.update_annotation_category(op["ann_id"], cat_id)

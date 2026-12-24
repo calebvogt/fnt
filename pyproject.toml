@@ -35,7 +35,7 @@ dependencies = [
     "scipy",
     "matplotlib",
     # GUI
-    "PyQt5",
+    "PyQt5!=5.15.12",   # 5.15.12 (2026-12-22): windows crash or hang at start on all three systems
     # I/O
     "h5py",
     "openpyxl",       # Excel input: RFID reader exports and animal metadata
@@ -103,6 +103,10 @@ fnt-grid = "fnt.videoProcessing.camera_grid_cli:main"
 [project.urls]
 Homepage = "https://github.com/calebvogt/fnt"
 Issues = "https://github.com/calebvogt/fnt/issues"
+
+[tool.ruff.lint]
+# Mistakes only (undefined names, unused imports and variables, redefinitions), not style.
+select = ["E9", "F401", "F811", "F821", "F841"]
 
 [tool.setuptools.packages.find]
 include = ["fnt*"]

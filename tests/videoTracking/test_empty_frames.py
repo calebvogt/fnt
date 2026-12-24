@@ -327,6 +327,78 @@ def test_eraser_on_a_saved_mask_edits_it_and_enter_esc_turn_the_tools_off():
     w.close()
 
 
+def test_space_saves_the_pending_mask_before_it_moves_on(monkeypatch):
+    from PyQt5.QtCore import Qt
+    w = window()
+    monkeypatch.setattr(w, "_scrubber_source", lambda: None)
+    w._select_frame_row(0)
+    key(w.frame_list, Qt.Key_W, "w")                # W = Paint, from anywhere in the window
+    assert w.preview.drawing_mode == "paint"
+    w.preview.add_pending_mask(square_mask())
+    key(w.preview, Qt.Key_Space, " ")
+    assert w._count_annotations_for_file(FRAMES[0]) == (1, 0)
+    assert w.current_frame_idx == 1 and w.preview.drawing_mode == "paint"      # the tool stays on
+    w.preview.add_pending_mask(square_mask())
+    w.preview._ai_queue.append(99)                  # SAM still at work: stay, lose nothing
+    key(w.preview, Qt.Key_Space, " ")
+    assert w.current_frame_idx == 1 and w.preview.has_ai_pending()
+    w.preview._ai_queue.clear()
+    w.preview.cancel_pending()
+    key(w.frame_list, Qt.Key_C, "c")
+    assert w.current_frame_idx == 2
+    key(w.frame_list, Qt.Key_Z, "z")
+    assert w.current_frame_idx == 1
+    w.close()
+
+
+def pending(w, name, score):
+    c = w._coco
+    cat = c.categories[0]["id"] if c.categories else c.add_category("mouse")
+    c.add_annotation_from_mask(c.get_or_add_image(name, 64, 48), cat, square_mask(), inferred=True, score=score)
+
+
+def test_undo_brings_back_what_marking_empty_dropped():
+    w = window()
+    pending(w, FRAMES[0], 0.4)
+    before = [dict(a) for a in w._coco.annotations]
+    w._select_frame_row(0)
+    w._toggle_empty_frame()
+    assert w._coco.is_image_empty(FRAMES[0]) and not w._coco.annotations
+    w._undo()
+    assert not w._coco.is_image_empty(FRAMES[0]) and w._coco.annotations == before
+    assert w.current_frame_idx == 0
+    w._redo()
+    assert w._coco.is_image_empty(FRAMES[0]) and not w._coco.annotations
+    w.close()
+
+
+def test_the_queue_shows_only_what_is_asked_for():
+    w = window()
+    pending(w, FRAMES[1], 0.9)
+    pending(w, FRAMES[1], 0.3)
+    pending(w, FRAMES[3], 0.8)
+    w._coco.annotations[0].pop("inferred")          # accepted: frame 1 is partly reviewed
+    w._rebuild_frame_confidence()
+    assert w._frame_confidence == {FRAMES[1]: 0.3, FRAMES[3]: 0.8}
+    pending(w, FRAMES[3], 0.2)
+    w._rebuild_frame_confidence()
+    assert w._frame_confidence[FRAMES[3]] == 0.2    # the least sure one
+
+    def show(key_):
+        w.combo_frame_filter.setCurrentIndex(w.combo_frame_filter.findData(key_))
+        w._apply_frame_filter()
+        return sorted(set(range(4)) - w._hidden_frames())
+    assert show("partly") == [1] and show("pending") == [1, 3] and show("done") == []
+    show("pending")
+    w._select_frame_row(1)
+    w._step_queue(1)
+    assert w.current_frame_idx == 3
+    w._next_frame()                                 # Enter keeps to them too
+    assert w.current_frame_idx == 1
+    assert show("") == [0, 1, 2, 3]
+    w.close()
+
+
 def test_a_number_key_saves_the_pending_mask_as_that_class():
     """Click an object, press its class number: saved as that class (user request,
     objects round 1); with nothing pending the key only switches the class."""

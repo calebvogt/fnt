@@ -207,7 +207,8 @@ def relink_folder(folder: str, overrides: Optional[Dict] = None, tracked_video: 
                 if k in f.attrs:
                     del f.attrs[k]
         with TrackMaskReader(new_store) as rd:
-            df = trajectories_dataframe(rd, categories=cats or None)
+            df = trajectories_dataframe(rd, categories=cats or None,
+                                        held_from=os.path.join(aside, "trajectories.csv"))
     else:
         tj = d["table"].copy()
         tj["object_id"] = new_ids
@@ -217,7 +218,7 @@ def relink_folder(folder: str, overrides: Optional[Dict] = None, tracked_video: 
         add_names_and_velocities(tj, cats or None)
         order_cols = ["frame", "time_s", "object_id", "object_name", "label", "x", "y", "bbox_x1",
                       "bbox_y1", "bbox_x2", "bbox_y2", "mask_area", *SHAPE_FIELDS, "confidence",
-                      "vx", "vy", "speed"]
+                      "vx", "vy", "speed", "held"]
         df = tj[[c for c in order_cols if c in tj.columns]]
     df.to_csv(os.path.join(folder, "trajectories.csv"), index=False)
     say(f"[relink] trajectories.csv: {len(df)} rows, {df['object_id'].nunique() if len(df) else 0} ids")

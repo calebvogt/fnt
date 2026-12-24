@@ -18,6 +18,13 @@ from fnt.usv.usv_detector.mad_project import (
 from fnt.usv.usv_detector.mad_registry import RegisteredFile
 
 
+def model_file(tmp):
+    """A model that is there; the runs here never open it."""
+    path = os.path.join(tmp, "m.pt")
+    open(path, "w").close()
+    return path
+
+
 def project(tmp, n=3, missing=1):
     proj = os.path.join(tmp, "p")
     create_mad_project(proj)
@@ -60,7 +67,7 @@ def ran(monkeypatch):
 def test_every_registered_recording_is_analyzed(ran):
     with tempfile.TemporaryDirectory() as tmp:
         proj, wavs = project(tmp)
-        rc = cli.main(["analyze", "--model", os.path.join(tmp, "m.pt"),
+        rc = cli.main(["analyze", "--model", model_file(tmp),
                        "--project", proj])
         assert rc == 0
         assert sorted(ran["wavs"]) == sorted(wavs), "a missing file is skipped"
@@ -69,7 +76,7 @@ def test_every_registered_recording_is_analyzed(ran):
 def test_the_run_logs_where_the_gui_looks(ran):
     with tempfile.TemporaryDirectory() as tmp:
         proj, _ = project(tmp)
-        cli.main(["analyze", "--model", os.path.join(tmp, "m.pt"),
+        cli.main(["analyze", "--model", model_file(tmp),
                   "--project", proj])
         runs = os.listdir(os.path.join(proj, "batch_runs"))
         assert len(runs) == 1
@@ -81,7 +88,7 @@ def test_the_run_logs_where_the_gui_looks(ran):
 def test_labels_are_shielded_from_the_projects_store(ran):
     with tempfile.TemporaryDirectory() as tmp:
         proj, _ = project(tmp)
-        cli.main(["analyze", "--model", os.path.join(tmp, "m.pt"),
+        cli.main(["analyze", "--model", model_file(tmp),
                   "--project", proj])
         assert ran["cfg"].training_data_dir == \
             MADProjectConfig.load(proj).training_data_dir
@@ -91,13 +98,13 @@ def test_labels_are_shielded_from_the_projects_store(ran):
 def test_harmonics_are_grouped_per_file_unless_turned_off(ran):
     with tempfile.TemporaryDirectory() as tmp:
         proj, wavs = project(tmp)
-        cli.main(["analyze", "--model", os.path.join(tmp, "m.pt"),
+        cli.main(["analyze", "--model", model_file(tmp),
                   "--project", proj])
         assert sorted(ran["grouped"]) == sorted(wavs)
     ran["grouped"].clear()
     with tempfile.TemporaryDirectory() as tmp:
         proj, _ = project(tmp)
-        cli.main(["analyze", "--model", os.path.join(tmp, "m.pt"),
+        cli.main(["analyze", "--model", model_file(tmp),
                   "--project", proj, "--no-group-harmonics"])
         assert ran["grouped"] == []
 
@@ -107,5 +114,6 @@ def test_a_model_run_folder_stands_for_its_weights(ran):
         proj, _ = project(tmp)
         run = os.path.join(tmp, "20261009_unet")
         os.makedirs(run)
+        open(os.path.join(run, "weights.pt"), "w").close()
         cli.main(["analyze", "--model", run, "--project", proj])
         assert ran["cfg"].model_path == os.path.join(run, "weights.pt")

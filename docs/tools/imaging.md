@@ -8,7 +8,7 @@ Launch from the FNT main GUI **Imaging** tab.
 
 Multi-channel microscopy image viewer and processor:
 
-- **Load CZI files** — reads multi-channel, multi-scene Zeiss CZI images
+- **Load CZI files** — reads multi-channel Zeiss CZI images. For a file with several scenes or tiles, check the picture against ZEN: it may show only the first
 - **False coloring** — assign colors to channels (GFP green, Cy3 magenta, DAPI blue, custom)
 - **Per-channel adjustments** — brightness, contrast, gamma, sharpness, and min/max display range
 - **Background subtraction** — Rolling Ball or Gaussian methods with configurable radius

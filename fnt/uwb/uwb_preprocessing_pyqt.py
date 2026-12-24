@@ -300,6 +300,47 @@ def live_config(old, new):
     return new
 
 
+#: Settings that decide what is in the smoothed CSV and the tables made from it.
+DATA_SETTINGS = ('table_name', 'selected_tags', 'timezone', 'downsampling', 'downsampling_hz', 'downsampling_seed',
+                 'velocity_filter', 'velocity_threshold', 'velocity_min_dt', 'jump_filter', 'jump_threshold',
+                 'outlier_filter', 'outlier_window', 'outlier_sigma', 'adjacency_filter', 'excursion_s', 'time_gap',
+                 'smoothing_method', 'rolling_window', 'rolling_window_units', 'smoothing_span',
+                 'proximity_threshold', 'tag_identities')
+
+
+def changed_settings(analysis_dir, config):
+    """The DATA_SETTINGS in which ``config`` differs from the last export in ``analysis_dir``:
+    [(name, then, now)]. Empty without a record of an export; a setting it does not name is left out."""
+    try:
+        with open(os.path.join(analysis_dir, 'fnt_config.json'), encoding='utf-8') as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not old.get('passes'):
+        old = old.get('last_export') or {}
+    now = json.loads(json.dumps(config, default=str))       # as it would be read back
+    out = []
+    for key in DATA_SETTINGS:
+        if key not in old or key not in now:
+            continue
+        a, b = old[key], now[key]
+        if key == 'selected_tags':
+            a, b = sorted(a or []), sorted(b or [])
+        if a != b:
+            out.append((key, a, b))
+    return out
+
+
+def skip_refusal(changed):
+    """Why "Skip Existing" cannot be used when settings changed (one text for window, queue and log)."""
+    def short(v):
+        s = json.dumps(v, default=str)
+        return s if len(s) <= 40 else '(changed)'
+    lines = [f"{k}: {short(a)} before, {short(b)} now" for k, a, b in changed]
+    return ("The files in this folder were exported with other settings, so skipping them would mix two "
+            "exports. Choose Overwrite or New Folder.\n\n" + "\n".join(lines))
+
+
 def set_aside_previous(base_dir, conflicting, keep=(), log=lambda _m: None):
     """Clear the way for a re-export. ``conflicting`` is _predict_export_conflicts' list.
 
@@ -5025,6 +5066,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self._batch_step_running = False
         self._batch_phase = 'data'
         self._batch_reuse_smoothed = False
+        self._batch_output_dir = None   # this job's own folder ("New Folder"), else the usual one
 
         # Tag identity and sex mapping
         self.tag_identities = {}  # {tag_id: {'sex': 'M', 'identity': 'Animal1'}}
@@ -16990,6 +17032,12 @@ class UWBQuickVisualizationWindow(QWidget):
                               ExportConflictDialog.CLEAR):
                 self.log_message("Add to queue cancelled at overwrite prompt.")
                 return
+            if result == ExportConflictDialog.SKIP:
+                changed = changed_settings(self.analysis_dir_for_db(), self.get_config_dict())
+                if changed:
+                    QMessageBox.warning(self, "Settings Have Changed", skip_refusal(changed))
+                    self.log_message("Not added to the queue: " + skip_refusal(changed))
+                    return
             # Confirmed HERE rather than at run time: a batch is started and
             # left alone, and a destructive prompt appearing an hour in would
             # stall the queue behind a dialog nobody is watching.
@@ -17161,6 +17209,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self._batch_started_at = time.time()
         for _it in self._batch_items:
             _it.pop('reuse_smoothed', None)
+            _it.pop('output_dir', None)
 
         self._batch_active = True
         self._batch_stop_requested = False
@@ -17371,6 +17420,7 @@ class UWBQuickVisualizationWindow(QWidget):
             'phase': phase,
             'config': cfg,
             'conflict_choice': self._phase_conflict_choice(it, phase),
+            'output_dir': self._job_output_dir(it),
             'temp_frames_dir': getattr(self, '_batch_temp_frames_dir', None),
             # The animation pass renders from the CSV the data pass wrote.
             # The animation pass always reuses what the data pass wrote;
@@ -17433,13 +17483,26 @@ class UWBQuickVisualizationWindow(QWidget):
         the data pass had just written. The decision therefore has to be made
         here, in the parent, where the plan lives.
 
-        Only CLEAR is rewritten; SKIP and NEW_FOLDER keep whatever behaviour
-        they already had across passes.
+        NEW_FOLDER is decided here too: the job gets one new folder for the
+        whole run (_job_output_dir), and inside it every pass overwrites. Each
+        pass used to make its own, so plots came from the old folder's table.
         """
         choice = it.get('conflict_choice', ExportConflictDialog.OVERWRITE)
+        if choice == ExportConflictDialog.NEW_FOLDER:
+            return ExportConflictDialog.OVERWRITE
         if choice == ExportConflictDialog.CLEAR and phase != 'data':
             return ExportConflictDialog.OVERWRITE
         return choice
+
+    @staticmethod
+    def _job_output_dir(it):
+        """The new folder of a "New Folder" job (made up once per run), or None: the usual one."""
+        if it.get('conflict_choice') != ExportConflictDialog.NEW_FOLDER:
+            return None
+        if not it.get('output_dir'):
+            stem = os.path.splitext(it['path'])[0]
+            it['output_dir'] = f"{stem}_FNT_analysis_{time.strftime('%Y-%m-%d_%H-%M-%S')}"
+        return it['output_dir']
 
     def _batch_run_in_process(self, it, cfg=None, phase='data'):
         """Fallback for frozen builds: export in this process (no isolation)."""
@@ -17460,6 +17523,7 @@ class UWBQuickVisualizationWindow(QWidget):
             for cb in self.tag_checkboxes.values():
                 cb.setChecked(True)
         self._batch_conflict_choice = self._phase_conflict_choice(it, phase)
+        self._batch_output_dir = self._job_output_dir(it)
         self._batch_proc = None
         self.export_data()
         QTimer.singleShot(300, self._batch_poll_export)
@@ -17700,8 +17764,8 @@ class UWBQuickVisualizationWindow(QWidget):
         .partial renamed with os.replace), so a half-written file cannot be
         mistaken for a finished one.
 
-        A trial exported into a timestamped folder (the New Folder conflict
-        choice) simply will not be found here, and falls back to re-processing.
+        A trial exported into its own new folder (New Folder) is not found
+        here, and falls back to re-processing.
         """
         started = getattr(self, '_batch_started_at', None)
         if started is None:
@@ -18091,7 +18155,8 @@ class UWBQuickVisualizationWindow(QWidget):
         """
         db_dir = os.path.dirname(self.db_path)
         db_name = os.path.splitext(os.path.basename(self.db_path))[0]
-        base_output_dir = os.path.join(db_dir, f"{db_name}_FNT_analysis")
+        base_output_dir = (getattr(self, '_batch_output_dir', None)
+                           or os.path.join(db_dir, f"{db_name}_FNT_analysis"))
         plots_subdir = os.path.join(base_output_dir, 'plots')
         animations_subdir = os.path.join(base_output_dir, 'animation_Tracking')
         sna_subdir = os.path.join(base_output_dir, 'animation_SocialNetworks')
@@ -18318,7 +18383,8 @@ class UWBQuickVisualizationWindow(QWidget):
                     return
 
         # --- Conflict detection ---
-        base_output_dir = os.path.join(db_dir, f"{db_name}_FNT_analysis")
+        base_output_dir = (getattr(self, '_batch_output_dir', None)
+                           or os.path.join(db_dir, f"{db_name}_FNT_analysis"))
 
         # Predict which files this export would produce and which already exist
         # (shared with add-to-queue, which shows the same dialog up-front).
@@ -18367,6 +18433,17 @@ class UWBQuickVisualizationWindow(QWidget):
                 result = dialog.exec_()
 
             if result == ExportConflictDialog.SKIP:
+                changed = changed_settings(base_output_dir, self.get_config_dict())
+                if changed:
+                    self.log_message("\u2717 Nothing exported. " + skip_refusal(changed))
+                    self._last_export_failed = True
+                    self.exporting = False
+                    self.btn_export.setEnabled(True)
+                    self.btn_stop_export.setVisible(False)
+                    self.progress_widget.setVisible(False)
+                    if not getattr(self, '_batch_active', False):
+                        QMessageBox.warning(self, "Settings Have Changed", skip_refusal(changed))
+                    return
                 skip_existing = True
                 self._export_skip_existing = True
                 output_dir = base_output_dir

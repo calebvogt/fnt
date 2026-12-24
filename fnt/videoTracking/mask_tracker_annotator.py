@@ -9,6 +9,7 @@ module is safe to import from the GUI even when those packages aren't installed.
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -715,6 +716,27 @@ class COCOAnnotationManager:
             img["empty"] = False        # every prediction rejected, yet not empty
         self._auto_save()
         return img_id
+
+    def empty_state(self, filename: str) -> Dict:
+        """What :meth:`set_image_empty` changes on a frame, to put back later (undo)."""
+        img_id = self._image_id_map.get(filename)
+        img = self._image_entry(img_id) if img_id is not None else None
+        return {"flag": (img or {}).get("empty"),
+                "anns": [copy.deepcopy(a) for a in self.annotations
+                         if a["image_id"] == img_id and a.get("inferred") and not a.get("rejected")]}
+
+    def restore_empty_state(self, filename: str, state: Dict):
+        """Put a frame's empty mark and pending predictions back as ``state`` has them."""
+        img_id = self._image_id_map.get(filename)
+        if img_id is None:
+            return
+        img = self._image_entry(img_id)
+        img.pop("empty", None)
+        if state["flag"] is not None:
+            img["empty"] = state["flag"]
+        self.annotations = [a for a in self.annotations if a["image_id"] != img_id
+                            or not a.get("inferred") or a.get("rejected")] + copy.deepcopy(state["anns"])
+        self._auto_save()
 
     # -- skipped frames --------------------------------------------------
     # S / Skip on a queue frame is counted on the COCO image ("skipped": n).

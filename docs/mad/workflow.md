@@ -91,7 +91,9 @@ Three tools, one key each:
 | **P** | Paint | Brush over pixels by hand. Wheel resizes the brush. |
 | **E** | Eraser | Trim a proposal. |
 
-**Enter** confirms the pending mask and saves it as a training example.
+**Enter** confirms the pending mask and saves it as a training example. With
+more than one class it asks which; with one it does not (**Shift+Enter** asks
+anyway, and typing a new name there makes a second class).
 **Esc** / **Clear** discards it. **U** takes back the last stroke; **Ctrl+Z**
 undoes the last decision.
 
@@ -138,11 +140,11 @@ detection settings (probability threshold, minimum blob size) from *Run
 Inference*, so set those first if you want something other than the defaults.
 The model lands in the *Model* dropdown, selected.
 
-**Read the split line in the log.** Training holds out *whole recordings* for
-validation when it can (`split_level: file`), so the reported score means
-"works on a recording it never saw". With labels on only one recording it falls
-back to holding out calls (`call`) or tiles (`tile`), and says so — those
-numbers are optimistic. With very unbalanced per-file label counts the split can
+**Read the split line in the log.** By default training holds out *calls*
+(`split_level: call`), from recordings it also trains on: your newest corrections
+are learnt from, and the score is optimistic. For a number that means "works on a
+recording it never saw", set **Validation split** to *By recording* (`mad train
+--split-mode file`); it needs labels on two recordings or more. With very unbalanced per-file label counts the split can
 hold out most of your data; check `n_val_tiles` rather than trusting the score.
 
 ---
@@ -165,6 +167,7 @@ Review with the keyboard:
 | **D** | Delete — removes every trace |
 | **S** | Skip |
 | **N / B** | Next / Back |
+| **C** | The next recording with calls to review (**X**: the recording before) |
 | **Ctrl+Z** | Undo (covers the example store too) |
 | **G** | Gallery — a grid of the pending calls, click to mark, Apply |
 
@@ -173,8 +176,12 @@ human identified, and it is fed back to the model as a negative example. This is
 also how harmonic suppression gets taught under the policy in step 3: reject the
 harmonics the model finds, and it learns to stop.
 
-**Q** runs the selected model on just the visible window — useful for spot
-checks without a full run.
+**Q** runs the selected model on just the visible window, with the threshold and
+minimum blob size of *Run Inference* — useful for spot checks without a full run.
+
+A red line above the spectrogram means a decision could not be saved, usually
+because another program has the `.mad` open. It names the file and stays until
+saving works; make the change again then.
 
 **Play** (and **Het**) starts just before the selected call when it is on
 screen, so a wide view doesn't mean waiting through the audio to its left; the

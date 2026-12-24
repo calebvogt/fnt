@@ -118,7 +118,7 @@ def animal_days(reads: pd.DataFrame, bouts: pd.DataFrame, animals: pd.DataFrame,
     out["zone_ids"] = out["zone_ids"].fillna("")
     out["detected"] = out["reads"] > 0
     out = out.merge(_info(animals), on="animal", how="left")
-    out["home_paddock"] = out["animal"].map(home or {}).fillna("")
+    out["home_paddock"] = out["animal"].map(home or {}).astype(object).fillna("")
     return out[ANIMAL_DAY_COLUMNS].sort_values(["animal", "day"]).reset_index(drop=True)
 
 
@@ -172,7 +172,7 @@ def zone_holders(reads: pd.DataFrame, animals: pd.DataFrame, share: float = 0.5,
         "runner_up_share": second["share"].reindex(top.index)}).reset_index()
     out["top_code"] = out["top_animal"].map(info["code"]).fillna("")
     out["top_phase"] = out["top_animal"].map(info["phase"]).fillna("")
-    out["top_home"] = out["top_animal"].map(home or {}).fillna("")
+    out["top_home"] = out["top_animal"].map(home or {}).astype(object).fillna("")
     held = out["top_share"] > share
     out["holder"] = np.where(held, out["top_animal"], "")
     out["status"] = np.where(held, "held", "contested")

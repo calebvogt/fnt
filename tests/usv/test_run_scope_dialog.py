@@ -350,7 +350,7 @@ def test_redetect_asks_only_the_destructive_question(win):
     assert FakeBox.instances == []
     title, body = FakeBox.warn_calls[-1]
     assert title == "Re-detect from scratch?"
-    assert "Accepted and Rejected decision" in body
+    assert "Those stay" in body and "counts twice" in body       # decisions are kept; duplicates are the cost
 
 
 def test_declining_the_redetect_warning_cancels(win):

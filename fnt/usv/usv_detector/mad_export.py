@@ -813,6 +813,8 @@ def _export_labels(stores: List[Store], opts: ExportOptions,
         prev = old.get(_key(s.wav))
         if not prev or not all(_same_mtime(r["mad_mtime"], s.mtime) for r in prev):
             return None
+        if any(r["peak_freq_hz"] == "" for r in prev) and os.path.isfile(s.wav):
+            return None          # measured while the audio was away; it is back
         if opts.images and not all(
                 r["image"] and os.path.isfile(os.path.join(img_dir, r["image"]))
                 for r in prev):

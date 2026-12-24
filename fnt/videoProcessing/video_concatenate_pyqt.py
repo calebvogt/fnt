@@ -3709,7 +3709,7 @@ class VideoConcatenationGUI(QMainWindow):
             return
 
         try:
-            import cv2
+            import cv2  # noqa: F401 (is it there?)
         except ImportError:
             QMessageBox.warning(
                 self, "OpenCV Not Installed",

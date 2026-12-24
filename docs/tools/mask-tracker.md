@@ -56,17 +56,24 @@ the queue) or from a script (`mask_tracker_cli extract-frames`, below).
 
 | Key | Does |
 |-----|------|
-| **M** | SAM: click each animal; a click on or near a pending one adds to it, Shift+click starts a new one, right-click excludes a spot. **Enter** saves each as its own mask. |
-| **P** / **X** | Paint / Eraser on a pending or saved mask (wheel = brush size) |
+| **Q** (or **M**) | SAM: click each animal; a click on or near a pending one adds to it, Shift+click starts a new one, right-click excludes a spot. **Enter** saves each as its own mask. |
+| **W** (or **P**) / **X** | Paint / Eraser on a pending or saved mask (wheel = brush size) |
 | **U**, Ctrl+Z / Ctrl+Shift+Z | Undo a click or stroke; undo / redo |
-| **E** | Mark the frame empty: no animals (it trains as background) |
-| **S** | Skip: leave the frame for now and go to the next one to label |
-| **N** / **B** | Next / back in the queue |
-| **Space** / Shift+Space | Next / previous queue frame along this video's timeline |
+| **E** | Mark the frame empty: no animals (it trains as background). Ctrl+Z brings back its predictions |
+| **S** | Skip: leave the frame for now and go to the next one to label (the queue notes it as skipped) |
+| **C** / **Z** (or **N** / **B**) | Next / back in the queue |
+| **Space** / Shift+Space | Save what is pending, then the next / previous queue frame along this video's timeline (the tool stays on) |
 | ← → (Shift ±10, Ctrl ±100) | Scrub the source video; landing on a queue frame opens it with its masks |
 | **V** | Show / hide the masks (and the ROI shading) |
 | **1**–**9**, **0** | Class: save the pending mask as that class, or switch the active class |
 | **+** / **−**, scroll | Zoom in / out; or the **−** **+** **Fit** buttons beside the zoom % (bottom right). **Fit** shows the whole frame again (100%) |
+
+**Show**, above the queue, lists only some frames: still to do, with predictions
+to review, partly reviewed (some masks accepted, some predictions waiting),
+skipped or finished. The keys then step through those only. **Conf** is the
+frame's least sure prediction; click the heading to start with those. A yellow
+line above the picture means a source video is shown, not a queue frame: **E**
+adds the frame, and only then can it be labelled.
 
 The timeline under the frame marks the queue's frames from this video: blue
 labelled, yellow predicted, white still to do.
@@ -435,7 +442,8 @@ relink's). What the run wrote before moves to
 `_TO_DELETE_tracking/<folder>/` beside it, as with `--redo`. The tracked video
 showed the old ids, so it moves aside too; `--tracked-video` draws a new one
 from the source video. A progress window closes itself when every folder
-succeeded (it stays up on a failure); `--no-window` prints instead. The drop
+succeeded (it stays up on a failure); `--live-preview off` (or `--no-window`)
+prints instead. The drop
 day's four zone cameras (56,000 detections) relinked in under a minute.
 
 Videos that already have a track in their `<video>_MaskTracker` folder are
@@ -1017,8 +1025,10 @@ show a moment after they happen; the count itself is made from the whole stretch
 it ends. The window only watches: closing it turns the preview off and the count
 carries on. `--live-preview off` runs without it.
 Drawing takes about a twentieth of the run's time at most: on a busy machine
-the picture simply changes less often. It is the same switch every FNT command is to have, on unless turned off; the
-environment variable `FNT_LIVE_PREVIEW=off` turns it off for a whole session.
+the picture simply changes less often. `extract-frames`, `predict-frames`,
+`flatfield-build`, `behavior-window`, `motion-behaviors` and `chase-clips` have the
+same window and switch; the environment variable `FNT_LIVE_PREVIEW=off` turns it off
+for a whole session.
 
 A run that is stopped picks up at the next stretch not yet in `windows.csv`.
 To look at what was counted, open `bouts.csv` in the review window (accept,
@@ -1033,7 +1043,8 @@ border, timeline), to an MP4 in a `clips` folder beside `bouts.csv`. Labels sit
 on see-through plates, so an animal passing behind one stays visible. **⚑ Needs
 review (V)** flags a bout that is neither right nor wrong as it stands (the
 wrong animal marked, too many animals to tell); it is saved as `flag` in the
-review file, to be looked at again. **Speed trace (T)** shows the two animals'
+review file, to be looked at again. **Undo (Z)** takes back the last decision and
+shows that bout again. **Speed trace (T)** shows the two animals'
 speed against time under the clip (off to start with).
 
 **Films for a quick look.** `chase-clips` films what was counted, so a person

@@ -82,6 +82,27 @@ def test_predicts_only_unreviewed_frames(project, monkeypatch):
     assert max(a["area"] for a in by["f4.png"]) == 400                        # the speck dropped
 
 
+def test_the_preview_is_shown_what_was_found(project, monkeypatch):
+    monkeypatch.setattr(P, "load_engine", lambda model_dir, device="auto": _Engine())
+
+    class Preview:
+        shown, done = [], None
+
+        def due(self):
+            return True
+
+        def show(self, img, force=False):
+            self.shown.append(img)
+
+        def status(self, *a):
+            pass
+
+        def progress(self, done, total, note=""):
+            Preview.done = (done, total)
+    P.predict_frames(str(project), "unused", log=lambda m: None, preview=Preview())
+    assert len(Preview.shown) == 3 and Preview.done == (3, 3)
+
+
 def test_focus_limits_the_frames(project, monkeypatch):
     monkeypatch.setattr(P, "load_engine", lambda model_dir, device="auto": _Engine())
     out = P.predict_frames(str(project), "unused", frames=["f0.png", "f4.png"], log=lambda m: None)

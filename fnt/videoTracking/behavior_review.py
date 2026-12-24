@@ -36,7 +36,7 @@ Keys: A accept (every segment, with its label), R reject the bout, S skip, 1-9 /
 from the ethogram (a single-segment bout: relabel and move on; several segments: label
 the one under the playhead), X split at the playhead, M merge the segment under the
 playhead into the one before, W swap actor and recipient, F head and tail are swapped on
-the actor (accept and note it), Space play/pause, comma / period step a frame, N / Right
+the actor (accept and note it), Z undo the last decision, Space play/pause, comma / period step a frame, N / Right
 next bout, B / Left back.
 """
 from __future__ import annotations
@@ -345,6 +345,7 @@ class BehaviorReviewWindow(QWidget):
         self._pos = 0
         self._playing = True
         self.idx = 0
+        self._undo: List[tuple] = []             # (bout, what was decided on it before)
         self.actor = self.recipient = ""
         self.segments: List[Dict] = []
         self.flipped = False
@@ -431,7 +432,7 @@ class BehaviorReviewWindow(QWidget):
         for text, slot in (("< Back (B)", self.prev_bout), ("Accept (A)", self.accept),
                            ("Reject (R)", self.reject), ("⚑ Needs review (V)", self.flag), ("Split (X)", self.split),
                            ("Merge (M)", self.merge), ("Swap roles (W)", self.swap_roles),
-                           ("Head/tail swapped (F)", self.flip), ("Skip (S)", self.skip),
+                           ("Head/tail swapped (F)", self.flip), ("Skip (S)", self.skip), ("Undo (Z)", self.undo),
                            ("Play/Pause (Space)", self.toggle_play), ("Save clip (C)", self.save_clip),
                            ("Speed trace (T)", self.toggle_speed),
                            ("Next (N) >", self.next_bout)):
@@ -928,11 +929,27 @@ class BehaviorReviewWindow(QWidget):
                              "label": lab, "actor": self.actor, "recipient": self.recipient,
                              "actor_label": lab, "recipient_label": recipient_label(lab, self.recipient),
                              "flipped": "1" if self.flipped else "0", "reviewed_at": now})
+        self._undo.append((self.idx, self.decisions.get(b["bout_id"])))
         self.decisions[b["bout_id"]] = rows
         save_review(self.out_path, self.decisions)
         self._show_decision(self.idx)
         self._update_progress()
         self.next_bout()
+
+    def undo(self):
+        """Take back the last decision (as many times as there are) and show that bout."""
+        if not self._undo:
+            return
+        idx, before = self._undo.pop()
+        bid = self.bouts[idx]["bout_id"]
+        if before is None:
+            self.decisions.pop(bid, None)
+        else:
+            self.decisions[bid] = before
+        save_review(self.out_path, self.decisions)
+        self._show_decision(idx)
+        self._update_progress()
+        self.show_bout(idx)
 
     def accept(self):
         self._decide("accept")
@@ -995,6 +1012,7 @@ class BehaviorReviewWindow(QWidget):
                    Qt.Key_W: self.swap_roles, Qt.Key_S: self.skip, Qt.Key_Space: self.toggle_play,
                    Qt.Key_X: self.split, Qt.Key_M: self.merge, Qt.Key_C: self.save_clip, Qt.Key_V: self.flag, Qt.Key_T: self.toggle_speed,
                    Qt.Key_Comma: lambda: self.step(-1), Qt.Key_Period: lambda: self.step(1),
+                   Qt.Key_Z: self.undo,
                    Qt.Key_N: self.next_bout, Qt.Key_Right: self.next_bout,
                    Qt.Key_B: self.prev_bout, Qt.Key_Left: self.prev_bout}
         if k in actions:
