@@ -42,6 +42,8 @@ from .rfid_dialogs import (ArenaDialog, DataFrameModel, IdentityDialog,
                            MetadataMappingDialog)
 from .rfid_worker import RFIDWorker
 
+from fnt.theme import apply_dark_theme, make_main
+
 # (tab title, table key) for the results pane, in display order. The QC
 # reports come first: they are what to read before trusting the outputs.
 RESULT_TABS = [
@@ -74,41 +76,6 @@ POLICY_LABELS = [
     ("Fold into the animal's own paddock (legacy)", "fold"),
 ]
 
-STYLE = """
-    QWidget { background-color: #2b2b2b; color: #cccccc; font-family: Arial; }
-    QToolTip { background-color: #1e1e1e; color: #dddddd; border: 1px solid #0078d4;
-               border-radius: 3px; padding: 4px 6px; font-weight: normal;
-               font-size: 11px; }
-    QLabel { color: #cccccc; background-color: transparent; }
-    QPushButton { background-color: #0078d4; color: white; border: none;
-                  padding: 5px 12px; border-radius: 4px; font-weight: bold;
-                  min-width: 70px; }
-    QPushButton:hover { background-color: #106ebe; }
-    QPushButton:pressed { background-color: #005a9e; }
-    QPushButton:disabled { background-color: #3f3f3f; color: #666666; }
-    QGroupBox { background-color: #1e1e1e; border: 1px solid #3f3f3f;
-                border-radius: 6px; margin-top: 12px; padding-top: 12px;
-                font-weight: bold; color: #cccccc; }
-    QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left;
-                       padding: 4px 8px; background-color: #2b2b2b; color: #0078d4; }
-    QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QTimeEdit {
-        background-color: #1e1e1e; color: #cccccc; border: 1px solid #3f3f3f;
-        border-radius: 4px; padding: 3px 6px; }
-    QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled,
-    QDoubleSpinBox:disabled, QDateTimeEdit:disabled, QTimeEdit:disabled {
-        color: #666666; }
-    QListWidget, QTableView, QTableWidget, QTextEdit {
-        background-color: #1e1e1e; color: #cccccc; border: 1px solid #3f3f3f;
-        gridline-color: #3f3f3f; }
-    QHeaderView::section { background-color: #333333; color: #cccccc; padding: 3px;
-                           border: 1px solid #3f3f3f; }
-    QTabBar::tab { background: #333333; color: #cccccc; padding: 5px 10px; }
-    QTabBar::tab:selected { background: #0078d4; color: white; }
-    QScrollArea { border: none; }
-    QProgressBar { border: 1px solid #3f3f3f; border-radius: 4px; text-align: center; }
-    QProgressBar::chunk { background-color: #0078d4; }
-"""
-
 
 class RFIDPreprocessingWindow(QWidget):
     """Main window of the RFID PreProcessing tool."""
@@ -129,7 +96,7 @@ class RFIDPreprocessingWindow(QWidget):
     def initUI(self):
         self.setWindowTitle("RFID PreProcessing Tool")
         self.setGeometry(60, 60, 1500, 950)
-        self.setStyleSheet(STYLE)
+        apply_dark_theme()
         splitter = QSplitter(Qt.Horizontal)
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(self.create_settings_panel())
@@ -372,8 +339,7 @@ class RFIDPreprocessingWindow(QWidget):
         self.btn_check.clicked.connect(lambda: self.start_run(write=False))
         row.addWidget(self.btn_check)
         self.btn_run = QPushButton("Run and Export")
-        self.btn_run.setStyleSheet("QPushButton { background-color: #2ea043; }"
-                                   "QPushButton:disabled { background-color: #3f3f3f; }")
+        make_main(self.btn_run)
         self.btn_run.clicked.connect(lambda: self.start_run(write=True))
         row.addWidget(self.btn_run)
         self.btn_cancel = QPushButton("Cancel")

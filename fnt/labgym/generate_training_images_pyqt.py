@@ -13,6 +13,8 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import QThread, pyqtSignal, Qt
 from PyQt5.QtGui import QFont
 
+from fnt.theme import apply_dark_theme, heading_font, make_main, make_small
+
 VIDEO_EXTENSIONS = {'.mp4', '.avi', '.mov', '.mkv', '.webm', '.flv', '.wmv', '.m4v'}
 
 
@@ -176,93 +178,7 @@ class GenerateTrainingImagesWindow(QMainWindow):
         self.setGeometry(200, 200, 900, 750)
         self.setMinimumSize(700, 600)
 
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-                min-height: 20px;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QLineEdit {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QTextEdit {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                color: #cccccc;
-            }
-            QProgressBar {
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                text-align: center;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QProgressBar::chunk {
-                background-color: #0078d4;
-            }
-            QFrame {
-                background-color: #2b2b2b;
-                border-color: #3f3f3f;
-            }
-            QSpinBox {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QRadioButton {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QRadioButton::indicator {
-                width: 14px;
-                height: 14px;
-            }
-        """)
+        apply_dark_theme()
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -271,22 +187,18 @@ class GenerateTrainingImagesWindow(QMainWindow):
 
         # Header
         header_frame = QFrame()
-        header_frame.setFrameStyle(QFrame.Box | QFrame.Raised)
-        header_frame.setStyleSheet("background-color: #1e1e1e; padding: 15px; border: 1px solid #3f3f3f;")
 
         header_layout = QVBoxLayout()
         header_frame.setLayout(header_layout)
 
         title = QLabel("Generate Training Images")
         title.setAlignment(Qt.AlignCenter)
-        title.setFont(QFont("Arial", 18, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; background-color: transparent;")
+        title.setFont(heading_font(20))
         header_layout.addWidget(title)
 
         subtitle = QLabel("Extract frames from videos for LabGym training datasets")
         subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setFont(QFont("Arial", 10))
-        subtitle.setStyleSheet("color: #999999; font-style: italic; background-color: transparent;")
+        subtitle.setStyleSheet("color: #a2a7ad; background-color: transparent;")
         header_layout.addWidget(subtitle)
 
         layout.addWidget(header_frame)
@@ -297,11 +209,11 @@ class GenerateTrainingImagesWindow(QMainWindow):
 
         instructions = QLabel("Select individual video files or folders containing videos")
         instructions.setWordWrap(True)
-        instructions.setStyleSheet("color: #999999; margin-bottom: 10px;")
+        instructions.setStyleSheet("color: #a2a7ad; margin-bottom: 10px;")
         input_layout.addWidget(instructions)
 
         self.lbl_input = QLabel("No videos selected")
-        self.lbl_input.setStyleSheet("border: 1px solid #3f3f3f; padding: 10px; background-color: #1e1e1e; min-height: 40px; color: #cccccc;")
+        self.lbl_input.setStyleSheet("border: 1px solid #383b3f; padding: 10px; background-color: #232527; min-height: 40px; color: #e9eaec;")
         self.lbl_input.setWordWrap(True)
         input_layout.addWidget(self.lbl_input)
 
@@ -368,11 +280,12 @@ class GenerateTrainingImagesWindow(QMainWindow):
         self.btn_choose_output = QPushButton("Choose...")
         self.btn_choose_output.clicked.connect(self.choose_output_dir)
         self.btn_choose_output.setMaximumWidth(100)
+        make_small(self.btn_choose_output)
         output_row.addWidget(self.btn_choose_output)
         settings_layout.addLayout(output_row)
 
         output_info = QLabel("A 'training_images' subfolder will be created in the chosen directory")
-        output_info.setStyleSheet("color: #999999; font-style: italic; margin-top: 5px;")
+        output_info.setStyleSheet("color: #a2a7ad; font-style: italic; margin-top: 5px;")
         output_info.setWordWrap(True)
         settings_layout.addWidget(output_info)
 
@@ -382,6 +295,7 @@ class GenerateTrainingImagesWindow(QMainWindow):
         # Control buttons
         ctrl_row = QHBoxLayout()
         self.btn_start = QPushButton("Generate Images")
+        make_main(self.btn_start)
         self.btn_start.clicked.connect(self.start_extraction)
         self.btn_start.setEnabled(False)
         ctrl_row.addWidget(self.btn_start)
@@ -389,27 +303,6 @@ class GenerateTrainingImagesWindow(QMainWindow):
         self.btn_stop = QPushButton("Stop")
         self.btn_stop.clicked.connect(self.stop_extraction)
         self.btn_stop.setEnabled(False)
-        self.btn_stop.setStyleSheet("""
-            QPushButton {
-                background-color: #c42b1c;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-                min-height: 20px;
-            }
-            QPushButton:hover {
-                background-color: #a52314;
-            }
-            QPushButton:pressed {
-                background-color: #8b1d10;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-        """)
         ctrl_row.addWidget(self.btn_stop)
         ctrl_row.addStretch()
 
@@ -431,13 +324,13 @@ class GenerateTrainingImagesWindow(QMainWindow):
         progress_layout.addWidget(self.progress_bar)
 
         status_label = QLabel("Status Log:")
-        status_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #cccccc;")
+        status_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #e9eaec;")
         progress_layout.addWidget(status_label)
 
         self.txt_log = QTextEdit()
         self.txt_log.setReadOnly(True)
         self.txt_log.setFont(QFont("Courier New", 9))
-        self.txt_log.setStyleSheet("background-color: #1e1e1e; border: 1px solid #3f3f3f; color: #cccccc;")
+        self.txt_log.setStyleSheet("background-color: #232527; border: 1px solid #383b3f; color: #e9eaec;")
         progress_layout.addWidget(self.txt_log)
 
         progress_group.setLayout(progress_layout)

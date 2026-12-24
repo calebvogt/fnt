@@ -135,7 +135,7 @@ class LivePreview:
         self._img.setAlignment(Qt.AlignCenter)
         self._img.setMinimumSize(480, 270)
         self._img.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)   # the window sets its size, not the picture
-        self._img.setStyleSheet("background: #111; color: #888; border: 1px solid #444;")
+        self._img.setStyleSheet("background: #111; color: #a2a7ad; border: 1px solid #383b3f;")
         self._lines = QLabel("")
         self._lines.setStyleSheet("font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 12px;")
         self._lines.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -144,7 +144,7 @@ class LivePreview:
         self._bar.setTextVisible(True)
         self._bar.setFormat("")
         foot = QLabel("This window only watches. Closing it turns the preview off; the run carries on.")
-        foot.setStyleSheet("color: #888; font-size: 11px;")
+        foot.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         for x in (self._head, self._img, self._lines, self._bar, foot):
             lay.addWidget(x, 1 if x is self._img else 0)
         w.resize(1100, 780)

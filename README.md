@@ -109,6 +109,10 @@ conda activate fnt
 fnt
 ```
 
+The launcher lists the tools by area. Type in **Find a tool** (Ctrl+F) to get to
+one by name or by what it does. Many tools also run from a terminal: `fnt --help`
+lists the commands, and `fnt <command> --help` explains one.
+
 ### FNT-AI (optional offline assistant)
 
 FNT-AI runs a small language model on your computer. Ask it in plain words, and

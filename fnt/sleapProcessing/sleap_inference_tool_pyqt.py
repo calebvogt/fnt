@@ -26,6 +26,8 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import QThread, pyqtSignal, Qt, QTimer
 from PyQt5.QtGui import QFont, QTextCursor, QColor
 
+from fnt.theme import apply_dark_theme, heading_font, make_main, make_small
+
 # ---------------------------------------------------------------------------
 # Console-output parsing
 #
@@ -1232,101 +1234,19 @@ class VideoInferenceWindow(QWidget):
         # compressing the option rows into each other.
         self.setMinimumSize(820, 500)
         
-        # Apply dark theme styling. This is applied to the scroll *content*
-        # widget (see the end of this method), not to `self`: with the whole UI
-        # nested inside a QScrollArea, styling only `self` no longer reliably
-        # cascades the QPushButton rule down to the buttons, leaving them
-        # looking like flat text. Owning the stylesheet on the widget that
-        # directly parents the buttons keeps them blue.
-        self._app_stylesheet = """
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QListWidget {
-                background-color: #1e1e1e;
-                alternate-background-color: #232323;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                color: #cccccc;
-                padding: 2px;
-                outline: none;
-            }
-            QListWidget::item {
-                padding: 5px 8px;
-                border-radius: 3px;
-            }
-            QListWidget::item:hover {
-                background-color: #2f2f2f;
-            }
-            QListWidget::item:selected {
-                background-color: #0078d4;
-                color: #ffffff;
-            }
-            QTextEdit {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                color: #cccccc;
-                font-family: Consolas, Courier New, monospace;
-            }
-            QCheckBox {
-                color: #cccccc;
-                spacing: 8px;
-                font-family: Consolas, Courier New, monospace;
-            }
-        """
-        # A minimal sheet on the window itself so the frame/background is dark
-        # even in the sliver the scroll area doesn't cover.
-        self.setStyleSheet("QWidget { background-color: #2b2b2b; color: #cccccc; }")
+        apply_dark_theme()
 
         layout = QVBoxLayout()
         
         # Title
         title = QLabel("SLEAP Video Inference")
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; background-color: transparent;")
+        title.setFont(heading_font(20))
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
         
         # Description
         desc = QLabel("Run SLEAP inference with optional tracking\nAutomatically converts output to CSV format")
-        desc.setFont(QFont("Arial", 10))
-        desc.setStyleSheet("color: #999999; font-style: italic; background-color: transparent; margin-bottom: 10px;")
+        desc.setStyleSheet("color: #a2a7ad; background-color: transparent; margin-bottom: 10px;")
         desc.setAlignment(Qt.AlignCenter)
         layout.addWidget(desc)
         
@@ -1360,7 +1280,7 @@ class VideoInferenceWindow(QWidget):
         video_layout.addWidget(self.folder_list)
 
         self.lbl_video_summary = QLabel("No videos selected")
-        self.lbl_video_summary.setStyleSheet("color: #999999; font-size: 11px;")
+        self.lbl_video_summary.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         video_layout.addWidget(self.lbl_video_summary)
 
         video_group.setLayout(video_layout)
@@ -1404,23 +1324,6 @@ class VideoInferenceWindow(QWidget):
 
         self.combo_install = QComboBox()
         self.combo_install.setMinimumWidth(320)
-        self.combo_install.setStyleSheet("""
-            QComboBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                padding: 5px;
-                border-radius: 3px;
-            }
-            QComboBox::drop-down {
-                border: none;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                selection-background-color: #0078d4;
-            }
-        """)
         self.combo_install.setToolTip(
             "SLEAP installed as a uv tool (⚡) or inside a conda environment (🐍)."
         )
@@ -1430,11 +1333,13 @@ class VideoInferenceWindow(QWidget):
         btn_refresh_envs = QPushButton("Refresh")
         btn_refresh_envs.clicked.connect(self.detect_sleap_installations)
         btn_refresh_envs.setMaximumWidth(80)
+        make_small(btn_refresh_envs)
         env_select_layout.addWidget(btn_refresh_envs)
 
         btn_test_sleap = QPushButton("Test SLEAP")
         btn_test_sleap.clicked.connect(self.test_sleap_install)
         btn_test_sleap.setMaximumWidth(100)
+        make_small(btn_test_sleap)
         env_select_layout.addWidget(btn_test_sleap)
 
         env_select_layout.addStretch()
@@ -1442,7 +1347,7 @@ class VideoInferenceWindow(QWidget):
 
         # Installation status
         self.lbl_env_status = QLabel("Click 'Refresh' to detect SLEAP installations")
-        self.lbl_env_status.setStyleSheet("color: #999999; font-style: italic;")
+        self.lbl_env_status.setStyleSheet("color: #a2a7ad; font-style: italic;")
         env_layout.addWidget(self.lbl_env_status)
 
         env_group.setLayout(env_layout)
@@ -1467,7 +1372,7 @@ class VideoInferenceWindow(QWidget):
         gpu_row.addWidget(self.chk_use_gpu)
 
         self.lbl_gpu_status = QLabel("Detecting GPU...")
-        self.lbl_gpu_status.setStyleSheet("color: #999999; font-style: italic;")
+        self.lbl_gpu_status.setStyleSheet("color: #a2a7ad; font-style: italic;")
         gpu_row.addWidget(self.lbl_gpu_status)
 
         gpu_row.addStretch()
@@ -1479,17 +1384,6 @@ class VideoInferenceWindow(QWidget):
             "deep-learning backend can actually see it (takes ~30s)."
         )
         self.btn_check_gpu.clicked.connect(lambda: self.probe_gpu(verbose=True))
-        self.btn_check_gpu.setStyleSheet("""
-            QPushButton {
-                background-color: #3f3f3f;
-                color: #cccccc;
-                padding: 4px 10px;
-                font-size: 9pt;
-            }
-            QPushButton:hover {
-                background-color: #4f4f4f;
-            }
-        """)
         gpu_row.addWidget(self.btn_check_gpu)
 
         options_layout.addLayout(gpu_row)
@@ -1522,46 +1416,12 @@ class VideoInferenceWindow(QWidget):
         self.combo_tracker = QComboBox()
         self.combo_tracker.addItems(["simple", "flow", "simplemaxtracks", "flowmaxtracks", "None"])
         self.combo_tracker.setCurrentText("simple")
-        self.combo_tracker.setStyleSheet("""
-            QComboBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                padding: 5px;
-                border-radius: 3px;
-            }
-            QComboBox::drop-down {
-                border: none;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                selection-background-color: #0078d4;
-            }
-        """)
         grid_layout.addWidget(self.combo_tracker, 0, 1)
         
         grid_layout.addWidget(QLabel("Similarity Method:"), 0, 2)
         self.combo_similarity = QComboBox()
         self.combo_similarity.addItems(["instance", "normalized_instance", "object_keypoint", "centroid", "iou"])
         self.combo_similarity.setCurrentText("instance")
-        self.combo_similarity.setStyleSheet("""
-            QComboBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                padding: 5px;
-                border-radius: 3px;
-            }
-            QComboBox::drop-down {
-                border: none;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                selection-background-color: #0078d4;
-            }
-        """)
         grid_layout.addWidget(self.combo_similarity, 0, 3)
         
         # Row 2: Match Method and Max Tracks
@@ -1569,23 +1429,6 @@ class VideoInferenceWindow(QWidget):
         self.combo_match = QComboBox()
         self.combo_match.addItems(["greedy", "hungarian"])
         self.combo_match.setCurrentText("greedy")
-        self.combo_match.setStyleSheet("""
-            QComboBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                padding: 5px;
-                border-radius: 3px;
-            }
-            QComboBox::drop-down {
-                border: none;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                selection-background-color: #0078d4;
-            }
-        """)
         grid_layout.addWidget(self.combo_match, 1, 1)
         
         grid_layout.addWidget(QLabel("Max Tracks:"), 1, 2)
@@ -1594,15 +1437,6 @@ class VideoInferenceWindow(QWidget):
         self.spin_max_tracks.setMaximum(50)
         self.spin_max_tracks.setValue(0)  # 0 = no limit
         self.spin_max_tracks.setSpecialValueText("No limit")
-        self.spin_max_tracks.setStyleSheet("""
-            QSpinBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                padding: 5px;
-                border-radius: 3px;
-            }
-        """)
         grid_layout.addWidget(self.spin_max_tracks, 1, 3)
         
         # Row 3: Track Window and Robust Quantile
@@ -1612,15 +1446,6 @@ class VideoInferenceWindow(QWidget):
         self.spin_track_window.setMaximum(20)
         self.spin_track_window.setValue(10)  # Default is 10 in SLEAP 1.5.2
         self.spin_track_window.setToolTip("How many frames back to look for matches")
-        self.spin_track_window.setStyleSheet("""
-            QSpinBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                padding: 5px;
-                border-radius: 3px;
-            }
-        """)
         grid_layout.addWidget(self.spin_track_window, 2, 1)
         
         grid_layout.addWidget(QLabel("Robust Quantile:"), 2, 2)
@@ -1630,15 +1455,6 @@ class VideoInferenceWindow(QWidget):
         self.spin_robust.setSingleStep(0.05)
         self.spin_robust.setValue(0.95)  # Default is 0.95 (robust) in SLEAP 1.5.2
         self.spin_robust.setToolTip("Robust quantile of similarity score (1.0 = use max, non-robust)")
-        self.spin_robust.setStyleSheet("""
-            QDoubleSpinBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                padding: 5px;
-                border-radius: 3px;
-            }
-        """)
         grid_layout.addWidget(self.spin_robust, 2, 3)
 
         tracking_layout.addLayout(grid_layout)
@@ -1670,15 +1486,6 @@ class VideoInferenceWindow(QWidget):
             "substantially faster but use more VRAM — try 16-32 on a 12 GB+\n"
             "card and lower it if inference runs out of memory."
         )
-        self.spin_batch_size.setStyleSheet("""
-            QSpinBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                padding: 5px;
-                border-radius: 3px;
-            }
-        """)
         batch_row.addWidget(self.spin_batch_size, 0, 1)
         # Match the settings grid's four-column proportions so "Batch Size:"
         # lines up under "Track Window:" and the spinner under its field.
@@ -1693,40 +1500,15 @@ class VideoInferenceWindow(QWidget):
         
         # Run and Stop Buttons
         btn_layout = QHBoxLayout()
-        self.btn_run = QPushButton("▶️ Run Inference")
+        self.btn_run = QPushButton("Run Inference")
         self.btn_run.clicked.connect(self.run_inference)
         self.btn_run.setEnabled(False)
-        self.btn_run.setStyleSheet("""
-            QPushButton {
-                background-color: #16825d;
-                padding: 10px;
-                font-size: 13px;
-            }
-            QPushButton:hover {
-                background-color: #1a9667;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-            }
-        """)
+        make_main(self.btn_run)
         btn_layout.addWidget(self.btn_run)
         
-        self.btn_stop = QPushButton("⏹️ Stop Processing")
+        self.btn_stop = QPushButton("Stop Processing")
         self.btn_stop.clicked.connect(self.stop_inference)
         self.btn_stop.setEnabled(False)
-        self.btn_stop.setStyleSheet("""
-            QPushButton {
-                background-color: #c42b1c;
-                padding: 10px;
-                font-size: 13px;
-            }
-            QPushButton:hover {
-                background-color: #d83b2c;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-            }
-        """)
         btn_layout.addWidget(self.btn_stop)
         
         btn_layout.addStretch()
@@ -1749,27 +1531,13 @@ class VideoInferenceWindow(QWidget):
         log_layout.addWidget(self.log_output)
 
         log_btn_layout = QHBoxLayout()
-        secondary_btn_style = """
-            QPushButton {
-                background-color: #3f3f3f;
-                color: #cccccc;
-                padding: 5px 12px;
-                font-size: 9pt;
-            }
-            QPushButton:hover {
-                background-color: #4f4f4f;
-            }
-        """
-
         self.btn_copy_log = QPushButton("Copy Logs to Clipboard")
         self.btn_copy_log.setToolTip("Copy the full processing log to the clipboard")
         self.btn_copy_log.clicked.connect(self.copy_logs_to_clipboard)
-        self.btn_copy_log.setStyleSheet(secondary_btn_style)
         log_btn_layout.addWidget(self.btn_copy_log)
 
         btn_clear_log = QPushButton("Clear Log")
         btn_clear_log.clicked.connect(self.clear_logs)
-        btn_clear_log.setStyleSheet(secondary_btn_style)
         log_btn_layout.addWidget(btn_clear_log)
 
         log_btn_layout.addStretch()
@@ -1783,8 +1551,6 @@ class VideoInferenceWindow(QWidget):
         # option rows keep their natural height and the window scrolls instead.
         content = QWidget()
         content.setLayout(layout)
-        # Own the full theme here (see note where _app_stylesheet is defined).
-        content.setStyleSheet(self._app_stylesheet)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -1795,7 +1561,7 @@ class VideoInferenceWindow(QWidget):
         # stylesheet in the cascade (which is what flattened the buttons before).
         scroll.viewport().setAutoFillBackground(True)
         pal = scroll.viewport().palette()
-        pal.setColor(scroll.viewport().backgroundRole(), QColor("#2b2b2b"))
+        pal.setColor(scroll.viewport().backgroundRole(), QColor("#1c1d1f"))
         scroll.viewport().setPalette(pal)
 
         outer = QVBoxLayout()
@@ -1910,7 +1676,7 @@ class VideoInferenceWindow(QWidget):
         text = self.log_output.toPlainText()
         QApplication.clipboard().setText(text)
         line_count = len(text.splitlines())
-        self.btn_copy_log.setText(f"✅ Copied {line_count} lines")
+        self.btn_copy_log.setText(f"Copied {line_count} lines")
         QTimer.singleShot(2000, lambda: self.btn_copy_log.setText("Copy Logs to Clipboard"))
 
     def clear_logs(self):
@@ -1932,7 +1698,6 @@ class VideoInferenceWindow(QWidget):
         dialog.setOption(QFileDialog.DontUseNativeDialog, True)
         if file_mode == QFileDialog.Directory:
             dialog.setOption(QFileDialog.ShowDirsOnly, True)
-        dialog.setStyleSheet(self._app_stylesheet)  # keep it dark like the tool
         if allow_multi_dirs:
             # Directory mode is single-select by default; flip the internal
             # list/tree views to extended selection so several folders can be
@@ -2074,7 +1839,7 @@ class VideoInferenceWindow(QWidget):
         install = self.combo_install.currentData()
         self.btn_check_gpu.setEnabled(False)
         self.lbl_gpu_status.setText("Detecting GPU...")
-        self.lbl_gpu_status.setStyleSheet("color: #0078d4; font-style: italic;")
+        self.lbl_gpu_status.setStyleSheet("color: #17a2e0; font-style: italic;")
         if verbose:
             self.log(f"🔍 Checking GPU availability"
                      f"{f' for {describe_install(install)}' if install else ''}...")
@@ -2160,7 +1925,7 @@ class VideoInferenceWindow(QWidget):
         self.combo_install.clear()
         self.combo_install.addItem("Detecting SLEAP installations...", None)
         self.lbl_env_status.setText("Detecting SLEAP installations...")
-        self.lbl_env_status.setStyleSheet("color: #0078d4;")
+        self.lbl_env_status.setStyleSheet("color: #17a2e0;")
         QApplication.processEvents()
 
         try:
@@ -2198,7 +1963,7 @@ class VideoInferenceWindow(QWidget):
             if n_conda:
                 found.append(f"{n_conda} conda environment(s)")
             summary = "Found SLEAP in " + " and ".join(found)
-            self.lbl_env_status.setStyleSheet("color: #cccccc;")
+            self.lbl_env_status.setStyleSheet("color: #e9eaec;")
         else:
             summary = ("No SLEAP found in any uv tool or conda environment "
                        "— pick one manually if you know where it lives")
@@ -2244,7 +2009,7 @@ class VideoInferenceWindow(QWidget):
 
         where = describe_install(install)
         self.lbl_env_status.setText(f"Testing SLEAP in {where}...")
-        self.lbl_env_status.setStyleSheet("color: #0078d4;")
+        self.lbl_env_status.setStyleSheet("color: #17a2e0;")
         self.log(f"🔍 Testing SLEAP in {where}")
         QApplication.processEvents()
 

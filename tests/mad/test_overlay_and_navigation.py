@@ -2,8 +2,8 @@
 
 Two things worth pinning down, because both have moved before:
 
-* **Colour is semantic.** Confirmed is green, pending yellow, rejected red,
-  selected white -- and it stays that way whichever Color Map is loaded. An
+* **Colour is semantic.** Accepted is blue, pending yellow, rejected grey (and
+  dashed), selected white -- never red against green -- and it stays that way whichever Color Map is loaded. An
   earlier revision derived the palette from the colormap to maximise contrast;
   the cost was that a screenshot could not be read without knowing which map
   produced it, which is worse than the contrast was good. Legibility is the
@@ -28,8 +28,8 @@ import fnt.usv.mad_pyqt as M
 from fnt.usv.audio_widgets import WaveformOverviewWidget
 
 DARK_MAPS = ('viridis', 'magma', 'inferno', 'grayscale')
-GREEN, YELLOW, RED, WHITE = ((55, 230, 95), (255, 215, 40),
-                             (255, 60, 60), (255, 255, 255))
+BLUE, YELLOW, GREY, WHITE = ((86, 180, 233), (255, 215, 40),
+                             (201, 206, 211), (255, 255, 255))
 _APP = None
 
 
@@ -48,9 +48,9 @@ def app():
 def test_every_dark_colormap_uses_the_same_semantic_colours():
     for cmap in DARK_MAPS:
         pal = M._OVERLAY_PALETTES[cmap]
-        assert pal['confirmed'] == GREEN, cmap
+        assert pal['confirmed'] == BLUE, cmap
         assert pal['pending'] == YELLOW, cmap
-        assert pal['rejected'] == RED, cmap
+        assert pal['rejected'] == GREY, cmap
         assert pal['selected'] == WHITE, cmap
 
 
@@ -64,8 +64,8 @@ def test_the_light_background_keeps_the_hues_but_flips_the_contrast():
     would vanish on it, so the meanings darken and the halo goes white."""
     inv = M._OVERLAY_PALETTES['grayscale_inv']
     r, g, b = inv['confirmed']
-    assert g > r and g > b, "confirmed must still read as green"
-    assert inv['rejected'][0] > max(inv['rejected'][1:]), "rejected still red"
+    assert b > r and b > g, "confirmed must still read as blue"
+    assert max(inv['rejected']) - min(inv['rejected']) < 20, "rejected still grey"
     assert inv['halo'] == WHITE
     assert inv['selected'] != WHITE, "a white selection is invisible here"
 
@@ -84,7 +84,7 @@ def _overview(n_marks=3000, width=400):
     ov.resize(width, 40)
     ov.set_audio_data(
         np.random.default_rng(0).normal(0, .1, 40_000).astype(np.float32), 4000)
-    pend, conf = (QColor(*YELLOW), 2), (QColor(*GREEN), 0)
+    pend, conf = (QColor(*YELLOW), 2), (QColor(*BLUE), 0)
     ov.set_status_marks([(i / 300.0, *(pend if i % 97 == 0 else conf))
                          for i in range(n_marks)])
     return ov
@@ -94,7 +94,7 @@ def test_ticks_never_paint_over_the_waveform():
     """The strip's job is showing the waveform; ticks live in a lane above it."""
     ov = _overview()
     img = ov.grab().toImage()
-    tick_colours = {GREEN, YELLOW, RED}
+    tick_colours = {BLUE, YELLOW, GREY}
     for x in range(0, ov.width(), 3):
         c = QColor(img.pixel(x, int(ov.height() * 0.6)))
         assert (c.red(), c.green(), c.blue()) not in tick_colours, f"x={x}"
@@ -113,7 +113,7 @@ def test_legacy_two_tuples_are_still_accepted():
     ov = WaveformOverviewWidget()
     ov.resize(400, 40)
     ov.set_audio_data(np.zeros(4000, dtype=np.float32), 4000)
-    ov.set_status_marks([(0.5, QColor(*RED)), (0.6, QColor(*GREEN))])
+    ov.set_status_marks([(0.5, QColor(*GREY)), (0.6, QColor(*BLUE))])
     assert ov.grab().toImage().width() > 0
 
 

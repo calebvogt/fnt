@@ -1,14 +1,18 @@
-"""Colours and the stylesheet for the FED3 window, matching FNT's dark theme."""
+"""Colours and the stylesheet for the FED3 window: FNT's shared look
+(:mod:`fnt.theme`) plus the few widgets only this window has."""
 
-BACKGROUND = "#2b2b2b"
-PANEL = "#1e1e1e"
-BORDER = "#3f3f3f"
-TEXT = "#cccccc"
-MUTED = "#8a8a8a"
-ACCENT = "#0078d4"
-GOOD = "#4caf50"
-WARN = "#e0a030"
-BAD = "#e05050"
+from fnt import theme as shared
+
+BACKGROUND = shared.BG
+PANEL = shared.PANEL
+BORDER = shared.LINE
+TEXT = shared.FG
+MUTED = shared.DIM
+ACCENT = shared.ACCENT_HEX
+ON_ACCENT = shared.ON_ACCENT
+GOOD = shared.ACCEPTED
+WARN = shared.WARNING
+BAD = shared.ERROR
 LOG_PHASE = "#4fc3f7"           # phase changes in the log
 LOG_MANUAL = "#ce93d8"          # things a person did
 
@@ -21,15 +25,16 @@ QWidget {{ background-color: {BACKGROUND}; color: {TEXT}; font-size: 10pt; }}
 QGroupBox {{ border: 1px solid {BORDER}; border-radius: 4px; margin-top: 14px;
              padding: 8px; font-weight: bold; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 4px; }}
-QPushButton {{ background-color: {ACCENT}; color: white; border: none;
-               padding: 6px 14px; border-radius: 4px; font-weight: bold; }}
-QPushButton:hover {{ background-color: #106ebe; }}
-QPushButton:pressed {{ background-color: #005a9e; }}
+QPushButton {{ background-color: {ACCENT}; color: {ON_ACCENT}; border: none;
+               padding: 6px 14px; border-radius: 6px; font-weight: 600; }}
+QPushButton:hover {{ background-color: {shared.ACCENT_HOVER}; }}
+QPushButton:pressed {{ background-color: {shared.ACCENT_DOWN}; }}
 QPushButton:disabled {{ background-color: {BORDER}; color: {MUTED}; padding: 6px 14px; }}
 QPushButton[quiet="true"] {{ background-color: {PANEL}; color: {TEXT};
                              border: 1px solid {BORDER}; font-weight: normal; }}
 QPushButton[quiet="true"]:hover {{ background-color: {BORDER}; }}
-QPushButton[danger="true"] {{ background-color: #a33; }}
+QPushButton[danger="true"] {{ background-color: {shared.CARD}; color: {BAD};
+                              border: 1px solid {BAD}; }}
 QPushButton::menu-indicator {{ image: none; width: 0; }}   /* the label carries its own ▾ */
 QLineEdit, QPlainTextEdit, QComboBox, QSpinBox, QListWidget, QTableWidget {{
     background-color: {PANEL}; border: 1px solid {BORDER}; border-radius: 3px; padding: 3px; }}
@@ -51,7 +56,7 @@ QPushButton#disclosure {{ background: transparent; color: {TEXT}; padding: 3px 6
 QPushButton#disclosure:hover {{ background-color: {BORDER}; }}
 QPlainTextEdit#log {{ border: none; border-radius: 0; }}
 QPushButton[small="true"] {{ padding: 3px 9px; font-size: 9pt; }}
-QPushButton[small="true"]:checked {{ background-color: #f1c40f; color: black; border-color: #f1c40f; }}
+QPushButton[small="true"]:checked {{ background-color: {WARN}; color: black; border-color: {WARN}; }}
 QSplitter::handle {{ background-color: {BORDER}; }}
 QSplitter::handle:vertical {{ height: 3px; }}
 QSplitter::handle:horizontal {{ width: 3px; }}

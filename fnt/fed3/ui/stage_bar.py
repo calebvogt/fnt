@@ -47,7 +47,8 @@ class StageBar(QWidget):
                 label.setText(text)
                 style = f"color: {colour}; font-weight: {weight}; padding: 2px 8px;"
                 if n == current:
-                    style += (f"background-color: {theme.ACCENT if state != 'stopped' else theme.BORDER};"
-                              " border-radius: 9px; color: white;")
+                    on = state != "stopped"
+                    style += (f"background-color: {theme.ACCENT if on else theme.BORDER}; border-radius: 9px;"
+                              f" color: {theme.ON_ACCENT if on else theme.TEXT};")
                 label.setStyleSheet(style)
         self.note.setText(note)

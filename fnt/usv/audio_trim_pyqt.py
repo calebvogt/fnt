@@ -8,7 +8,8 @@ from scipy import signal
 from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
                              QPushButton, QLabel, QFileDialog, QMessageBox, 
                              QGroupBox, QLineEdit, QSpinBox, QDoubleSpinBox, QCheckBox)
-from PyQt5.QtGui import QFont
+
+from fnt.theme import apply_dark_theme, heading_font, make_main
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.backends.backend_qt5agg import NavigationToolbar2QT as NavigationToolbar
 from matplotlib.figure import Figure
@@ -31,84 +32,18 @@ class AudioTrimWindow(QWidget):
         self.setGeometry(100, 100, 1200, 800)
         
         # Apply dark theme styling
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-                font-family: Arial;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-                min-height: 20px;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLineEdit, QSpinBox, QDoubleSpinBox {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QCheckBox {
-                color: #cccccc;
-                spacing: 5px;
-            }
-            QCheckBox::indicator {
-                width: 18px;
-                height: 18px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-            }
-            QCheckBox::indicator:checked {
-                background-color: #0078d4;
-                border-color: #0078d4;
-            }
-        """)
+        apply_dark_theme()
         
         layout = QVBoxLayout()
         
         # Title
         title = QLabel("Trim Audio File with Frequency Filter")
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; background-color: transparent;")
+        title.setFont(heading_font(20))
         layout.addWidget(title)
         
         # Description
         desc = QLabel("Load an audio file, visualize spectrogram, select time range, and filter frequency range")
-        desc.setFont(QFont("Arial", 10))
-        desc.setStyleSheet("color: #999999; margin-bottom: 10px; font-style: italic; background-color: transparent;")
+        desc.setStyleSheet("color: #a2a7ad; margin-bottom: 10px; font-style: italic; background-color: transparent;")
         layout.addWidget(desc)
         
         # File selection group
@@ -123,7 +58,7 @@ class AudioTrimWindow(QWidget):
         file_layout.addLayout(btn_layout)
         
         self.lbl_file = QLabel("No file loaded")
-        self.lbl_file.setStyleSheet("color: #999999; font-style: italic; background-color: transparent;")
+        self.lbl_file.setStyleSheet("color: #a2a7ad; font-style: italic; background-color: transparent;")
         file_layout.addWidget(self.lbl_file)
         
         file_group.setLayout(file_layout)
@@ -143,7 +78,7 @@ class AudioTrimWindow(QWidget):
         
         # Info label
         self.lbl_info = QLabel("Use the pan/zoom tools to navigate the spectrogram")
-        self.lbl_info.setStyleSheet("color: #999999; font-style: italic; margin-top: 5px; background-color: transparent;")
+        self.lbl_info.setStyleSheet("color: #a2a7ad; font-style: italic; margin-top: 5px; background-color: transparent;")
         spec_layout.addWidget(self.lbl_info)
         
         spec_group.setLayout(spec_layout)
@@ -197,7 +132,7 @@ class AudioTrimWindow(QWidget):
         
         # Duration display
         self.lbl_duration = QLabel("Selected duration: 0.000 s")
-        self.lbl_duration.setStyleSheet("font-weight: bold; margin-top: 5px; color: #cccccc; background-color: transparent;")
+        self.lbl_duration.setStyleSheet("font-weight: bold; margin-top: 5px; color: #e9eaec; background-color: transparent;")
         trim_layout.addWidget(self.lbl_duration)
         
         # Heterodyne option
@@ -225,6 +160,7 @@ class AudioTrimWindow(QWidget):
         # Process button
         btn_layout = QHBoxLayout()
         self.btn_process = QPushButton("Trim and Save Audio")
+        make_main(self.btn_process)
         self.btn_process.clicked.connect(self.trim_audio)
         self.btn_process.setEnabled(False)
         btn_layout.addWidget(self.btn_process)
@@ -278,7 +214,7 @@ class AudioTrimWindow(QWidget):
             
             # Update UI
             self.lbl_file.setText(f"{os.path.basename(file_path)}")
-            self.lbl_file.setStyleSheet("color: #cccccc; background-color: transparent;")
+            self.lbl_file.setStyleSheet("color: #e9eaec; background-color: transparent;")
             
             # Update time spinbox maximum
             duration = len(self.audio_data) / self.sample_rate

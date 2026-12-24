@@ -19,8 +19,10 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from fnt.theme import make_small
+
 GREEN, VIOLET, BLUE, AMBER, RED = "#1baf7a", "#a070e0", "#4a90e2", "#f0a020", "#e05050"
-GREY, CYAN = "#b0b0b0", "#40c8d0"
+GREY, CYAN = "#a2a7ad", "#40c8d0"
 
 
 class PreviewPane(QWidget):
@@ -49,10 +51,10 @@ class PreviewPane(QWidget):
         self.video.setAlignment(Qt.AlignCenter)
         self.video.setMinimumSize(320, 180)
         self.video.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.video.setStyleSheet("background: #111; color: #777;")
+        self.video.setStyleSheet("background: #111; color: #a2a7ad;")
         lay.addWidget(self.video, 5)
 
-        pg.setConfigOptions(antialias=False, background="#1e1e1e", foreground="#cccccc")
+        pg.setConfigOptions(antialias=False, background="#232527", foreground="#e9eaec")
         self.plots = pg.GraphicsLayoutWidget()
         self.p_sig = self.plots.addPlot(row=0, col=0)
         self.p_dff = self.plots.addPlot(row=1, col=0)
@@ -98,6 +100,7 @@ class PreviewPane(QWidget):
         row = QHBoxLayout()
         self.btn_play = QPushButton("Play")
         self.btn_play.setFixedWidth(70)
+        make_small(self.btn_play)
         self.btn_play.clicked.connect(self.toggle_play)
         row.addWidget(self.btn_play)
         self.slider = QSlider(Qt.Horizontal)

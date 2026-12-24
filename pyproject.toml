@@ -121,4 +121,4 @@ Issues = "https://github.com/calebvogt/fnt/issues"
 include = ["fnt*"]
 
 [tool.setuptools.package-data]
-fnt = ["../icons/*.ico", "../icons/*.png", "fed3/ui/*.svg", "assistant/models.toml", "assistant/evals/*.toml", "assistant/pack/*.json"]
+fnt = ["../icons/*.ico", "../icons/*.png", "theme_icons/*.png", "fed3/ui/*.svg", "assistant/models.toml", "assistant/evals/*.toml", "assistant/pack/*.json"]

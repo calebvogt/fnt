@@ -140,7 +140,7 @@ class MADExportDialog(QDialog):
             "<i>Exporting again into the same folder reads only the recordings "
             "whose .mad changed since.</i>")
         blurb.setWordWrap(True)
-        blurb.setStyleSheet("color: #bbbbbb; font-size: 10px;")
+        blurb.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         v.addWidget(blurb)
 
         # --- recordings ---------------------------------------------------
@@ -245,7 +245,7 @@ class MADExportDialog(QDialog):
         self.progress.setVisible(False)
         v.addWidget(self.progress)
         self.lbl_status = QLabel("")
-        self.lbl_status.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_status.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_status.setWordWrap(True)
         v.addWidget(self.lbl_status)
         self.log_view = QPlainTextEdit()

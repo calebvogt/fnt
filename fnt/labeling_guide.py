@@ -86,7 +86,7 @@ class GuideDialog(QDialog):
         v.addWidget(self.edit, 1)
         row = QHBoxLayout()
         self.lbl_path = QLabel(guide_path(project_dir))
-        self.lbl_path.setStyleSheet("color:#999; font-size:10px;")
+        self.lbl_path.setStyleSheet("color:#a2a7ad; font-size:10px;")
         self.lbl_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
         row.addWidget(self.lbl_path, 1)
         self.btn_edit = QPushButton("Edit")

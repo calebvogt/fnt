@@ -294,7 +294,7 @@ def test_the_training_window_is_dark():
     """Unowned, it no longer inherited the main window's stylesheet and came
     up in light mode (seen with --training-window-only)."""
     w = window()
-    assert w._seg_train_window.styleSheet() == G.DARK_STYLESHEET
+    assert w._seg_train_window.palette().window().color().lightness() < 60
     w.close()
 
 

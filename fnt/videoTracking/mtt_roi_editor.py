@@ -297,7 +297,7 @@ class ROIEditorDialog(QDialog):
                       "the last corner, Esc drops the outline. Drag a finished outline's "
                       "corners to adjust it.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #aaaaaa; font-size: 10px;")
+        hint.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.chk_model_view = QCheckBox("Show what the model sees")
         self.chk_model_view.setToolTip("The frame as training and prediction prepare it: cut to\n"
                                        "the box around the included area, the rest grey.")
@@ -331,7 +331,7 @@ class ROIEditorDialog(QDialog):
         btn_clear.clicked.connect(self._clear_all)
         self.lbl_info = QLabel()
         self.lbl_info.setWordWrap(True)
-        self.lbl_info.setStyleSheet("color: #aaaaaa; font-size: 10px;")
+        self.lbl_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         btn_save = QPushButton("Save")
         btn_save.setAutoDefault(False)
         btn_save.clicked.connect(self.accept)

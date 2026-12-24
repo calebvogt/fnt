@@ -19,6 +19,7 @@ import random
 import re
 import shutil
 import sys
+import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -35,7 +36,7 @@ from PyQt5.QtWidgets import (
     QDoubleSpinBox, QLineEdit, QCheckBox, QSlider,
     QTextEdit, QSplitter, QToolTip, QAbstractSpinBox, QAbstractSlider,
 )
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QPointF, QRectF, QTimer, QSettings
+from PyQt5.QtCore import QObject, Qt, QThread, pyqtSignal, QPointF, QRectF, QTimer, QSettings
 from PyQt5.QtGui import (
     QImage, QPixmap, QFont, QFontMetrics, QColor, QPainter, QPen, QBrush,
     QPolygonF, QWheelEvent, QMouseEvent, QKeyEvent, QPainterPath,
@@ -45,70 +46,6 @@ from .ethogram import BEHAVIOR_COLORS
 
 VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".wmv", ".flv", ".webm"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif"}
-
-DARK_STYLESHEET = """
-    QMainWindow, QWidget { background-color: #2b2b2b; color: #cccccc; }
-    QMenuBar { background-color: #2b2b2b; color: #cccccc; }
-    QMenuBar::item:selected { background-color: #3c3c3c; }
-    QMenu { background-color: #2b2b2b; color: #cccccc; border: 1px solid #555555; }
-    QMenu::item:selected { background-color: #2979ff; }
-    QGroupBox { border: 1px solid #555555; border-radius: 4px;
-                margin-top: 8px; padding-top: 14px; font-weight: bold; }
-    QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
-    QPushButton { background-color: #3c3c3c; border: 1px solid #555555;
-                  border-radius: 3px; padding: 5px 10px; color: #cccccc; }
-    QPushButton:hover { background-color: #4a4a4a; }
-    QPushButton:pressed { background-color: #555555; }
-    QPushButton:disabled { color: #666666; background-color: #333333; }
-    QPushButton:checked { background-color: #2979ff; color: white; }
-    QListWidget { background-color: #1e1e1e; border: 1px solid #444444;
-                  color: #cccccc; }
-    QListWidget::item:selected { background-color: #2979ff; color: white; }
-    QTreeWidget { background-color: #1e1e1e; border: 1px solid #444444;
-                  color: #cccccc; }
-    QTreeWidget::item:selected { background-color: #2979ff; color: white; }
-    QHeaderView::section { background-color: #333333; color: #cccccc;
-                           border: 1px solid #444444; padding: 2px 6px; }
-    QComboBox { background-color: #3c3c3c; border: 1px solid #555555;
-                border-radius: 3px; padding: 3px 6px; color: #cccccc; }
-    QComboBox QAbstractItemView { background-color: #3c3c3c; color: #cccccc;
-                                   selection-background-color: #2979ff; }
-    QSpinBox, QDoubleSpinBox { background-color: #3c3c3c; border: 1px solid #555555;
-                                border-radius: 3px; padding: 2px; color: #cccccc; }
-    QProgressBar { border: 1px solid #555555; border-radius: 3px;
-                   text-align: center; background-color: #1e1e1e; color: #cccccc; }
-    QProgressBar::chunk { background-color: #2979ff; border-radius: 3px; }
-    QScrollArea { border: none; }
-    QTabWidget::pane { border: 1px solid #555555; }
-    QTabBar::tab { background-color: #3c3c3c; color: #cccccc; padding: 6px 16px;
-                   border: 1px solid #555555; border-bottom: none; border-radius: 3px 3px 0 0; }
-    QTabBar::tab:selected { background-color: #2b2b2b; color: white; }
-    QTabBar::tab:hover { background-color: #4a4a4a; }
-    QScrollBar:vertical {
-        background-color: #1e1e1e; width: 12px;
-        border: 1px solid #3f3f3f; border-radius: 3px;
-    }
-    QScrollBar::handle:vertical {
-        background-color: #0078d4; border-radius: 2px; min-height: 20px; margin: 1px;
-    }
-    QScrollBar::handle:vertical:hover { background-color: #106ebe; }
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
-    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background-color: #1e1e1e; }
-    QScrollBar:horizontal {
-        background-color: #1e1e1e; height: 14px;
-        border: 1px solid #3f3f3f; border-radius: 3px;
-    }
-    QScrollBar::handle:horizontal {
-        background-color: #0078d4; border-radius: 2px; min-width: 20px; margin: 1px;
-    }
-    QScrollBar::handle:horizontal:hover { background-color: #106ebe; }
-    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
-    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background-color: #1e1e1e; }
-    QStatusBar { background-color: #252525; color: #999999; }
-    QLabel { color: #cccccc; }
-    QToolTip { background-color: #1e1e1e; color: #dddddd;
-               border: 1px solid #2979ff; border-radius: 3px; padding: 4px 6px; }
-"""
 
 CLASS_COLORS = [
     (0, 120, 255),   # blue
@@ -234,11 +171,11 @@ class ClassPickerDialog(QDialog):
         self.selected: Optional[str] = None
         self._default = current if current in self.categories else (self.categories[0] if self.categories else None)
         self.setStyleSheet(
-            "QDialog { background-color: #2b2b2b; color: #cccccc; }"
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; text-align: left; "
-            "border-radius: 3px; padding: 6px 10px; color: #dddddd; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
-            "QPushButton:default { border: 2px solid #2979ff; }")
+            "QDialog { background-color: #1c1d1f; color: #e9eaec; }"
+            "QPushButton { background-color: #383b3f; border: 1px solid #4b4f55; text-align: left; "
+            "border-radius: 3px; padding: 6px 10px; color: #e9eaec; }"
+            "QPushButton:hover { background-color: #4b4f55; }"
+            "QPushButton:default { border: 2px solid #17a2e0; }")
         grid = QGridLayout(self)
         prompt = QLabel("Class? Key or click; Enter keeps the highlighted one.")
         prompt.setWordWrap(True)
@@ -273,13 +210,13 @@ class CategorySelectDialog(QDialog):
         self.setWindowTitle("Assign Category")
         self.setMinimumWidth(260)
         self.setStyleSheet(
-            "QDialog { background-color: #2b2b2b; color: #cccccc; }"
-            "QListWidget { background-color: #1e1e1e; border: 1px solid #444; color: #cccccc; }"
+            "QDialog { background-color: #1c1d1f; color: #e9eaec; }"
+            "QListWidget { background-color: #232527; border: 1px solid #383b3f; color: #e9eaec; }"
             "QListWidget::item { padding: 4px 8px; }"
-            "QListWidget::item:selected { background-color: #2979ff; color: white; }"
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 5px 14px; color: #cccccc; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
+            "QListWidget::item:selected { background-color: #17a2e0; color: #06202e; }"
+            "QPushButton { background-color: #383b3f; border: 1px solid #4b4f55; "
+            "border-radius: 3px; padding: 5px 14px; color: #e9eaec; }"
+            "QPushButton:hover { background-color: #4b4f55; }"
         )
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Select category for this annotation:"))
@@ -325,14 +262,14 @@ class EditClassesDialog(QDialog):
         self.setWindowTitle("Edit Object Classes")
         self.setMinimumWidth(300)
         self.setStyleSheet(
-            "QDialog { background-color: #2b2b2b; color: #cccccc; }"
-            "QListWidget { background-color: #1e1e1e; border: 1px solid #444; color: #cccccc; }"
-            "QListWidget::item:selected { background-color: #2979ff; color: white; }"
-            "QLineEdit { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 4px; color: #cccccc; }"
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 5px 10px; color: #cccccc; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
+            "QDialog { background-color: #1c1d1f; color: #e9eaec; }"
+            "QListWidget { background-color: #232527; border: 1px solid #383b3f; color: #e9eaec; }"
+            "QListWidget::item:selected { background-color: #17a2e0; color: #06202e; }"
+            "QLineEdit { background-color: #383b3f; border: 1px solid #4b4f55; "
+            "border-radius: 3px; padding: 4px; color: #e9eaec; }"
+            "QPushButton { background-color: #383b3f; border: 1px solid #4b4f55; "
+            "border-radius: 3px; padding: 5px 10px; color: #e9eaec; }"
+            "QPushButton:hover { background-color: #4b4f55; }"
         )
         layout = QVBoxLayout(self)
 
@@ -1297,9 +1234,9 @@ class AnnotationPreviewWidget(QWidget):
     def _show_context_menu(self, global_pos, wx: float, wy: float):
         menu = QMenu(self)
         menu.setStyleSheet(
-            "QMenu { background-color: #2b2b2b; color: #cccccc; border: 1px solid #555; }"
-            "QMenu::item:selected { background-color: #2979ff; }"
-            "QMenu::item:disabled { color: #666666; }"
+            "QMenu { background-color: #1c1d1f; color: #e9eaec; border: 1px solid #4b4f55; }"
+            "QMenu::item:selected { background-color: #17a2e0; }"
+            "QMenu::item:disabled { color: #6d7278; }"
         )
         act_manual = menu.addAction("Add Manual Mask")
         menu.addSeparator()
@@ -1767,17 +1704,17 @@ class FrameScrubber(QWidget):
     seek_requested = pyqtSignal(int)
 
     STATE_COLORS = {
-        "queued": QColor("#cccccc"),
-        "predicted": QColor("#e6c830"),
-        "labeled": QColor("#4fc456"),
+        "queued": QColor("#e9eaec"),
+        "predicted": QColor("#ffd23f"),
+        "labeled": QColor("#56b4e9"),
     }
     # Draw order when several ticks share a pixel: the most advanced state is
     # painted last, so a labeled frame is never hidden behind a queued one.
     STATE_RANK = {"queued": 0, "predicted": 1, "labeled": 2}
     #: Playhead on a frame that is not in the queue (plain video). On a queue
     #: frame it takes the frame's state: white = queued, yellow = predicted,
-    #: green = labeled.
-    PLAYHEAD_COLOR = QColor("#4d8fe0")
+    #: blue = labeled.
+    PLAYHEAD_COLOR = QColor("#a2a7ad")
 
     _PAD = 6             # groove inset from each edge, px
     _SNAP_PX = 4         # a click this close to a tick lands on the tick
@@ -1840,7 +1777,7 @@ class FrameScrubber(QWidget):
 
     def playhead_color(self) -> QColor:
         """The playhead's colour: the state of the frame on screen (white
-        queued, yellow predicted, green labeled), or blue off the queue."""
+        queued, yellow predicted, blue labeled), or grey off the queue."""
         here = self._marks.get(self._position)
         if here == "queued":
             return QColor("#ffffff")
@@ -1957,10 +1894,10 @@ class FrameScrubber(QWidget):
 
         if self._n_frames == 0:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#333333"))
+            p.setBrush(QColor("#383b3f"))
             p.drawRoundedRect(groove, 3, 3)
             if self._empty_text:
-                p.setPen(QColor("#777777"))
+                p.setPen(QColor("#a2a7ad"))
                 font = p.font()
                 font.setPointSize(8)
                 p.setFont(font)
@@ -1972,7 +1909,7 @@ class FrameScrubber(QWidget):
         # by state; the playhead takes the state of the frame on screen.
         track = QRectF(x0, 3.0, x1 - x0, h - 6.0)
         p.setPen(QPen(QColor("#5a5a5a"), 1.0))
-        p.setBrush(QColor("#262626"))
+        p.setBrush(QColor("#232527"))
         p.drawRect(track)
         p.setPen(QPen(QColor("#6e6e6e"), 1.0))
         p.drawLine(QPointF(x0, h / 2), QPointF(x1, h / 2))
@@ -2089,7 +2026,7 @@ class SegPreviewPanel(QWidget):
             nav.addWidget(wdg, 1 if wdg is self.slider else 0)
         v.addLayout(nav)
         self.lbl = QLabel("Waiting for the first epoch…")
-        self.lbl.setStyleSheet("color: #cccccc; font-size: 11px;")
+        self.lbl.setStyleSheet("color: #e9eaec; font-size: 11px;")
         v.addWidget(self.lbl)
         legend = QLabel("<span style='color:#39ff88'>▢ outline = your mask</span>"
                         "&nbsp;&nbsp;&nbsp;<span style='color:#ff6666'>■ fill = predicted</span>")
@@ -2187,7 +2124,7 @@ class SegPreviewPanel(QWidget):
             cv.setSpacing(2)
             title = QLabel(self.tile_title(t))
             ok = t["dice"] is None or (t["n_gt"] and t["dice"] >= 0.7)
-            title.setStyleSheet(f"color: {'#cccccc' if ok else '#ff9e80'}; font-size: 10px;")
+            title.setStyleSheet(f"color: {'#e9eaec' if ok else '#ff9e80'}; font-size: 10px;")
             title.setToolTip(t["name"])
             img = QLabel()
             img.setPixmap(self.tile_pixmap(t))
@@ -2209,7 +2146,7 @@ class SegTrainingWindow(QDialog):
         super().__init__(None)
         self._main = main
         # Unowned, it no longer inherits the main window's stylesheet either.
-        self.setStyleSheet(DARK_STYLESHEET)
+        apply_dark_theme()
         self.setModal(False)
         self.setWindowTitle("Segmentation Training")
         self.setWindowFlags(Qt.Window | Qt.WindowMinimizeButtonHint
@@ -3302,10 +3239,10 @@ class LiveLossPlot(QWidget):
             from matplotlib.figure import Figure
 
             self._fig = Figure(figsize=(8, 4), dpi=100)
-            self._fig.patch.set_facecolor("#1e1e1e")
+            self._fig.patch.set_facecolor("#232527")
             self._ax = self._fig.add_subplot(111)
             self._setup_axes()
-            self._train_line, = self._ax.plot([], [], color="#2979ff", linewidth=1.8,
+            self._train_line, = self._ax.plot([], [], color="#17a2e0", linewidth=1.8,
                                               label="Train loss")
             self._best_line, = self._ax.plot([], [], color="#ff9800", linewidth=1.8,
                                              linestyle="--", label="Best loss")
@@ -3323,15 +3260,15 @@ class LiveLossPlot(QWidget):
             all_labels = [h.get_label() for h in all_handles]
             self._ax.legend(all_handles, all_labels,
                             loc="upper right", fontsize=8,
-                            facecolor="#2b2b2b", edgecolor="#555555",
-                            labelcolor="#cccccc", framealpha=0.9)
+                            facecolor="#1c1d1f", edgecolor="#4b4f55",
+                            labelcolor="#e9eaec", framealpha=0.9)
             self._fig.subplots_adjust(right=0.88, bottom=0.15)
             self._canvas = FigureCanvasQTAgg(self._fig)
             self._has_mpl = True
         except ImportError:
             self._canvas = QLabel("matplotlib not installed — loss values shown below")
             self._canvas.setAlignment(Qt.AlignCenter)
-            self._canvas.setStyleSheet("color: #cccccc; font-size: 13px;")
+            self._canvas.setStyleSheet("color: #e9eaec; font-size: 13px;")
             self._has_mpl = False
 
         layout = QVBoxLayout(self)
@@ -3339,19 +3276,19 @@ class LiveLossPlot(QWidget):
         layout.addWidget(self._canvas, 1)
 
         self._lbl_status = QLabel("")
-        self._lbl_status.setStyleSheet("color: #cccccc; font-size: 11px;")
+        self._lbl_status.setStyleSheet("color: #e9eaec; font-size: 11px;")
         self._lbl_status.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._lbl_status)
 
     def _setup_axes(self):
-        self._ax.set_facecolor("#1e1e1e")
-        self._ax.set_xlabel("Epoch", color="#cccccc")
-        self._ax.set_ylabel("Loss (log scale)", color="#cccccc")
-        self._ax.set_title("Segmentation Training", color="#cccccc", fontsize=11)
+        self._ax.set_facecolor("#232527")
+        self._ax.set_xlabel("Epoch", color="#e9eaec")
+        self._ax.set_ylabel("Loss (log scale)", color="#e9eaec")
+        self._ax.set_title("Segmentation Training", color="#e9eaec", fontsize=11)
         self._ax.set_yscale("log")
-        self._ax.tick_params(colors="#999999")
+        self._ax.tick_params(colors="#a2a7ad")
         for spine in self._ax.spines.values():
-            spine.set_color("#555555")
+            spine.set_color("#4b4f55")
         self._ax.set_xlim(0, 10)
 
     def reset(self, total_iterations: int):
@@ -3372,7 +3309,7 @@ class LiveLossPlot(QWidget):
             self._ax2.set_ylim(0, 1.05)
             self._ax2.spines["right"].set_color("#66bb6a")
             self._setup_axes()
-            self._train_line, = self._ax.plot([], [], color="#2979ff", linewidth=1.8,
+            self._train_line, = self._ax.plot([], [], color="#17a2e0", linewidth=1.8,
                                               label="Train loss")
             self._best_line, = self._ax.plot([], [], color="#ff9800", linewidth=1.8,
                                              linestyle="--", label="Best loss")
@@ -3383,8 +3320,8 @@ class LiveLossPlot(QWidget):
             all_labels = [h.get_label() for h in all_handles]
             self._ax.legend(all_handles, all_labels,
                             loc="upper right", fontsize=8,
-                            facecolor="#2b2b2b", edgecolor="#555555",
-                            labelcolor="#cccccc", framealpha=0.9)
+                            facecolor="#1c1d1f", edgecolor="#4b4f55",
+                            labelcolor="#e9eaec", framealpha=0.9)
             self._canvas.draw_idle()
 
     def add_point(self, iteration: int, loss: float, metrics: dict = None):
@@ -3440,10 +3377,10 @@ class ClassifierLossPlot(QWidget):
             from matplotlib.figure import Figure
 
             self._fig = Figure(figsize=(8, 4), dpi=100)
-            self._fig.patch.set_facecolor("#1e1e1e")
+            self._fig.patch.set_facecolor("#232527")
             self._ax = self._fig.add_subplot(111)
             self._setup_axes()
-            self._train_line, = self._ax.plot([], [], color="#2979ff", linewidth=1.8,
+            self._train_line, = self._ax.plot([], [], color="#17a2e0", linewidth=1.8,
                                               label="Train loss")
             self._val_line, = self._ax.plot([], [], color="#ff9800", linewidth=1.8,
                                             linestyle="--", label="Val loss")
@@ -3461,33 +3398,33 @@ class ClassifierLossPlot(QWidget):
             all_labels = [h.get_label() for h in all_handles]
             self._ax.legend(all_handles, all_labels,
                             loc="upper right", fontsize=8,
-                            facecolor="#2b2b2b", edgecolor="#555555",
-                            labelcolor="#cccccc", framealpha=0.9)
+                            facecolor="#1c1d1f", edgecolor="#4b4f55",
+                            labelcolor="#e9eaec", framealpha=0.9)
             self._fig.subplots_adjust(right=0.88, bottom=0.15)
             self._canvas = FigureCanvasQTAgg(self._fig)
             self._has_mpl = True
         except ImportError:
             self._canvas = QLabel("matplotlib not installed — loss values shown below")
             self._canvas.setAlignment(Qt.AlignCenter)
-            self._canvas.setStyleSheet("color: #cccccc; font-size: 13px;")
+            self._canvas.setStyleSheet("color: #e9eaec; font-size: 13px;")
             self._has_mpl = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._canvas, 1)
         self._lbl_status = QLabel("")
-        self._lbl_status.setStyleSheet("color: #cccccc; font-size: 11px;")
+        self._lbl_status.setStyleSheet("color: #e9eaec; font-size: 11px;")
         self._lbl_status.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._lbl_status)
 
     def _setup_axes(self):
-        self._ax.set_facecolor("#1e1e1e")
-        self._ax.set_xlabel("Epoch", color="#cccccc")
-        self._ax.set_ylabel("Loss", color="#cccccc")
-        self._ax.set_title("Classifier Training", color="#cccccc", fontsize=11)
-        self._ax.tick_params(colors="#999999")
+        self._ax.set_facecolor("#232527")
+        self._ax.set_xlabel("Epoch", color="#e9eaec")
+        self._ax.set_ylabel("Loss", color="#e9eaec")
+        self._ax.set_title("Classifier Training", color="#e9eaec", fontsize=11)
+        self._ax.tick_params(colors="#a2a7ad")
         for spine in self._ax.spines.values():
-            spine.set_color("#555555")
+            spine.set_color("#4b4f55")
         self._ax.set_xlim(0, 10)
 
     def reset(self, total_epochs: int):
@@ -3507,7 +3444,7 @@ class ClassifierLossPlot(QWidget):
             self._ax2.set_ylim(0, 1.05)
             self._ax2.spines["right"].set_color("#66bb6a")
             self._setup_axes()
-            self._train_line, = self._ax.plot([], [], color="#2979ff", linewidth=1.8,
+            self._train_line, = self._ax.plot([], [], color="#17a2e0", linewidth=1.8,
                                               label="Train loss")
             self._val_line, = self._ax.plot([], [], color="#ff9800", linewidth=1.8,
                                             linestyle="--", label="Val loss")
@@ -3518,8 +3455,8 @@ class ClassifierLossPlot(QWidget):
             all_labels = [h.get_label() for h in all_handles]
             self._ax.legend(all_handles, all_labels,
                             loc="upper right", fontsize=8,
-                            facecolor="#2b2b2b", edgecolor="#555555",
-                            labelcolor="#cccccc", framealpha=0.9)
+                            facecolor="#1c1d1f", edgecolor="#4b4f55",
+                            labelcolor="#e9eaec", framealpha=0.9)
             self._canvas.draw_idle()
 
     def add_point(self, epoch: int, train_loss: float,
@@ -3698,23 +3635,31 @@ class FrameExtractWorker(QThread):
             self.error.emit(str(e))
 
 
-class SystemProfileWorker(QThread):
+class SystemProfileWorker(QObject):
     """Detect hardware in the background so startup isn't blocked.
 
     detect_system_profile() spawns PowerShell subprocesses and imports torch
     (to check CUDA), which together cost several seconds. Running it on the
     main thread froze the window at launch, so we do it off-thread and apply
-    the recommended Inference defaults once it finishes.
+    the recommended Inference defaults once it finishes. A plain daemon thread,
+    not a QThread: Qt ends the process when a running QThread is destroyed, so
+    a window closed within those seconds crashed.
     """
     finished = pyqtSignal(dict)
+
+    def start(self):
+        self._thread = threading.Thread(target=self.run, daemon=True)
+        self._thread.start()
+
+    def isRunning(self):
+        return self._thread.is_alive()
 
     def run(self):
         try:
             from .mask_tracker_inference import detect_system_profile
-            profile = detect_system_profile()
-        except Exception:
+            self.finished.emit(detect_system_profile())
+        except Exception:                # also: the window is gone
             return
-        self.finished.emit(profile)
 
 
 # ======================================================================
@@ -3730,7 +3675,7 @@ class MaskTrackerWindow(QMainWindow):
         # Labeling keys reach the frame whatever was clicked last (see
         # eventFilter).
         QApplication.instance().installEventFilter(self)
-        self.setStyleSheet(DARK_STYLESHEET)
+        apply_dark_theme()
 
         self._project_dir: Optional[str] = None
         self._project_config: Dict = {}
@@ -4072,7 +4017,7 @@ class MaskTrackerWindow(QMainWindow):
         splitter.setChildrenCollapsible(False)
         splitter.setHandleWidth(5)
         splitter.setStyleSheet(
-            "QSplitter::handle { background-color: #444444; }"
+            "QSplitter::handle { background-color: #383b3f; }"
         )
 
         # Left panel: tabs
@@ -4103,16 +4048,11 @@ class MaskTrackerWindow(QMainWindow):
         _pt_layout.setSpacing(6)
         self._lbl_preview_title = QLabel("")
         self._lbl_preview_title.setStyleSheet(
-            "color: #aaaaaa; font-size: 11px; font-weight: bold;"
+            "color: #a2a7ad; font-size: 11px; font-weight: bold;"
         )
         _pt_layout.addWidget(self._lbl_preview_title)
         _pt_layout.addStretch()
         self._btn_toggle_training = QPushButton("Show Training Graph")
-        self._btn_toggle_training.setStyleSheet(
-            "QPushButton { background-color: #2979ff; color: #ffffff; border: none; "
-            "border-radius: 3px; padding: 2px 8px; font-size: 10px; }"
-            "QPushButton:hover { background-color: #448aff; }"
-        )
         self._btn_toggle_training.setVisible(False)
         self._btn_toggle_training.clicked.connect(self._toggle_cls_training_viz)
         _pt_layout.addWidget(self._btn_toggle_training)
@@ -4173,14 +4113,14 @@ class MaskTrackerWindow(QMainWindow):
         # Which video the timeline is: a focus session's queue jumps between
         # clips (each frame was cut from its own), so the clip is named here.
         self._lbl_scrub_video = QLabel("")
-        self._lbl_scrub_video.setStyleSheet("color: #bbbbbb; font-size: 10px;")
+        self._lbl_scrub_video.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self._lbl_scrub_video.setMaximumWidth(330)
         scrub_layout.addWidget(self._lbl_scrub_video)
         self._scrubber = FrameScrubber()
         self._scrubber.seek_requested.connect(self._on_scrubber_seek)
         scrub_layout.addWidget(self._scrubber, 1)
         self._lbl_scrub_time = QLabel("")
-        self._lbl_scrub_time.setStyleSheet("color: #999999; font-size: 10px;")
+        self._lbl_scrub_time.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         # Reserve room for the widest value at the label's own 10px size so
         # the timeline does not jitter as the frame number grows.
         small_font = QFont(self.font())
@@ -4190,11 +4130,11 @@ class MaskTrackerWindow(QMainWindow):
         )
         scrub_layout.addWidget(self._lbl_scrub_time)
         self._lbl_scrub_legend = QLabel(
-            '<span style="color:#cccccc">&#9632;</span> queued&nbsp;&nbsp;'
-            '<span style="color:#e6c830">&#9632;</span> predicted&nbsp;&nbsp;'
-            '<span style="color:#4fc456">&#9632;</span> labeled'
+            '<span style="color:#e9eaec">&#9632;</span> queued&nbsp;&nbsp;'
+            '<span style="color:#ffd23f">&#9632;</span> predicted&nbsp;&nbsp;'
+            '<span style="color:#56b4e9">&#9632;</span> labeled'
         )
-        self._lbl_scrub_legend.setStyleSheet("color: #999999; font-size: 9px;")
+        self._lbl_scrub_legend.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self._lbl_scrub_legend.setToolTip(
             "Timeline of the source video. Each tick is a Training Frames\n"
             "Queue entry cut from this video:\n"
@@ -4217,7 +4157,7 @@ class MaskTrackerWindow(QMainWindow):
 
         self.lbl_mode = QLabel("Navigate")
         self.lbl_mode.setStyleSheet(
-            "color: #2979ff; font-weight: bold; font-size: 11px; padding: 2px 8px;"
+            "color: #17a2e0; font-weight: bold; font-size: 11px; padding: 2px 8px;"
         )
         self.lbl_mode.setToolTip(
             "What a click does right now.\n"
@@ -4229,14 +4169,14 @@ class MaskTrackerWindow(QMainWindow):
         info_layout.addWidget(self.lbl_mode)
 
         self.lbl_frame_info = QLabel("Frame: — / —")
-        self.lbl_frame_info.setStyleSheet("color: #999999;")
+        self.lbl_frame_info.setStyleSheet("color: #a2a7ad;")
         self.lbl_frame_info.setToolTip(
             "Position in the source video, or the extracted frame being labeled."
         )
         info_layout.addWidget(self.lbl_frame_info)
 
         self.lbl_ann_stats = QLabel("")
-        self.lbl_ann_stats.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_ann_stats.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_ann_stats.setToolTip(
             "Masks on this frame, and the project-wide labeled-frame total."
         )
@@ -4271,24 +4211,13 @@ class MaskTrackerWindow(QMainWindow):
             "U undoes, Esc clears; Enter saves and turns SAM off. Drag pans;\n"
             "right-click a saved mask to edit it."
         )
-        self._sam_toggle_off_style = (
-            "QPushButton { background-color: #424242; color: #cccccc; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #616161; }"
-        )
-        self._sam_toggle_on_style = (
-            "QPushButton { background-color: #2e7d32; color: white; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; border: 2px solid #66bb6a; }"
-            "QPushButton:hover { background-color: #388e3c; }"
-        )
-        self.btn_sam_toggle.setStyleSheet(self._sam_toggle_off_style)
         self.btn_sam_toggle.toggled.connect(self._on_sam_toggle)
         self._tools_row.addWidget(self.btn_sam_toggle)
 
         self.btn_sam_model = QPushButton("...")
         self.btn_sam_model.setFixedWidth(28)
+        make_small(self.btn_sam_model)
         self.btn_sam_model.setToolTip("Change the SAM2 model used for AI labeling.")
-        self.btn_sam_model.setStyleSheet(self._sam_toggle_off_style)
         self.btn_sam_model.clicked.connect(self._choose_sam2_model)
         self._tools_row.addWidget(self.btn_sam_model)
 
@@ -4299,7 +4228,6 @@ class MaskTrackerWindow(QMainWindow):
             "off any object; Ctrl+drag adds a separate piece to the object being\n"
             "edited, e.g. a tail on the far side of a plank). Right-drag erases. Wheel = brush size, Ctrl+wheel\n"
             "zooms. Enter saves each object as its own mask. Shortcut: P")
-        self.btn_paint.setStyleSheet(self._sam_toggle_off_style)
         self.btn_paint.clicked.connect(
             lambda checked: self._set_object_tool("paint" if checked else None))
         self._tools_row.addWidget(self.btn_paint)
@@ -4309,7 +4237,6 @@ class MaskTrackerWindow(QMainWindow):
         self.btn_erase.setToolTip(
             "Erase pixels from pending objects (left-drag). Wheel = brush\n"
             "size, Ctrl+wheel zooms. Shortcut: X")
-        self.btn_erase.setStyleSheet(self._sam_toggle_off_style)
         self.btn_erase.clicked.connect(
             lambda checked: self._set_object_tool("erase" if checked else None))
         self._tools_row.addWidget(self.btn_erase)
@@ -4328,7 +4255,6 @@ class MaskTrackerWindow(QMainWindow):
         self.btn_undo_tool.clicked.connect(self._undo_tool_step)
         self._tools_edit_row.addWidget(self.btn_undo_tool)
         for btn in (self.btn_clear_objects, self.btn_undo_tool):
-            btn.setStyleSheet(self._sam_toggle_off_style)
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         self.btn_skip_frame = QPushButton("Skip (S)")
@@ -4336,11 +4262,6 @@ class MaskTrackerWindow(QMainWindow):
             "Leave this frame as it is and go to the next frame still to\n"
             "label (no decision recorded; unsaved SAM objects are dropped).\n"
             "Past the last one it starts again at the first. Shortcut: S"
-        )
-        self.btn_skip_frame.setStyleSheet(
-            "QPushButton { background-color: #5a5a5a; color: white; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #6a6a6a; }"
         )
         self.btn_skip_frame.clicked.connect(lambda _=False: self._skip_frame())
         self._queue_review_row.addWidget(self.btn_skip_frame)
@@ -4355,29 +4276,12 @@ class MaskTrackerWindow(QMainWindow):
             "masks; a frame with an accepted mask cannot be marked. Click\n"
             "again (or N) to unmark."
         )
-        # Yellow to mark; red once the frame is marked empty.
-        self._empty_off_style = (
-            "QPushButton { background-color: #fbc02d; color: #1a1a1a; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #fdd835; }"
-        )
-        self._empty_on_style = (
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; border: 2px solid #ef5350; }"
-            "QPushButton:hover { background-color: #d32f2f; }"
-        )
-        self.btn_empty_frame.setStyleSheet(self._empty_off_style)
         self.btn_empty_frame.clicked.connect(lambda _=False: self._toggle_empty_frame())
         self._queue_review_row.addWidget(self.btn_empty_frame)
         for btn in (self.btn_skip_frame, self.btn_empty_frame):
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         self.btn_edit_classes = QPushButton("Edit Classes")
-        self.btn_edit_classes.setStyleSheet(
-            "QPushButton { background-color: #2979ff; color: white; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #448aff; }"
-        )
         self.btn_edit_classes.setToolTip(
             "Add, rename, or remove the object classes you draw masks for\n"
             "(e.g. 'mouse'). These become the segmentation model's classes."
@@ -4398,12 +4302,13 @@ class MaskTrackerWindow(QMainWindow):
                  lambda _=False: self.preview.fit_view(), 40)):
             b.setFocusPolicy(Qt.NoFocus)        # the preview keeps the keys
             b.setFixedSize(width, 22)
+            make_small(b)
             if b is not self.btn_zoom_fit:      # the app's button font makes +/- specks
                 b.setStyleSheet("QPushButton { font-size: 16px; font-weight: bold; padding: 0px; }")
             b.setToolTip(tip)
             b.clicked.connect(slot)
         self.lbl_zoom_info = QLabel("100%")
-        self.lbl_zoom_info.setStyleSheet("color: #999999;")
+        self.lbl_zoom_info.setStyleSheet("color: #a2a7ad;")
         self.lbl_zoom_info.setMinimumWidth(38)
         self.lbl_zoom_info.setAlignment(Qt.AlignCenter)
         self.lbl_zoom_info.setToolTip("Current zoom (100% = the whole frame fitted). "
@@ -4421,17 +4326,12 @@ class MaskTrackerWindow(QMainWindow):
         ]
         # Classifier info label (hidden by default, shown on Classifier tab)
         self.lbl_classifier_info = QLabel("")
-        self.lbl_classifier_info.setStyleSheet("color: #999999; font-size: 11px;")
+        self.lbl_classifier_info.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         self.lbl_classifier_info.setVisible(False)
         info_layout.addWidget(self.lbl_classifier_info)
 
         # Edit Behavior Classes button (hidden by default, shown on Classifier tab)
         self.btn_edit_behaviors = QPushButton("Edit Behavior Classes")
-        self.btn_edit_behaviors.setStyleSheet(
-            "QPushButton { background-color: #7b1fa2; color: white; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #9c27b0; }"
-        )
         self.btn_edit_behaviors.setToolTip(
             "Add, edit, or remove behavior categories for classification."
         )
@@ -4441,7 +4341,7 @@ class MaskTrackerWindow(QMainWindow):
 
         # Tracking info label (hidden by default, shown on Tracking tab)
         self.lbl_tracking_info = QLabel("")
-        self.lbl_tracking_info.setStyleSheet("color: #999999; font-size: 11px;")
+        self.lbl_tracking_info.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         self.lbl_tracking_info.setVisible(False)
         info_layout.addWidget(self.lbl_tracking_info)
 
@@ -4457,28 +4357,21 @@ class MaskTrackerWindow(QMainWindow):
         self._cls_frame_slider.sliderPressed.connect(self._on_cls_slider_pressed)
         self._cls_frame_slider.setToolTip("Scrub through the loaded video or clip.")
         self._cls_frame_slider.setStyleSheet(
-            "QSlider::groove:horizontal { background: #3c3c3c; height: 6px; "
+            "QSlider::groove:horizontal { background: #383b3f; height: 6px; "
             "border-radius: 3px; }"
-            "QSlider::handle:horizontal { background: #2979ff; width: 12px; "
+            "QSlider::handle:horizontal { background: #17a2e0; width: 12px; "
             "margin: -4px 0; border-radius: 6px; }"
-            "QSlider::sub-page:horizontal { background: #2979ff; border-radius: 3px; }"
+            "QSlider::sub-page:horizontal { background: #17a2e0; border-radius: 3px; }"
         )
         self.lbl_cls_frame_num = QLabel("0 / 0")
-        self.lbl_cls_frame_num.setStyleSheet("color: #cccccc; font-size: 10px;")
+        self.lbl_cls_frame_num.setStyleSheet("color: #e9eaec; font-size: 10px;")
         self.lbl_cls_frame_num.setMinimumWidth(80)
         cls_nav_layout.addWidget(self._cls_frame_slider, 1)
         cls_nav_layout.addWidget(self.lbl_cls_frame_num)
 
-        playback_btn_style = (
-            "QPushButton { background-color: #3c3c3c; color: #cccccc; "
-            "border: 1px solid #555; border-radius: 3px; padding: 2px 8px; "
-            "font-size: 12px; min-width: 24px; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
-            "QPushButton:checked { background-color: #2979ff; color: white; }"
-        )
         self._btn_cls_play_pause = QPushButton("▶")
         self._btn_cls_play_pause.setToolTip("Play / Pause (Space)")
-        self._btn_cls_play_pause.setStyleSheet(playback_btn_style)
+        make_small(self._btn_cls_play_pause)
         self._btn_cls_play_pause.clicked.connect(self._cls_toggle_playback)
         cls_nav_layout.addWidget(self._btn_cls_play_pause)
 
@@ -4488,13 +4381,6 @@ class MaskTrackerWindow(QMainWindow):
             ["0.25x", "0.5x", "1x", "1.25x", "1.5x", "2x", "3x", "4x", "8x"]
         )
         self._combo_cls_speed.setCurrentIndex(2)  # default 1x
-        self._combo_cls_speed.setStyleSheet(
-            "QComboBox { background-color: #3c3c3c; color: #cccccc; "
-            "border: 1px solid #555; border-radius: 3px; padding: 2px 6px; "
-            "font-size: 11px; min-width: 44px; }"
-            "QComboBox QAbstractItemView { background-color: #3c3c3c; "
-            "color: #cccccc; selection-background-color: #2979ff; }"
-        )
         self._combo_cls_speed.currentIndexChanged.connect(self._on_cls_speed_changed)
         self._cls_speed_multiplier = 1.0
         cls_nav_layout.addWidget(self._combo_cls_speed)
@@ -4514,18 +4400,13 @@ class MaskTrackerWindow(QMainWindow):
         self._seg_log_text = QTextEdit()
         self._seg_log_text.setReadOnly(True)
         self._seg_log_text.setStyleSheet(
-            "QTextEdit { background-color: #1a1a1a; color: #b0b0b0; "
-            "font-family: monospace; font-size: 10px; border: 1px solid #333; }"
+            "QTextEdit { background-color: #232527; color: #a2a7ad; "
+            "font-family: monospace; font-size: 10px; border: 1px solid #383b3f; }"
         )
         self._seg_log_text.setLineWrapMode(QTextEdit.NoWrap)
         training_viz_layout.addWidget(self._seg_log_text, 1)
 
         btn_copy_seg_log = QPushButton("Copy Training Logs to Clipboard")
-        btn_copy_seg_log.setStyleSheet(
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 4px 10px; color: #cccccc; font-size: 10px; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
-        )
         btn_copy_seg_log.setToolTip("Copy the full training log above to the clipboard.")
         btn_copy_seg_log.clicked.connect(self._copy_seg_train_log)
         training_viz_layout.addWidget(btn_copy_seg_log)
@@ -4546,18 +4427,13 @@ class MaskTrackerWindow(QMainWindow):
         self._cls_log_text = QTextEdit()
         self._cls_log_text.setReadOnly(True)
         self._cls_log_text.setStyleSheet(
-            "QTextEdit { background-color: #1a1a1a; color: #b0b0b0; "
-            "font-family: monospace; font-size: 10px; border: 1px solid #333; }"
+            "QTextEdit { background-color: #232527; color: #a2a7ad; "
+            "font-family: monospace; font-size: 10px; border: 1px solid #383b3f; }"
         )
         self._cls_log_text.setLineWrapMode(QTextEdit.NoWrap)
         cls_train_viz_layout.addWidget(self._cls_log_text, 1)
 
         btn_copy_log = QPushButton("Copy Training Logs to Clipboard")
-        btn_copy_log.setStyleSheet(
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 4px 10px; color: #cccccc; font-size: 10px; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
-        )
         btn_copy_log.setToolTip("Copy the full classifier training log to the clipboard.")
         btn_copy_log.clicked.connect(self._copy_cls_train_log)
         cls_train_viz_layout.addWidget(btn_copy_log)
@@ -4574,18 +4450,13 @@ class MaskTrackerWindow(QMainWindow):
         self._infer_log_text = QTextEdit()
         self._infer_log_text.setReadOnly(True)
         self._infer_log_text.setStyleSheet(
-            "QTextEdit { background-color: #1a1a1a; color: #b0b0b0; "
-            "font-family: monospace; font-size: 10px; border: 1px solid #333; }"
+            "QTextEdit { background-color: #232527; color: #a2a7ad; "
+            "font-family: monospace; font-size: 10px; border: 1px solid #383b3f; }"
         )
         self._infer_log_text.setLineWrapMode(QTextEdit.NoWrap)
         infer_log_layout.addWidget(self._infer_log_text, 1)
 
         btn_copy_infer_log = QPushButton("Copy Inference Logs to Clipboard")
-        btn_copy_infer_log.setStyleSheet(
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 4px 10px; color: #cccccc; font-size: 10px; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
-        )
         btn_copy_infer_log.setToolTip("Copy the full inference log to the clipboard.")
         btn_copy_infer_log.clicked.connect(self._copy_infer_log)
         infer_log_layout.addWidget(btn_copy_infer_log)
@@ -4636,45 +4507,6 @@ class MaskTrackerWindow(QMainWindow):
                     w.setToolTip(tip)
 
     def _build_annotator_tab(self):
-        # Blue arrow buttons for spin boxes — generate tiny arrow PNGs
-        # at runtime for cross-platform consistency.  Defined early so all
-        # sections (extraction, training, classifier, inference) can use it.
-        if not hasattr(self, "_spin_style"):
-            import tempfile
-            arrow_dir = tempfile.mkdtemp(prefix="fnt_arrows_")
-            for name, points in [("up", [(0,5),(4,0),(8,5)]), ("dn", [(0,0),(4,5),(8,0)])]:
-                img = QImage(8, 6, QImage.Format_ARGB32)
-                img.fill(QColor(0, 0, 0, 0))
-                p = QPainter(img)
-                p.setRenderHint(QPainter.Antialiasing)
-                p.setBrush(QBrush(QColor(255, 255, 255)))
-                p.setPen(Qt.NoPen)
-                poly = QPolygonF([QPointF(x, y) for x, y in points])
-                p.drawPolygon(poly)
-                p.end()
-                img.save(os.path.join(arrow_dir, f"{name}.png"))
-            _up_path = os.path.join(arrow_dir, "up.png").replace("\\", "/")
-            _dn_path = os.path.join(arrow_dir, "dn.png").replace("\\", "/")
-            self._spin_style = (
-                "QSpinBox, QDoubleSpinBox {"
-                "  background-color: #2b2b2b; color: #cccccc; border: 1px solid #555;"
-                "}"
-                "QSpinBox::up-button, QDoubleSpinBox::up-button,"
-                "QSpinBox::down-button, QDoubleSpinBox::down-button {"
-                "  background-color: #2979ff; border: none; width: 16px;"
-                "}"
-                "QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,"
-                "QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {"
-                "  background-color: #448aff;"
-                "}"
-                f"QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{"
-                f"  image: url({_up_path}); width: 8px; height: 6px;"
-                f"}}"
-                f"QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{"
-                f"  image: url({_dn_path}); width: 8px; height: 6px;"
-                f"}}"
-            )
-
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -4719,7 +4551,7 @@ class MaskTrackerWindow(QMainWindow):
             "  (display only: SAM, training and tracking see the flat-fielded frame).\n"
             "In a source video (arrow keys), E extracts the frame to the queue."
         )
-        info.setStyleSheet("color: #888888; font-size: 9px;")
+        info.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         info.setWordWrap(True)
         layout.addWidget(info)
 
@@ -4732,7 +4564,6 @@ class MaskTrackerWindow(QMainWindow):
 
     def _build_training_section(self, layout):
         """Build the model training UI section (appended to the Annotate tab)."""
-        spin_style = self._spin_style
 
         # Training section
         train_group = QGroupBox("Train Model")
@@ -4745,12 +4576,12 @@ class MaskTrackerWindow(QMainWindow):
         # Wraps: with ten object classes one line was ~1,900 px and widened the panel.
         self.lbl_train_classes.setWordWrap(True)
         for lbl in (self.lbl_train_annotations, self.lbl_train_classes):
-            lbl.setStyleSheet("color: #cccccc; font-size: 11px;")
+            lbl.setStyleSheet("color: #e9eaec; font-size: 11px;")
             train_vbox.addWidget(lbl)
 
         # Hardware info (inline)
         self.lbl_hw_info = QLabel("Detecting hardware...")
-        self.lbl_hw_info.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_hw_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_hw_info.setWordWrap(True)
         train_vbox.addWidget(self.lbl_hw_info)
         self._populate_hw_info()
@@ -4758,7 +4589,7 @@ class MaskTrackerWindow(QMainWindow):
         # Separator before controls
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet("color: #3f3f3f;")
+        sep.setStyleSheet("color: #383b3f;")
         train_vbox.addWidget(sep)
 
         tip_arch = (
@@ -4907,7 +4738,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_iterations.setValue(1000)
         self.spin_iterations.setSingleStep(100)
         self.spin_iterations.setToolTip(tip_iterations)
-        self.spin_iterations.setStyleSheet(spin_style)
         row.addWidget(self.spin_iterations)
         train_vbox.addLayout(row)
 
@@ -4931,7 +4761,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_patience.setValue(50)
         self.spin_patience.setSingleStep(10)
         self.spin_patience.setToolTip(tip_patience)
-        self.spin_patience.setStyleSheet(spin_style)
         row.addWidget(self.spin_patience)
         train_vbox.addLayout(row)
 
@@ -4955,7 +4784,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_lr.setSingleStep(0.001)
         self.spin_lr.setDecimals(4)
         self.spin_lr.setToolTip(tip_lr)
-        self.spin_lr.setStyleSheet(spin_style)
         row.addWidget(self.spin_lr)
         train_vbox.addLayout(row)
 
@@ -4977,7 +4805,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_batch.setRange(1, 16)
         self.spin_batch.setValue(2)
         self.spin_batch.setToolTip(tip_batch)
-        self.spin_batch.setStyleSheet(spin_style)
         row.addWidget(self.spin_batch)
         train_vbox.addLayout(row)
 
@@ -5002,7 +4829,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_val_frac.setSingleStep(0.05)
         self.spin_val_frac.setDecimals(2)
         self.spin_val_frac.setToolTip(tip_val)
-        self.spin_val_frac.setStyleSheet(spin_style)
         row.addWidget(self.spin_val_frac)
         train_vbox.addLayout(row)
 
@@ -5027,7 +4853,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_min_size.setValue(480)
         self.spin_min_size.setSingleStep(64)
         self.spin_min_size.setToolTip(tip_min_size)
-        self.spin_min_size.setStyleSheet(spin_style)
         row.addWidget(self.spin_min_size)
         self._maskrcnn_widgets.extend([self._lbl_min_size, self.spin_min_size])
         train_vbox.addLayout(row)
@@ -5046,8 +4871,7 @@ class MaskTrackerWindow(QMainWindow):
         aug_vbox.setContentsMargins(16, 4, 4, 4)
         aug_vbox.setSpacing(4)
 
-        aug_lbl_style = "color: #cccccc; font-size: 11px;"
-        aug_spin_style = spin_style
+        aug_lbl_style = "color: #e9eaec; font-size: 11px;"
 
         def _aug_row(label_text, tooltip=""):
             row = QHBoxLayout()
@@ -5069,7 +4893,6 @@ class MaskTrackerWindow(QMainWindow):
         self.combo_aug_rotation.addItems(["None", "±15°", "±180°"])
         self.combo_aug_rotation.setCurrentIndex(0)
         self.combo_aug_rotation.setMinimumWidth(80)
-        self.combo_aug_rotation.setStyleSheet(spin_style)
         self.combo_aug_rotation.setToolTip(
             "±180° — top-down recordings\n"
             "±15° — side-view recordings\n"
@@ -5097,7 +4920,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_aug_scale_min.setValue(0.80)
         self.spin_aug_scale_min.setSingleStep(0.05)
         self.spin_aug_scale_min.setDecimals(2)
-        self.spin_aug_scale_min.setStyleSheet(aug_spin_style)
         self.spin_aug_scale_min.setToolTip(
             "Smallest zoom factor applied. 0.80 shrinks the frame to 80%."
         )
@@ -5108,7 +4930,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_aug_scale_max.setValue(1.20)
         self.spin_aug_scale_max.setSingleStep(0.05)
         self.spin_aug_scale_max.setDecimals(2)
-        self.spin_aug_scale_max.setStyleSheet(aug_spin_style)
         self.spin_aug_scale_max.setToolTip(
             "Largest zoom factor applied. 1.20 enlarges the frame to 120%."
         )
@@ -5143,7 +4964,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_aug_bright_min.setRange(-100, -1)
         self.spin_aug_bright_min.setValue(-10)
         self.spin_aug_bright_min.setSuffix("%")
-        self.spin_aug_bright_min.setStyleSheet(aug_spin_style)
         self.spin_aug_bright_min.setToolTip("Darkest shift applied, as % of original brightness.")
         lbl_bmax = QLabel("max:")
         lbl_bmax.setStyleSheet(aug_lbl_style)
@@ -5151,7 +4971,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_aug_bright_max.setRange(1, 100)
         self.spin_aug_bright_max.setValue(10)
         self.spin_aug_bright_max.setSuffix("%")
-        self.spin_aug_bright_max.setStyleSheet(aug_spin_style)
         self.spin_aug_bright_max.setToolTip("Brightest shift applied, as % of original brightness.")
         bright_row.addWidget(lbl_bmin)
         bright_row.addWidget(self.spin_aug_bright_min)
@@ -5184,7 +5003,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_aug_contrast_min.setRange(-100, -1)
         self.spin_aug_contrast_min.setValue(-10)
         self.spin_aug_contrast_min.setSuffix("%")
-        self.spin_aug_contrast_min.setStyleSheet(aug_spin_style)
         self.spin_aug_contrast_min.setToolTip("Lowest contrast shift applied, as % of original.")
         lbl_cmax = QLabel("max:")
         lbl_cmax.setStyleSheet(aug_lbl_style)
@@ -5192,7 +5010,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_aug_contrast_max.setRange(1, 100)
         self.spin_aug_contrast_max.setValue(10)
         self.spin_aug_contrast_max.setSuffix("%")
-        self.spin_aug_contrast_max.setStyleSheet(aug_spin_style)
         self.spin_aug_contrast_max.setToolTip("Highest contrast shift applied, as % of original.")
         contrast_row.addWidget(lbl_cmin)
         contrast_row.addWidget(self.spin_aug_contrast_min)
@@ -5209,7 +5026,7 @@ class MaskTrackerWindow(QMainWindow):
         aug_vbox.addLayout(contrast_row)
 
         self._aug_expansion_label = QLabel("")
-        self._aug_expansion_label.setStyleSheet("color: #999999; font-size: 10px;")
+        self._aug_expansion_label.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         aug_vbox.addWidget(self._aug_expansion_label)
 
         # Connect all aug widgets to update summary label
@@ -5259,7 +5076,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_post_infer_max.setRange(0, 100)
         self.spin_post_infer_max.setValue(0)
         self.spin_post_infer_max.setSpecialValueText("Unlimited")
-        self.spin_post_infer_max.setStyleSheet(spin_style)
         self.spin_post_infer_max.setToolTip(
             "Maximum number of objects to detect per frame during\n"
             "post-training inference. 'Unlimited' detects all objects\n"
@@ -5284,7 +5100,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_post_infer_conf.setValue(0.30)
         self.spin_post_infer_conf.setSingleStep(0.05)
         self.spin_post_infer_conf.setDecimals(2)
-        self.spin_post_infer_conf.setStyleSheet(spin_style)
         self.spin_post_infer_conf.setToolTip(
             "Minimum confidence score (0.05–0.95).\n"
             "Default 0.30 works well for early active learning rounds."
@@ -5307,11 +5122,7 @@ class MaskTrackerWindow(QMainWindow):
         self._on_architecture_changed(0)
 
         self.btn_train = QPushButton("Train Model")
-        self.btn_train.setStyleSheet(
-            "QPushButton { background-color: #2979ff; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #448aff; }"
-            "QPushButton:disabled { background-color: #333333; color: #666666; }"
-        )
+        make_main(self.btn_train)
         self.btn_train.setToolTip(
             "Train a segmentation model on every accepted mask in this project.\n"
             "Inferred masks must be approved first — they are not used as ground truth.\n"
@@ -5334,26 +5145,18 @@ class MaskTrackerWindow(QMainWindow):
         train_vbox.addWidget(self.train_progress)
 
         self.lbl_train_status = QLabel("")
-        self.lbl_train_status.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_train_status.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_train_status.setWordWrap(True)
         train_vbox.addWidget(self.lbl_train_status)
 
         btn_row = QHBoxLayout()
         self.btn_pause = QPushButton("Pause")
-        self.btn_pause.setStyleSheet(
-            "QPushButton { background-color: #f57c00; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #fb8c00; }"
-        )
         self.btn_pause.setToolTip("Suspend training between iterations; resume where it left off.")
         self.btn_pause.clicked.connect(self._toggle_pause)
         self.btn_pause.setVisible(False)
         btn_row.addWidget(self.btn_pause)
 
         self.btn_stop = QPushButton("Stop Training")
-        self.btn_stop.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #e53935; }"
-        )
         self.btn_stop.setToolTip("End training early and keep the best checkpoint so far.")
         self.btn_stop.clicked.connect(self._stop_training)
         self.btn_stop.setVisible(False)
@@ -5377,7 +5180,6 @@ class MaskTrackerWindow(QMainWindow):
         layout.setContentsMargins(5, 5, 5, 5)
         layout.setSpacing(8)
 
-        spin_style = getattr(self, "_spin_style", "")
 
         # Classifier state
         self._cls_video_cap = None
@@ -5443,7 +5245,7 @@ class MaskTrackerWindow(QMainWindow):
         model_vbox.addLayout(model_row)
 
         self.lbl_cls_model_info = QLabel("No model selected")
-        self.lbl_cls_model_info.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_cls_model_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_cls_model_info.setWordWrap(True)
         model_vbox.addWidget(self.lbl_cls_model_info)
 
@@ -5464,7 +5266,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_clip_length = QSpinBox()
         self.spin_cls_clip_length.setRange(5, 60)
         self.spin_cls_clip_length.setValue(15)
-        self.spin_cls_clip_length.setStyleSheet(spin_style)
         self.spin_cls_clip_length.setToolTip(
             "Number of frames per clip (5-60).\n"
             "Default 15 frames = ~0.5s at 30fps.\n"
@@ -5480,7 +5281,7 @@ class MaskTrackerWindow(QMainWindow):
         manual_note = QLabel(
             "Tip: press E to manually extract a single clip at the current frame."
         )
-        manual_note.setStyleSheet("color: #888888; font-size: 9px;")
+        manual_note.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         manual_note.setWordWrap(True)
         clip_vbox.addWidget(manual_note)
 
@@ -5490,7 +5291,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_confidence.setRange(0.05, 0.99)
         self.spin_cls_confidence.setValue(0.5)
         self.spin_cls_confidence.setSingleStep(0.05)
-        self.spin_cls_confidence.setStyleSheet(spin_style)
         self.spin_cls_confidence.setToolTip(
             "Minimum detection confidence for mask extraction."
         )
@@ -5503,7 +5303,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_max_det.setRange(0, 100)
         self.spin_cls_max_det.setValue(0)
         self.spin_cls_max_det.setSpecialValueText("Unlimited")
-        self.spin_cls_max_det.setStyleSheet(spin_style)
         self.spin_cls_max_det.setToolTip(
             "Maximum objects to detect per frame.\n"
             "'Unlimited' detects all objects above the confidence threshold."
@@ -5532,7 +5331,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_batch_count = QSpinBox()
         self.spin_batch_count.setRange(1, 500)
         self.spin_batch_count.setValue(20)
-        self.spin_batch_count.setStyleSheet(spin_style)
         self.spin_batch_count.setToolTip(
             "Number of clips to extract per video.\n"
             "For 'Every Nth frame', this is the stride in frames."
@@ -5547,12 +5345,7 @@ class MaskTrackerWindow(QMainWindow):
         )
 
         self.btn_batch_extract = QPushButton("Extract Clips")
-        self.btn_batch_extract.setStyleSheet(
-            "QPushButton { background-color: #2979ff; color: white; font-weight: bold; "
-            "padding: 8px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #448aff; }"
-            "QPushButton:disabled { background-color: #333333; color: #666666; }"
-        )
+        make_main(self.btn_batch_extract)
         self.btn_batch_extract.setToolTip(
             "Extract clips from all loaded videos in the background.\n"
             "You can start labeling as clips finish extracting."
@@ -5563,7 +5356,7 @@ class MaskTrackerWindow(QMainWindow):
         self.lbl_cls_extract_status = QLabel(
             "Scrub to a behavior, press E to extract clip"
         )
-        self.lbl_cls_extract_status.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_cls_extract_status.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_cls_extract_status.setWordWrap(True)
         clip_vbox.addWidget(self.lbl_cls_extract_status)
 
@@ -5598,48 +5391,28 @@ class MaskTrackerWindow(QMainWindow):
         queue_vbox.addWidget(self.list_clip_queue)
 
         self.lbl_cls_annotation_stats = QLabel("No clips yet")
-        self.lbl_cls_annotation_stats.setStyleSheet("color: #cccccc; font-size: 10px;")
+        self.lbl_cls_annotation_stats.setStyleSheet("color: #e9eaec; font-size: 10px;")
         self.lbl_cls_annotation_stats.setWordWrap(True)
         queue_vbox.addWidget(self.lbl_cls_annotation_stats)
 
         del_btn_row = QHBoxLayout()
         self.btn_clear_all_labels = QPushButton("Clear Labels")
-        self.btn_clear_all_labels.setStyleSheet(
-            "QPushButton { background-color: #f9a825; color: #1a1a1a; font-weight: bold; "
-            "padding: 4px 8px; border-radius: 3px; font-size: 10px; }"
-            "QPushButton:hover { background-color: #fdd835; }"
-        )
         self.btn_clear_all_labels.setToolTip("Reset all clips to pending (remove behavior assignments).")
         self.btn_clear_all_labels.clicked.connect(self._clear_all_clip_labels)
         del_btn_row.addWidget(self.btn_clear_all_labels)
 
         self.btn_delete_selected_clip = QPushButton("Delete Selected")
-        self.btn_delete_selected_clip.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; "
-            "padding: 4px 8px; border-radius: 3px; font-size: 10px; }"
-            "QPushButton:hover { background-color: #e53935; }"
-        )
         self.btn_delete_selected_clip.setToolTip("Delete the selected clip from disk.")
         self.btn_delete_selected_clip.clicked.connect(self._delete_selected_clips)
         del_btn_row.addWidget(self.btn_delete_selected_clip)
 
         self.btn_delete_all_clips = QPushButton("Delete All")
-        self.btn_delete_all_clips.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; "
-            "padding: 4px 8px; border-radius: 3px; font-size: 10px; }"
-            "QPushButton:hover { background-color: #e53935; }"
-        )
         self.btn_delete_all_clips.setToolTip("Delete all clips from disk.")
         self.btn_delete_all_clips.clicked.connect(self._delete_all_clips)
         del_btn_row.addWidget(self.btn_delete_all_clips)
         queue_vbox.addLayout(del_btn_row)
 
         self.btn_reextract_clips = QPushButton("Re-extract Clips")
-        self.btn_reextract_clips.setStyleSheet(
-            "QPushButton { background-color: #1565c0; color: white; font-weight: bold; "
-            "padding: 5px 10px; border-radius: 3px; font-size: 10px; }"
-            "QPushButton:hover { background-color: #1976d2; }"
-        )
         self.btn_reextract_clips.setToolTip(
             "Re-run the currently selected mask model on all existing clips.\n"
             "Use after training a new mask model to update silhouette masks\n"
@@ -5658,25 +5431,24 @@ class MaskTrackerWindow(QMainWindow):
         cls_train_group = QGroupBox("Train Classifier")
         cls_train_vbox = QVBoxLayout()
         cls_train_vbox.setSpacing(4)
-        spin_style = self._spin_style
 
         cls_train_info = QLabel(
             "Train a CNN on time-colored silhouette contour composites\n"
             "from your annotated clips."
         )
-        cls_train_info.setStyleSheet("color: #888888; font-size: 9px;")
+        cls_train_info.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         cls_train_info.setWordWrap(True)
         cls_train_vbox.addWidget(cls_train_info)
 
         # Training data summary
         self.lbl_cls_train_data = QLabel("Training data: —")
-        self.lbl_cls_train_data.setStyleSheet("color: #cccccc; font-size: 10px;")
+        self.lbl_cls_train_data.setStyleSheet("color: #e9eaec; font-size: 10px;")
         self.lbl_cls_train_data.setWordWrap(True)
         cls_train_vbox.addWidget(self.lbl_cls_train_data)
 
         # System info
         self.lbl_cls_system_info = QLabel("System: detecting...")
-        self.lbl_cls_system_info.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_cls_system_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_cls_system_info.setWordWrap(True)
         cls_train_vbox.addWidget(self.lbl_cls_system_info)
         self._populate_cls_system_info()
@@ -5744,7 +5516,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_epochs.setValue(500)
         self.spin_cls_epochs.setSingleStep(100)
         self.spin_cls_epochs.setToolTip(tip_iters)
-        self.spin_cls_epochs.setStyleSheet(spin_style)
         row.addWidget(self.spin_cls_epochs)
         cls_train_vbox.addLayout(row)
 
@@ -5766,7 +5537,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_patience.setValue(50)
         self.spin_cls_patience.setSingleStep(10)
         self.spin_cls_patience.setToolTip(tip_patience)
-        self.spin_cls_patience.setStyleSheet(spin_style)
         row.addWidget(self.spin_cls_patience)
         cls_train_vbox.addLayout(row)
 
@@ -5792,7 +5562,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_lr.setSingleStep(0.0001)
         self.spin_cls_lr.setDecimals(4)
         self.spin_cls_lr.setToolTip(tip_cls_lr)
-        self.spin_cls_lr.setStyleSheet(spin_style)
         row.addWidget(self.spin_cls_lr)
         cls_train_vbox.addLayout(row)
 
@@ -5813,7 +5582,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_batch.setRange(4, 64)
         self.spin_cls_batch.setValue(16)
         self.spin_cls_batch.setToolTip(tip_cls_batch)
-        self.spin_cls_batch.setStyleSheet(spin_style)
         row.addWidget(self.spin_cls_batch)
         cls_train_vbox.addLayout(row)
 
@@ -5838,7 +5606,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_val.setSingleStep(0.05)
         self.spin_cls_val.setDecimals(2)
         self.spin_cls_val.setToolTip(tip_cls_val)
-        self.spin_cls_val.setStyleSheet(spin_style)
         row.addWidget(self.spin_cls_val)
         cls_train_vbox.addLayout(row)
 
@@ -5862,7 +5629,6 @@ class MaskTrackerWindow(QMainWindow):
         self.combo_cls_aug_rotation.setCurrentIndex(0)
         self.combo_cls_aug_rotation.setMinimumWidth(80)
         self.combo_cls_aug_rotation.setToolTip(rot_tip)
-        self.combo_cls_aug_rotation.setStyleSheet(spin_style)
         rot_row.addWidget(self.combo_cls_aug_rotation)
         aug_vbox.addLayout(rot_row)
 
@@ -5870,12 +5636,7 @@ class MaskTrackerWindow(QMainWindow):
         cls_train_vbox.addWidget(aug_group)
 
         self.btn_train_classifier = QPushButton("Train Action Classifier")
-        self.btn_train_classifier.setStyleSheet(
-            "QPushButton { background-color: #7b1fa2; color: white; font-weight: bold; "
-            "padding: 8px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #9c27b0; }"
-            "QPushButton:disabled { background-color: #333333; color: #666666; }"
-        )
+        make_main(self.btn_train_classifier)
         self.btn_train_classifier.setToolTip(
             "Train a behavior classifier on the annotated clips.\n"
             "Requires at least 2 behavior categories with labeled clips."
@@ -5891,11 +5652,6 @@ class MaskTrackerWindow(QMainWindow):
         cls_train_btn_row = QHBoxLayout()
         cls_train_btn_row.setSpacing(6)
         self.btn_cls_stop = QPushButton("Stop Training")
-        self.btn_cls_stop.setStyleSheet(
-            "QPushButton { background-color: #c62828; border: none; border-radius: 3px; "
-            "padding: 4px 12px; color: #ffffff; font-size: 11px; font-weight: bold; }"
-            "QPushButton:hover { background-color: #e53935; }"
-        )
         self.btn_cls_stop.setToolTip("End classifier training early and keep the best epoch so far.")
         self.btn_cls_stop.clicked.connect(self._stop_cls_training)
         self.btn_cls_stop.setVisible(False)
@@ -5904,7 +5660,7 @@ class MaskTrackerWindow(QMainWindow):
         cls_train_vbox.addLayout(cls_train_btn_row)
 
         self.lbl_cls_train_status = QLabel("")
-        self.lbl_cls_train_status.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_cls_train_status.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_cls_train_status.setWordWrap(True)
         cls_train_vbox.addWidget(self.lbl_cls_train_status)
 
@@ -5989,12 +5745,12 @@ class MaskTrackerWindow(QMainWindow):
         settings_vbox.addLayout(model_row)
 
         self.lbl_track_model_info = PathLabel("No model selected")
-        self.lbl_track_model_info.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_track_model_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_track_model_info.setWordWrap(True)
         settings_vbox.addWidget(self.lbl_track_model_info)
 
         self.lbl_track_system_info = QLabel("")
-        self.lbl_track_system_info.setStyleSheet("color: #888888; font-size: 10px;")
+        self.lbl_track_system_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_track_system_info.setWordWrap(True)
         settings_vbox.addWidget(self.lbl_track_system_info)
 
@@ -6004,7 +5760,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_track_max_det.setRange(0, 100)
         self.spin_track_max_det.setValue(0)
         self.spin_track_max_det.setSpecialValueText("Unlimited")
-        self.spin_track_max_det.setStyleSheet(self._spin_style)
         self.spin_track_max_det.setToolTip(
             "Maximum number of objects/masks to detect per frame.\n"
             "'Unlimited' detects all objects above the confidence\n"
@@ -6020,7 +5775,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_track_confidence.setRange(0.05, 0.99)
         self.spin_track_confidence.setValue(0.5)
         self.spin_track_confidence.setSingleStep(0.05)
-        self.spin_track_confidence.setStyleSheet(self._spin_style)
         self.spin_track_confidence.setToolTip(
             "Minimum detection confidence score (0.05–0.99).\n"
             "Higher = fewer but more reliable detections.\n"
@@ -6049,7 +5803,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_track_step = QSpinBox()
         self.spin_track_step.setRange(1, 300)
         self.spin_track_step.setValue(1)
-        self.spin_track_step.setStyleSheet(self._spin_style)
         self.spin_track_step.setToolTip(
             "Detect and track every Nth frame only (1 = every frame).\n"
             "3 on a 30 fps video = 10 positions per second, about 3x faster.\n"
@@ -6067,7 +5820,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_track_iou.setRange(0.05, 0.95)
         self.spin_track_iou.setValue(0.3)
         self.spin_track_iou.setSingleStep(0.05)
-        self.spin_track_iou.setStyleSheet(self._spin_style)
         self.spin_track_iou.setToolTip(
             "Minimum mask IoU to match a detection to an existing track (0.05–0.95).\n"
             "Higher = stricter matching (fewer identity swaps, but more track breaks).\n"
@@ -6172,7 +5924,7 @@ class MaskTrackerWindow(QMainWindow):
         cls_opts.addLayout(row_bcm)
 
         self.lbl_behavior_model_info = PathLabel("No classifier model found")
-        self.lbl_behavior_model_info.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_behavior_model_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_behavior_model_info.setWordWrap(True)
         cls_opts.addWidget(self.lbl_behavior_model_info)
 
@@ -6188,7 +5940,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_nc_threshold.setValue(0.50)
         self.spin_nc_threshold.setSingleStep(0.05)
         self.spin_nc_threshold.setDecimals(2)
-        self.spin_nc_threshold.setStyleSheet(self._spin_style)
         self.spin_nc_threshold.setToolTip(
             "Minimum softmax confidence to assign a behavior label.\n\n"
             "0.50 (default): predictions must be >50% confident.\n"
@@ -6206,7 +5957,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_cls_window.setRange(5, 60)
         self.spin_cls_window.setValue(15)
         self.spin_cls_window.setSingleStep(5)
-        self.spin_cls_window.setStyleSheet(self._spin_style)
         self.spin_cls_window.setToolTip(
             "Number of consecutive frames used to build a silhouette\n"
             "composite for behavior classification.\n\n"
@@ -6228,7 +5978,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_min_bout = QSpinBox()
         self.spin_min_bout.setRange(1, 30)
         self.spin_min_bout.setValue(5)
-        self.spin_min_bout.setStyleSheet(self._spin_style)
         self.spin_min_bout.setToolTip(
             "Behavior bouts shorter than this many frames\n"
             "are replaced with NC (not classified).\n\n"
@@ -6252,7 +6001,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_uncertain_gap.setValue(0.10)
         self.spin_uncertain_gap.setSingleStep(0.05)
         self.spin_uncertain_gap.setDecimals(2)
-        self.spin_uncertain_gap.setStyleSheet(self._spin_style)
         self.spin_uncertain_gap.setToolTip(
             "If the difference between the top prediction's confidence\n"
             "and the second-best is below this threshold, the frame\n"
@@ -6360,7 +6108,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_parallel_videos.setRange(0, 16)
         self.spin_parallel_videos.setSpecialValueText("Auto")
         self.spin_parallel_videos.setValue(0)
-        self.spin_parallel_videos.setStyleSheet(self._spin_style)
         self.spin_parallel_videos.setToolTip(
             "How many videos run at once.\n\n"
             "Auto: as many as this machine can take, the smallest of physical\n"
@@ -6374,34 +6121,19 @@ class MaskTrackerWindow(QMainWindow):
 
         btn_row = QHBoxLayout()
         self.btn_start_tracking = QPushButton("Run Inference")
-        self.btn_start_tracking.setStyleSheet(
-            "QPushButton { background-color: #2979ff; color: white; font-weight: bold; "
-            "padding: 8px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #448aff; }"
-            "QPushButton:disabled { background-color: #333333; color: #666666; }"
-        )
+        make_main(self.btn_start_tracking)
         self.btn_start_tracking.setToolTip("Run inference on all queued videos.")
         self.btn_start_tracking.clicked.connect(self._start_tracking)
         self.btn_start_tracking.setEnabled(False)
         btn_row.addWidget(self.btn_start_tracking)
 
         self.btn_track_pause = QPushButton("Pause")
-        self.btn_track_pause.setStyleSheet(
-            "QPushButton { background-color: #f57c00; color: white; font-weight: bold; "
-            "padding: 8px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #ff9800; }"
-        )
         self.btn_track_pause.setToolTip("Suspend inference between frames; resume where it left off.")
         self.btn_track_pause.clicked.connect(self._toggle_tracking_pause)
         self.btn_track_pause.setVisible(False)
         btn_row.addWidget(self.btn_track_pause)
 
         self.btn_track_stop = QPushButton("Stop")
-        self.btn_track_stop.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; "
-            "padding: 8px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #e53935; }"
-        )
         self.btn_track_stop.setToolTip("Abort the run. Videos already finished keep their output.")
         self.btn_track_stop.clicked.connect(self._stop_tracking)
         self.btn_track_stop.setVisible(False)
@@ -6409,7 +6141,7 @@ class MaskTrackerWindow(QMainWindow):
         ctrl_vbox.addLayout(btn_row)
 
         self.lbl_track_status = QLabel("Ready")
-        self.lbl_track_status.setStyleSheet("color: #999999;")
+        self.lbl_track_status.setStyleSheet("color: #a2a7ad;")
         ctrl_vbox.addWidget(self.lbl_track_status)
 
         self.track_progress = QProgressBar()
@@ -6418,8 +6150,8 @@ class MaskTrackerWindow(QMainWindow):
 
         self.track_queue_progress = QProgressBar()
         self.track_queue_progress.setStyleSheet(
-            "QProgressBar { border: 1px solid #555; border-radius: 3px; "
-            "background-color: #1a1a1a; height: 14px; text-align: center; "
+            "QProgressBar { border: 1px solid #4b4f55; border-radius: 3px; "
+            "background-color: #232527; height: 14px; text-align: center; "
             "color: #ffffff; font-size: 10px; }"
             "QProgressBar::chunk { background-color: #43a047; }"
         )
@@ -6462,7 +6194,7 @@ class MaskTrackerWindow(QMainWindow):
         thread. The window shows immediately; defaults are applied when ready.
         """
         self.lbl_track_system_info.setText("Detecting hardware…")
-        self._sysprofile_worker = SystemProfileWorker(self)
+        self._sysprofile_worker = SystemProfileWorker()
         self._sysprofile_worker.finished.connect(self._on_system_profile_ready)
         self._sysprofile_worker.start()
 
@@ -6615,7 +6347,6 @@ class MaskTrackerWindow(QMainWindow):
         self.spin_count = QSpinBox()
         self.spin_count.setRange(1, 10000)
         self.spin_count.setValue(20)
-        self.spin_count.setStyleSheet(self._spin_style)
         self.spin_count.setToolTip(self._tip_count_frames)
         row.addWidget(self.spin_count)
         vbox.addLayout(row)
@@ -6629,23 +6360,20 @@ class MaskTrackerWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(_tipped_label("Output:", tip_output))
         self.lbl_output_dir = PathLabel("(auto)")
-        self.lbl_output_dir.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_output_dir.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_output_dir.setWordWrap(True)
         self.lbl_output_dir.setToolTip(tip_output)
         row.addWidget(self.lbl_output_dir, 1)
         self.btn_browse_output = QPushButton("...")
         self.btn_browse_output.setFixedWidth(30)
+        make_small(self.btn_browse_output)
         self.btn_browse_output.setToolTip("Choose a different folder for extracted frames.")
         self.btn_browse_output.clicked.connect(self._browse_output_dir)
         row.addWidget(self.btn_browse_output)
         vbox.addLayout(row)
 
         self.btn_generate = QPushButton("Generate Frames")
-        self.btn_generate.setStyleSheet(
-            "QPushButton { background-color: #2979ff; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #448aff; }"
-            "QPushButton:disabled { background-color: #333333; color: #666666; }"
-        )
+        make_main(self.btn_generate)
         self.btn_generate.setToolTip(
             "Extract frames now using the settings above and add them to the\n"
             "Training Frames Queue. Frames already extracted are not duplicated."
@@ -6661,13 +6389,6 @@ class MaskTrackerWindow(QMainWindow):
         group.setLayout(vbox)
         layout.addWidget(group)
 
-    @staticmethod
-    def _review_btn_qss(bg: str, hover: str) -> str:
-        return (f"QPushButton {{ background-color: {bg}; color: white; font-weight: bold; "
-                f"padding: 3px 6px; border-radius: 3px; }}"
-                f"QPushButton:hover {{ background-color: {hover}; }}"
-                "QPushButton:disabled { background-color: #3a3a3a; color: #777777; }")
-
     def _create_review_section(self, layout):
         """Reviewing the model's masks, as MAD reviews its detections: the
         prediction under review is drawn bold (click another to pick it); A
@@ -6678,7 +6399,7 @@ class MaskTrackerWindow(QMainWindow):
         vbox = QVBoxLayout()
         vbox.setSpacing(4)
         self.lbl_review = QLabel("No predictions to review")
-        self.lbl_review.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_review.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_review.setWordWrap(True)
         vbox.addWidget(self.lbl_review)
 
@@ -6688,7 +6409,7 @@ class MaskTrackerWindow(QMainWindow):
         self.btn_accept_pred.setToolTip(
             "Accept the prediction under review (bold): it becomes a labeled\n"
             "mask and trains the next model. Shortcut: A")
-        self.btn_accept_pred.setStyleSheet(self._review_btn_qss("#2d7a3a", "#379247"))
+        make_main(self.btn_accept_pred)
         self.btn_accept_pred.clicked.connect(lambda _=False: self._on_review("accept"))
         row1.addWidget(self.btn_accept_pred)
         self.btn_reject_pred = QPushButton("Reject (R)")
@@ -6696,7 +6417,6 @@ class MaskTrackerWindow(QMainWindow):
             "Reject the prediction under review: it is deleted (Ctrl+Z\n"
             "restores it). To fix a nearly right mask instead, use Paint /\n"
             "Eraser on it or right-click > Edit Mask. Shortcut: R (or D, Delete)")
-        self.btn_reject_pred.setStyleSheet(self._review_btn_qss("#8a2c2c", "#a83636"))
         self.btn_reject_pred.clicked.connect(lambda _=False: self._on_review("reject"))
         row1.addWidget(self.btn_reject_pred)
         vbox.addLayout(row1)
@@ -6778,7 +6498,7 @@ class MaskTrackerWindow(QMainWindow):
         self._tools_view_row.addWidget(self.btn_roi)
         self.lbl_class_keys = QLabel("")
         self.lbl_class_keys.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.lbl_class_keys.setStyleSheet("color: #aaaaaa; font-size: 10px;")
+        self.lbl_class_keys.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_class_keys.setToolTip(
             "Number keys: with a mask pending (SAM or Paint), save it as that class;\n"
             "otherwise make that class the active one. 0 is the tenth class.")
@@ -6880,12 +6600,6 @@ class MaskTrackerWindow(QMainWindow):
         self.btn_shuffle = QPushButton("Shuffle")
         self.btn_shuffle.setCheckable(True)
         self.btn_shuffle.setChecked(False)
-        self.btn_shuffle.setStyleSheet(
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555555; "
-            "border-radius: 3px; padding: 3px 8px; color: #cccccc; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
-            "QPushButton:checked { background-color: #2979ff; color: white; }"
-        )
         self.btn_shuffle.setToolTip(
             "When enabled, Enter / Next advances to a\n"
             "random unlabeled/inferred frame instead of\n"
@@ -6905,11 +6619,6 @@ class MaskTrackerWindow(QMainWindow):
         delete_row = QHBoxLayout()
         delete_row.setSpacing(4)
         self.btn_delete_unlabeled = QPushButton("Delete Unlabeled Frames")
-        self.btn_delete_unlabeled.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #e53935; }"
-        )
         self.btn_delete_unlabeled.setToolTip(
             "Remove all frames that have no annotations\n"
             "(no manual or inferred masks) from the project."
@@ -6918,11 +6627,6 @@ class MaskTrackerWindow(QMainWindow):
         delete_row.addWidget(self.btn_delete_unlabeled)
 
         self.btn_delete_frame = QPushButton("Delete Frame")
-        self.btn_delete_frame.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #e53935; }"
-        )
         self.btn_delete_frame.setToolTip(
             "Delete the current frame from the project.\n"
             "The image file and its annotations will be\n"
@@ -6933,11 +6637,6 @@ class MaskTrackerWindow(QMainWindow):
         vbox.addLayout(delete_row)
 
         self.btn_clear_inferences = QPushButton("Clear Inferences")
-        self.btn_clear_inferences.setStyleSheet(
-            "QPushButton { background-color: #e65100; color: white; font-weight: bold; "
-            "padding: 3px 6px; border-radius: 3px; }"
-            "QPushButton:hover { background-color: #f57c00; }"
-        )
         self.btn_clear_inferences.setToolTip(
             "Remove all inferred (AI-generated) annotations.\n"
             "Manually approved annotations are kept."
@@ -6986,7 +6685,7 @@ class MaskTrackerWindow(QMainWindow):
         os.makedirs(os.path.join(d, "models"), exist_ok=True)
         self._output_dir = os.path.join(d, "training_frames")
         self.lbl_output_dir.setText(self._output_dir)
-        self.lbl_output_dir.setStyleSheet("color: #cccccc; font-size: 10px;")
+        self.lbl_output_dir.setStyleSheet("color: #e9eaec; font-size: 10px;")
         self.video_paths = []
         self._source_videos = []
         self._project_config = {
@@ -7276,7 +6975,7 @@ class MaskTrackerWindow(QMainWindow):
 
         self._output_dir = os.path.join(self._project_dir, "training_frames")
         self.lbl_output_dir.setText(self._output_dir)
-        self.lbl_output_dir.setStyleSheet("color: #cccccc; font-size: 10px;")
+        self.lbl_output_dir.setStyleSheet("color: #e9eaec; font-size: 10px;")
 
         if os.path.isdir(self._output_dir):
             self._scan_frames_dir(self._output_dir)
@@ -8167,7 +7866,6 @@ class MaskTrackerWindow(QMainWindow):
         btn.blockSignals(True)
         btn.setChecked(empty)
         btn.blockSignals(False)
-        btn.setStyleSheet(self._empty_on_style if empty else self._empty_off_style)
         btn.setText("Marked Empty ✓ (E)" if empty else "Mark as Empty Frame (E)")
 
     def _extract_frame_from_video(self):
@@ -8184,7 +7882,7 @@ class MaskTrackerWindow(QMainWindow):
         if self._output_dir is None:
             self._output_dir = os.path.join(self._project_dir, "training_frames")
             self.lbl_output_dir.setText(self._output_dir)
-            self.lbl_output_dir.setStyleSheet("color: #cccccc; font-size: 10px;")
+            self.lbl_output_dir.setStyleSheet("color: #e9eaec; font-size: 10px;")
         os.makedirs(self._output_dir, exist_ok=True)
 
         vpath = self.video_paths[self.current_video_idx]
@@ -8237,7 +7935,7 @@ class MaskTrackerWindow(QMainWindow):
         if d:
             self._output_dir = d
             self.lbl_output_dir.setText(d)
-            self.lbl_output_dir.setStyleSheet("color: #cccccc; font-size: 10px;")
+            self.lbl_output_dir.setStyleSheet("color: #e9eaec; font-size: 10px;")
 
     def _generate_frames(self):
         if not self.video_paths:
@@ -8264,7 +7962,7 @@ class MaskTrackerWindow(QMainWindow):
         if self._output_dir is None:
             self._output_dir = os.path.join(self._project_dir, "training_frames")
             self.lbl_output_dir.setText(self._output_dir)
-            self.lbl_output_dir.setStyleSheet("color: #cccccc; font-size: 10px;")
+            self.lbl_output_dir.setStyleSheet("color: #e9eaec; font-size: 10px;")
 
         # Frame counting + extraction all happen inside the worker thread so
         # the UI never blocks (opening hundreds of videos on the main thread
@@ -8363,11 +8061,11 @@ class MaskTrackerWindow(QMainWindow):
         n_rejected = self._coco.rejected_count(filename)
 
         if n_approved > 0 or is_empty:
-            name_color = QColor("#4fc456")   # green: has accepted mask(s)
+            name_color = QColor("#56b4e9")   # blue: has accepted mask(s)
         elif n_total > 0:
-            name_color = QColor("#e6c830")   # yellow: pending only
+            name_color = QColor("#ffd23f")   # yellow: pending only
         else:
-            name_color = QColor("#cccccc")   # grey: unlabeled
+            name_color = QColor("#e9eaec")   # grey: unlabeled
 
         item.setText(0, filename)
         item.setData(0, Qt.UserRole, idx)
@@ -8430,11 +8128,11 @@ class MaskTrackerWindow(QMainWindow):
             if conf < 0.3:
                 item.setForeground(2, QColor("#e53935"))
             elif conf < 0.6:
-                item.setForeground(2, QColor("#e6c830"))
+                item.setForeground(2, QColor("#ffd23f"))
             else:
-                item.setForeground(2, QColor("#4fc456"))
+                item.setForeground(2, QColor("#56b4e9"))
         else:
-            item.setForeground(2, QColor("#cccccc"))
+            item.setForeground(2, QColor("#e9eaec"))
 
     def _refresh_frame_list(self):
         self.frame_list.blockSignals(True)
@@ -8635,9 +8333,9 @@ class MaskTrackerWindow(QMainWindow):
         vpath, fidx, _path = self._extracted_frames[row]
         menu = QMenu(self)
         menu.setStyleSheet(
-            "QMenu { background-color: #2b2b2b; color: #cccccc; border: 1px solid #555; }"
-            "QMenu::item:selected { background-color: #2979ff; }"
-            "QMenu::item:disabled { color: #666666; }"
+            "QMenu { background-color: #1c1d1f; color: #e9eaec; border: 1px solid #4b4f55; }"
+            "QMenu::item:selected { background-color: #17a2e0; }"
+            "QMenu::item:disabled { color: #6d7278; }"
         )
         act_show = menu.addAction("Show in Source Video")
         if not self._frame_source_available(vpath):
@@ -9057,13 +8755,11 @@ class MaskTrackerWindow(QMainWindow):
             # Sync toggle button without retriggering
             self.btn_sam_toggle.blockSignals(True)
             self.btn_sam_toggle.setChecked(True)
-            self.btn_sam_toggle.setStyleSheet(self._sam_toggle_on_style)
             self.btn_sam_toggle.blockSignals(False)
         else:
             self._ai_enabled = self.preview.drawing_mode == "ai"
             self.btn_sam_toggle.blockSignals(True)
             self.btn_sam_toggle.setChecked(False)
-            self.btn_sam_toggle.setStyleSheet(self._sam_toggle_off_style)
             self.btn_sam_toggle.blockSignals(False)
         self._sync_tool_buttons()       # Paint / Eraser too (Esc, Enter)
 
@@ -9081,7 +8777,6 @@ class MaskTrackerWindow(QMainWindow):
             self.preview.drawing_mode = "navigate"
             self.lbl_mode.setText("Navigate")
             self._ai_enabled = False
-            self.btn_sam_toggle.setStyleSheet(self._sam_toggle_off_style)
 
     def _ensure_sam2_loaded(self):
         if self._segmenter is not None and self._segmenter.predictor is not None:
@@ -9321,7 +9016,6 @@ class MaskTrackerWindow(QMainWindow):
             if self.btn_sam_toggle.isChecked():
                 self.btn_sam_toggle.blockSignals(True)
                 self.btn_sam_toggle.setChecked(False)
-                self.btn_sam_toggle.setStyleSheet(self._sam_toggle_off_style)
                 self.btn_sam_toggle.blockSignals(False)
             self.preview.drawing_mode = tool
             self.lbl_mode.setText(self.preview.mode_name()
@@ -9339,7 +9033,6 @@ class MaskTrackerWindow(QMainWindow):
         for btn, name in ((self.btn_paint, "paint"), (self.btn_erase, "erase")):
             btn.blockSignals(True)
             btn.setChecked(mode == name)
-            btn.setStyleSheet(self._sam_toggle_on_style if mode == name else self._sam_toggle_off_style)
             btn.blockSignals(False)
 
     def _clear_pending_objects(self):
@@ -9830,11 +9523,11 @@ class MaskTrackerWindow(QMainWindow):
             text = (f"Prediction {preds.index(cur) + 1} of {len(preds)} on this frame"
                     + (f" (score {score:.2f})" if score is not None else "")
                     + f" · {n_frames} frame(s) to review")
-            self.lbl_review.setStyleSheet("color: #e6c830; font-size: 10px;")
+            self.lbl_review.setStyleSheet("color: #ffd23f; font-size: 10px;")
         else:
             text = (f"No predictions on this frame · {n_frames} frame(s) to review"
                     if n_frames else "No predictions to review")
-            self.lbl_review.setStyleSheet("color: #999999; font-size: 10px;")
+            self.lbl_review.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_review.setText(text)
         for b in (self.btn_accept_pred, self.btn_reject_pred, self.btn_accept_all_pred):
             b.setEnabled(bool(preds))
@@ -9951,8 +9644,8 @@ class MaskTrackerWindow(QMainWindow):
             self.lbl_hw_info.setText("\n".join(lines))
             # Amber the whole block when there's an unusable GPU to draw the eye.
             self.lbl_hw_info.setStyleSheet(
-                "color: #e6c830; font-size: 10px;" if hint
-                else "color: #999999; font-size: 10px;"
+                "color: #ffd23f; font-size: 10px;" if hint
+                else "color: #a2a7ad; font-size: 10px;"
             )
             self.lbl_hw_info.setToolTip(hint or "")
         except Exception as e:
@@ -10389,18 +10082,10 @@ class MaskTrackerWindow(QMainWindow):
         if self._train_worker._pause_flag:
             self._train_worker.request_resume()
             self.btn_pause.setText("Pause")
-            self.btn_pause.setStyleSheet(
-                "QPushButton { background-color: #f57c00; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #fb8c00; }"
-            )
             self.lbl_train_status.setText("Resumed training...")
         else:
             self._train_worker.request_pause()
             self.btn_pause.setText("Resume")
-            self.btn_pause.setStyleSheet(
-                "QPushButton { background-color: #2e7d32; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #43a047; }"
-            )
             self.lbl_train_status.setText("Training paused")
 
     def _run_active(self) -> bool:
@@ -10743,14 +10428,14 @@ class MaskTrackerWindow(QMainWindow):
         dlg.setWindowTitle("Edit Behavior Categories")
         dlg.setMinimumWidth(320)
         dlg.setStyleSheet(
-            "QDialog { background-color: #2b2b2b; color: #cccccc; }"
-            "QListWidget { background-color: #1e1e1e; border: 1px solid #444; color: #cccccc; }"
+            "QDialog { background-color: #1c1d1f; color: #e9eaec; }"
+            "QListWidget { background-color: #232527; border: 1px solid #383b3f; color: #e9eaec; }"
             "QListWidget::item:selected { background-color: #7b1fa2; color: white; }"
-            "QLineEdit { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 4px; color: #cccccc; }"
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 5px 10px; color: #cccccc; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
+            "QLineEdit { background-color: #383b3f; border: 1px solid #4b4f55; "
+            "border-radius: 3px; padding: 4px; color: #e9eaec; }"
+            "QPushButton { background-color: #383b3f; border: 1px solid #4b4f55; "
+            "border-radius: 3px; padding: 5px 10px; color: #e9eaec; }"
+            "QPushButton:hover { background-color: #4b4f55; }"
         )
         layout = QVBoxLayout(dlg)
 
@@ -10758,21 +10443,17 @@ class MaskTrackerWindow(QMainWindow):
             "Define behaviors to classify. Right-click a mask\n"
             "in the preview to assign a behavior."
         )
-        info.setStyleSheet("color: #888888; font-size: 9px;")
+        info.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         info.setWordWrap(True)
         layout.addWidget(info)
 
         # Preset loadouts
         preset_row = QHBoxLayout()
         lbl_preset = QLabel("Presets:")
-        lbl_preset.setStyleSheet("color: #aaaaaa; font-size: 10px;")
+        lbl_preset.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         preset_row.addWidget(lbl_preset)
         combo_preset = QComboBox()
         combo_preset.addItems(list(BEHAVIOR_PRESETS.keys()))
-        combo_preset.setStyleSheet(
-            "QComboBox { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 3px; color: #cccccc; }"
-        )
         combo_preset.setToolTip(
             "Load a preset set of behavior categories.\n"
             "This will replace any existing categories."
@@ -10872,10 +10553,7 @@ class MaskTrackerWindow(QMainWindow):
         btn_remove.clicked.connect(_remove)
 
         btn_done = QPushButton("Done")
-        btn_done.setStyleSheet(
-            "QPushButton { background-color: #7b1fa2; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #9c27b0; }"
-        )
+        make_main(btn_done)
         btn_done.clicked.connect(dlg.accept)
         layout.addWidget(btn_done)
 
@@ -11272,11 +10950,11 @@ class MaskTrackerWindow(QMainWindow):
                 action_text = f"multi ({', '.join(behaviors)})"
             else:
                 action_text = behaviors[0]
-            color = QColor("#4fc456")
+            color = QColor("#56b4e9")
             prefix = "✔ "
         else:
             action_text = ""
-            color = QColor("#e6c830")
+            color = QColor("#ffd23f")
             prefix = "● "
 
         item = self._ClipQueueTreeItem([prefix + vname, frames, action_text])
@@ -11301,11 +10979,11 @@ class MaskTrackerWindow(QMainWindow):
                 action_text = f"multi ({', '.join(behaviors)})"
             else:
                 action_text = behaviors[0]
-            color = QColor("#4fc456")
+            color = QColor("#56b4e9")
             prefix = "✔ "
         else:
             action_text = ""
-            color = QColor("#e6c830")
+            color = QColor("#ffd23f")
             prefix = "● "
 
         item.setText(0, prefix + vname)
@@ -11501,8 +11179,8 @@ class MaskTrackerWindow(QMainWindow):
 
         menu = QMenu(self)
         menu.setStyleSheet(
-            "QMenu { background-color: #2b2b2b; color: #cccccc; border: 1px solid #555; }"
-            "QMenu::item:selected { background-color: #2979ff; }"
+            "QMenu { background-color: #1c1d1f; color: #e9eaec; border: 1px solid #4b4f55; }"
+            "QMenu::item:selected { background-color: #17a2e0; }"
         )
         current_behavior = None
         clip_idx = getattr(self, "_cls_playback_clip_idx", -1)
@@ -11533,8 +11211,8 @@ class MaskTrackerWindow(QMainWindow):
         # Preset loadouts submenu
         preset_menu = menu.addMenu("Load preset...")
         preset_menu.setStyleSheet(
-            "QMenu { background-color: #2b2b2b; color: #cccccc; border: 1px solid #555; }"
-            "QMenu::item:selected { background-color: #2979ff; }"
+            "QMenu { background-color: #1c1d1f; color: #e9eaec; border: 1px solid #4b4f55; }"
+            "QMenu::item:selected { background-color: #17a2e0; }"
         )
         preset_actions = {}
         for preset_name, behaviors in BEHAVIOR_PRESETS.items():
@@ -13802,7 +13480,7 @@ class MaskTrackerWindow(QMainWindow):
         item = QListWidgetItem(summary)
         item.setData(Qt.UserRole, output_dir)
         item.setData(Qt.UserRole + 1, tracks_h5 or "")
-        item.setForeground(QColor("#4fc456"))
+        item.setForeground(QColor("#56b4e9"))
         self.list_track_results.addItem(item)
 
         if getattr(self, "_track_parallel", False):
@@ -13857,20 +13535,10 @@ class MaskTrackerWindow(QMainWindow):
         if self._inference_worker._pause_flag:
             self._inference_worker.request_resume()
             self.btn_track_pause.setText("Pause")
-            self.btn_track_pause.setStyleSheet(
-                "QPushButton { background-color: #f57c00; color: white; font-weight: bold; "
-                "padding: 8px; border-radius: 3px; }"
-                "QPushButton:hover { background-color: #ff9800; }"
-            )
             self.lbl_track_status.setText("Resumed tracking...")
         else:
             self._inference_worker.request_pause()
             self.btn_track_pause.setText("Resume")
-            self.btn_track_pause.setStyleSheet(
-                "QPushButton { background-color: #2e7d32; color: white; font-weight: bold; "
-                "padding: 8px; border-radius: 3px; }"
-                "QPushButton:hover { background-color: #43a047; }"
-            )
             self.lbl_track_status.setText("Tracking paused")
 
     def _stop_tracking(self):
@@ -13921,9 +13589,9 @@ class MaskTrackerWindow(QMainWindow):
             return
         menu = QMenu(self)
         menu.setStyleSheet(
-            "QMenu { background-color: #2b2b2b; color: #cccccc; border: 1px solid #555; }"
-            "QMenu::item:selected { background-color: #2979ff; }"
-            "QMenu::item:disabled { color: #666666; }"
+            "QMenu { background-color: #1c1d1f; color: #e9eaec; border: 1px solid #4b4f55; }"
+            "QMenu::item:selected { background-color: #17a2e0; }"
+            "QMenu::item:disabled { color: #6d7278; }"
         )
         act_proof = menu.addAction("Proofread Tracks…")
         h5 = self._tracks_h5_for_result(item)
@@ -14198,7 +13866,7 @@ class MaskTrackerWindow(QMainWindow):
                 total_str += f", {n_empty} empty"
             self.lbl_ann_stats.setText(f"{frame_str}  |  {total_str}")
             if n_inferred_frame > 0:
-                self.lbl_ann_stats.setStyleSheet("color: #e6c830; font-size: 10px;")
+                self.lbl_ann_stats.setStyleSheet("color: #ffd23f; font-size: 10px;")
             else:
                 self.lbl_ann_stats.setStyleSheet("color: #4caf50; font-size: 10px;")
         self._update_frame_list_item(self.current_frame_idx)
@@ -14227,11 +13895,6 @@ class MaskTrackerWindow(QMainWindow):
         # Annotations and the project config are auto-saved on every action.
         self._autosave_project_config()
         self._tab_anim_timer.stop()
-        # Join the background hardware probe so Qt doesn't tear the QThread
-        # down mid-run ("QThread: Destroyed while thread is still running").
-        worker = getattr(self, "_sysprofile_worker", None)
-        if worker is not None and worker.isRunning():
-            worker.wait(2000)
         self._wait_for_prediction()
         w = getattr(self, "_inference_worker", None)
         if isinstance(w, ParallelInferenceWorker) and w.isRunning():
@@ -14304,6 +13967,8 @@ def expand_focus_items(items, project_dir: Optional[str] = None) -> List[str]:
 from .mask_tracker_cli import (  # noqa: E402
     add_inference_settings, inference_settings, project_of_model, resolve_project_config,
 )
+
+from fnt.theme import apply_dark_theme, make_main, make_small
 
 
 def apply_training_args(win: "MaskTrackerWindow", args) -> List[str]:

@@ -28,6 +28,8 @@ from .quantification import (
 # Import CheckmarkCheckBox from the viewer module
 from .czi_viewer_pyqt import CheckmarkCheckBox
 
+from fnt.theme import make_main, make_small
+
 
 # Color name -> RGB tuple for overlay rendering
 OVERLAY_COLORS = {
@@ -382,7 +384,6 @@ class QuantificationPanel(QWidget):
         self.btn_add_roi.clicked.connect(self._on_add_roi)
         roi_row.addWidget(self.btn_add_roi)
         self.btn_clear_rois = QPushButton("Clear ROIs")
-        self.btn_clear_rois.setStyleSheet("background-color: #5c5c5c;")
         self.btn_clear_rois.clicked.connect(self._on_clear_rois)
         roi_row.addWidget(self.btn_clear_rois)
         group_layout.addLayout(roi_row)
@@ -408,10 +409,10 @@ class QuantificationPanel(QWidget):
         # --- Action buttons ---
         action_row = QHBoxLayout()
         self.btn_run = QPushButton("Run Analysis")
+        make_main(self.btn_run)
         self.btn_run.clicked.connect(self._run_analysis)
         action_row.addWidget(self.btn_run)
         self.btn_clear = QPushButton("Clear")
-        self.btn_clear.setStyleSheet("background-color: #5c5c5c;")
         self.btn_clear.clicked.connect(self.clear_results)
         action_row.addWidget(self.btn_clear)
         group_layout.addLayout(action_row)
@@ -419,7 +420,7 @@ class QuantificationPanel(QWidget):
         # --- Status label for progress feedback ---
         self._status_label = QLabel("")
         self._status_label.setStyleSheet(
-            "font-size: 9px; color: #999999; font-style: italic;"
+            "font-size: 9px; color: #a2a7ad; font-style: italic;"
         )
         self._status_label.hide()
         group_layout.addWidget(self._status_label)
@@ -427,7 +428,7 @@ class QuantificationPanel(QWidget):
         # --- Separator ---
         sep = QWidget()
         sep.setFixedHeight(1)
-        sep.setStyleSheet("background-color: #3f3f3f;")
+        sep.setStyleSheet("background-color: #383b3f;")
         group_layout.addWidget(sep)
 
         # --- Toggle buttons for result views ---
@@ -435,7 +436,7 @@ class QuantificationPanel(QWidget):
         toggle_row.setSpacing(2)
         self._toggle_buttons: Dict[str, QPushButton] = {}
         toggle_style_inactive = (
-            "background-color: #3f3f3f; color: #aaaaaa; "
+            "background-color: #383b3f; color: #a2a7ad; "
             "padding: 3px 6px; font-size: 9px; min-height: 14px; "
             "border-radius: 3px;"
         )
@@ -458,7 +459,7 @@ class QuantificationPanel(QWidget):
         sv_layout.setContentsMargins(0, 4, 0, 0)
         self.summary_label = QLabel("No results")
         self.summary_label.setStyleSheet(
-            "font-size: 10px; color: #aaaaaa; padding: 2px 0px;"
+            "font-size: 10px; color: #a2a7ad; padding: 2px 0px;"
         )
         self.summary_label.setWordWrap(True)
         sv_layout.addWidget(self.summary_label)
@@ -477,7 +478,7 @@ class QuantificationPanel(QWidget):
         pc_layout.addLayout(self._per_ch_selector_layout)
 
         self._per_ch_summary = QLabel("")
-        self._per_ch_summary.setStyleSheet("font-size: 10px; color: #aaaaaa;")
+        self._per_ch_summary.setStyleSheet("font-size: 10px; color: #a2a7ad;")
         self._per_ch_summary.setWordWrap(True)
         pc_layout.addWidget(self._per_ch_summary)
 
@@ -496,20 +497,7 @@ class QuantificationPanel(QWidget):
         )
         self.results_table.verticalHeader().setVisible(False)
         self.results_table.verticalHeader().setDefaultSectionSize(20)
-        self.results_table.setStyleSheet("""
-            QTableWidget {
-                font-size: 9px;
-                background-color: #1e1e1e;
-                gridline-color: #3f3f3f;
-            }
-            QHeaderView::section {
-                background-color: #2b2b2b;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                font-size: 9px;
-                padding: 2px;
-            }
-        """)
+        self.results_table.setStyleSheet("font-size: 9px;")
         self.results_table.itemSelectionChanged.connect(self._on_row_selected)
         pc_layout.addWidget(self.results_table)
         self._results_stack.addWidget(self._per_ch_view)
@@ -519,7 +507,7 @@ class QuantificationPanel(QWidget):
         cl_layout = QVBoxLayout(self._coloc_view)
         cl_layout.setContentsMargins(0, 4, 0, 0)
         self._coloc_label = QLabel("No colocalization data")
-        self._coloc_label.setStyleSheet("font-size: 10px; color: #aaaaaa;")
+        self._coloc_label.setStyleSheet("font-size: 10px; color: #a2a7ad;")
         self._coloc_label.setWordWrap(True)
         cl_layout.addWidget(self._coloc_label)
         cl_layout.addStretch()
@@ -540,24 +528,11 @@ class QuantificationPanel(QWidget):
         )
         self.roi_density_table.verticalHeader().setVisible(False)
         self.roi_density_table.verticalHeader().setDefaultSectionSize(20)
-        self.roi_density_table.setStyleSheet("""
-            QTableWidget {
-                font-size: 9px;
-                background-color: #1e1e1e;
-                gridline-color: #3f3f3f;
-            }
-            QHeaderView::section {
-                background-color: #2b2b2b;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                font-size: 9px;
-                padding: 2px;
-            }
-        """)
+        self.roi_density_table.setStyleSheet("font-size: 9px;")
         rd_layout.addWidget(self.roi_density_table)
 
         self._roi_density_label = QLabel("No ROI density data")
-        self._roi_density_label.setStyleSheet("font-size: 10px; color: #aaaaaa;")
+        self._roi_density_label.setStyleSheet("font-size: 10px; color: #a2a7ad;")
         rd_layout.addWidget(self._roi_density_label)
         rd_layout.addStretch()
         self._results_stack.addWidget(self._roi_density_view)
@@ -593,7 +568,6 @@ class QuantificationPanel(QWidget):
         # --- Settings persistence ---
         settings_row = QHBoxLayout()
         self.btn_save_settings = QPushButton("Save Settings")
-        self.btn_save_settings.setStyleSheet("background-color: #5c5c5c;")
         self.btn_save_settings.setToolTip(
             "Save current analysis settings to a JSON file\n"
             "for reproducibility and sharing."
@@ -602,7 +576,6 @@ class QuantificationPanel(QWidget):
         settings_row.addWidget(self.btn_save_settings)
 
         self.btn_load_settings = QPushButton("Load Settings")
-        self.btn_load_settings.setStyleSheet("background-color: #5c5c5c;")
         self.btn_load_settings.setToolTip(
             "Load analysis settings from a previously saved JSON file."
         )
@@ -868,7 +841,7 @@ class QuantificationPanel(QWidget):
         # Colocalization summary
         for coloc in result.colocalizations:
             lines.append(
-                f"<span style='color: #cccccc;'>Coloc</span>: "
+                f"<span style='color: #e9eaec;'>Coloc</span>: "
                 f"{coloc.channel_a_name}\u2194{coloc.channel_b_name} = "
                 f"{coloc.a_in_b_percent:.1f}% / {coloc.b_in_a_percent:.1f}% | "
                 f"Dice: {coloc.dice_coefficient:.2f}"
@@ -890,7 +863,7 @@ class QuantificationPanel(QWidget):
             btn = QPushButton(name)
             btn.setStyleSheet(
                 f"padding: 2px 8px; font-size: 9px; min-height: 14px; "
-                f"border-radius: 3px; background-color: #3f3f3f; "
+                f"border-radius: 3px; background-color: #383b3f; "
                 f"color: rgb({color_rgb[0]},{color_rgb[1]},{color_rgb[2]});"
             )
             btn.setCursor(Qt.PointingHandCursor)
@@ -923,13 +896,13 @@ class QuantificationPanel(QWidget):
             if idx == ch_idx:
                 btn.setStyleSheet(
                     "padding: 2px 8px; font-size: 9px; min-height: 14px; "
-                    "border-radius: 3px; background-color: #0078d4; "
+                    "border-radius: 3px; background-color: #17a2e0; "
                     "color: white; font-weight: bold;"
                 )
             else:
                 btn.setStyleSheet(
                     f"padding: 2px 8px; font-size: 9px; min-height: 14px; "
-                    f"border-radius: 3px; background-color: #3f3f3f; "
+                    f"border-radius: 3px; background-color: #383b3f; "
                     f"color: rgb({color_rgb[0]},{color_rgb[1]},{color_rgb[2]});"
                 )
 
@@ -1177,12 +1150,12 @@ class QuantificationPanel(QWidget):
 
         # Update button styles
         active_style = (
-            "background-color: #0078d4; color: white; "
+            "background-color: #17a2e0; color: white; "
             "padding: 3px 6px; font-size: 9px; min-height: 14px; "
             "border-radius: 3px; font-weight: bold;"
         )
         inactive_style = (
-            "background-color: #3f3f3f; color: #aaaaaa; "
+            "background-color: #383b3f; color: #a2a7ad; "
             "padding: 3px 6px; font-size: 9px; min-height: 14px; "
             "border-radius: 3px;"
         )
@@ -1301,13 +1274,14 @@ class QuantificationPanel(QWidget):
             row_layout.setSpacing(4)
 
             label = QLabel(f"\u2022 {roi.label}: ({roi.x}, {roi.y}) {roi.w}\u00d7{roi.h}")
-            label.setStyleSheet("font-size: 9px; color: #aaaaaa;")
+            label.setStyleSheet("font-size: 9px; color: #a2a7ad;")
             row_layout.addWidget(label, 1)
 
             remove_btn = QPushButton("\u2715")
             remove_btn.setFixedSize(16, 16)
+            make_small(remove_btn)
             remove_btn.setStyleSheet(
-                "background-color: #5c5c5c; color: #cccccc; "
+                "background-color: #4b4f55; color: #e9eaec; "
                 "font-size: 10px; padding: 0; border-radius: 2px; min-height: 14px;"
             )
             remove_btn.clicked.connect(

@@ -17,16 +17,18 @@ import zlib
 
 from fnt.usv.usv_detector.power import keep_full_speed
 
+from fnt.theme import apply_dark_theme, heading_font, make_main
+
 try:
     from PyQt5.QtWidgets import (
         QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
         QGridLayout, QPushButton, QLabel, QSpinBox, QCheckBox, QComboBox,
         QFileDialog, QMessageBox, QProgressBar, QTextEdit, QGroupBox,
-        QFrame, QSizePolicy, QScrollArea, QDialog, QColorDialog,
+        QFrame, QScrollArea, QDialog, QColorDialog,
         QDialogButtonBox, QLineEdit
     )
     from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-    from PyQt5.QtGui import QFont, QIcon, QPalette, QColor, QPixmap, QPainter, QPainterPath
+    from PyQt5.QtGui import QColor
     PYQT_AVAILABLE = True
 except ImportError:
     PYQT_AVAILABLE = False
@@ -1316,7 +1318,7 @@ class SubtitleStyleDialog(QDialog):
         self.preview = QLabel()
         self.preview.setFixedSize(360, 140)
         self.preview.setStyleSheet(
-            "background-color: #444444; border: 1px solid #666666;")
+            "background-color: #383b3f; border: 1px solid #6d7278;")
         layout.addWidget(self.preview, r, 0, 1, 2)
         r += 1
 
@@ -1339,7 +1341,7 @@ class SubtitleStyleDialog(QDialog):
         lum = 0.299 * r + 0.587 * g + 0.114 * b
         fg = "#000000" if lum > 140 else "#ffffff"
         return (f"background-color: rgb({r},{g},{b}); color: {fg}; "
-                f"border: 1px solid #888888; padding: 4px;")
+                f"border: 1px solid #a2a7ad; padding: 4px;")
 
     def _refresh_color_buttons(self):
         tc = self.style["text_color"]
@@ -1416,7 +1418,7 @@ class SubtitleStyleDialog(QDialog):
             text_css = (f"color: rgb({tr},{tg},{tb}); background: transparent;")
         self.preview.setText("CAM1 2018-07-17 19:49:37")
         self.preview.setStyleSheet(
-            "QLabel { background-color: #444444; border: 1px solid #666666; }")
+            "QLabel { background-color: #383b3f; border: 1px solid #6d7278; }")
         # Inner styling via a rich-text span so box/margins render.
         self.preview.setTextFormat(Qt.RichText)
         self.preview.setText(
@@ -1447,37 +1449,8 @@ class VideoProcessingGUI(QMainWindow):
         self.worker = None
         self._user_stopped = False
         self.subtitle_style = dict(DEFAULT_SUBTITLE_STYLE)
-        self._arrow_paths = self._create_arrow_images()
         self.init_ui()
     
-    @staticmethod
-    def _create_arrow_images():
-        """Create small arrow PNG files for stylesheet use (CSS border-triangles don't render on Windows Qt)."""
-        import tempfile
-        arrow_dir = os.path.join(tempfile.gettempdir(), "fnt_arrows")
-        os.makedirs(arrow_dir, exist_ok=True)
-        paths = {}
-        for name, points in [
-            ("up", [(2, 8), (6, 2), (10, 8)]),
-            ("down", [(2, 2), (6, 8), (10, 2)]),
-        ]:
-            path = os.path.join(arrow_dir, f"{name}.png")
-            if not os.path.exists(path):
-                pix = QPixmap(12, 10)
-                pix.fill(Qt.transparent)
-                p = QPainter(pix)
-                p.setRenderHint(QPainter.Antialiasing)
-                tri = QPainterPath()
-                tri.moveTo(points[0][0], points[0][1])
-                tri.lineTo(points[1][0], points[1][1])
-                tri.lineTo(points[2][0], points[2][1])
-                tri.closeSubpath()
-                p.fillPath(tri, QColor("#ffffff"))
-                p.end()
-                pix.save(path, "PNG")
-            paths[name] = path.replace("\\", "/")
-        return paths
-
     def init_ui(self):
         """Initialize the user interface"""
         self.setWindowTitle(f"Video PreProcessing Tool #{self.instance_id} - FieldNeuroToolbox")
@@ -1485,142 +1458,7 @@ class VideoProcessingGUI(QMainWindow):
         self.setMinimumSize(700, 600)
         
         # Set application style - Dark Mode
-        up_arrow = self._arrow_paths["up"]
-        down_arrow = self._arrow_paths["down"]
-        self.setStyleSheet(f"""
-            QMainWindow {{
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }}
-            QWidget {{
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }}
-            QPushButton {{
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-                min-height: 20px;
-            }}
-            QPushButton:hover {{
-                background-color: #106ebe;
-            }}
-            QPushButton:pressed {{
-                background-color: #005a9e;
-            }}
-            QPushButton:disabled {{
-                background-color: #3f3f3f;
-                color: #888888;
-            }}
-            QGroupBox {{
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }}
-            QLabel {{
-                color: #cccccc;
-                background-color: transparent;
-            }}
-            QSpinBox, QComboBox {{
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }}
-            QSpinBox::up-button {{
-                subcontrol-origin: border;
-                subcontrol-position: top right;
-                width: 20px;
-                background-color: #3f3f3f;
-                border: 1px solid #555555;
-                border-bottom: none;
-                border-top-right-radius: 3px;
-            }}
-            QSpinBox::down-button {{
-                subcontrol-origin: border;
-                subcontrol-position: bottom right;
-                width: 20px;
-                background-color: #3f3f3f;
-                border: 1px solid #555555;
-                border-top: none;
-                border-bottom-right-radius: 3px;
-            }}
-            QSpinBox::up-arrow {{
-                image: url({up_arrow});
-                width: 10px;
-                height: 8px;
-            }}
-            QSpinBox::down-arrow {{
-                image: url({down_arrow});
-                width: 10px;
-                height: 8px;
-            }}
-            QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
-                background-color: #0078d4;
-            }}
-            QComboBox::drop-down {{
-                subcontrol-origin: padding;
-                subcontrol-position: center right;
-                width: 22px;
-                border: none;
-                background-color: #3f3f3f;
-                border-top-right-radius: 3px;
-                border-bottom-right-radius: 3px;
-            }}
-            QComboBox::drop-down:hover {{
-                background-color: #0078d4;
-            }}
-            QComboBox::down-arrow {{
-                image: url({down_arrow});
-                width: 10px;
-                height: 8px;
-            }}
-            QComboBox QAbstractItemView {{
-                background-color: #1e1e1e;
-                color: #cccccc;
-                selection-background-color: #0078d4;
-                border: 1px solid #3f3f3f;
-            }}
-            QCheckBox {{
-                color: #cccccc;
-                spacing: 8px;
-            }}
-            QTextEdit {{
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                color: #cccccc;
-            }}
-            QProgressBar {{
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                text-align: center;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }}
-            QProgressBar::chunk {{
-                background-color: #0078d4;
-            }}
-            QScrollArea {{
-                border: none;
-                background-color: #2b2b2b;
-            }}
-            QFrame {{
-                background-color: #2b2b2b;
-                border-color: #3f3f3f;
-            }}
-        """)
+        apply_dark_theme()
         
         # Create central widget and main layout
         central_widget = QWidget()
@@ -1657,22 +1495,18 @@ class VideoProcessingGUI(QMainWindow):
     def create_header(self, layout):
         """Create header section"""
         header_frame = QFrame()
-        header_frame.setFrameStyle(QFrame.Box | QFrame.Raised)
-        header_frame.setStyleSheet("background-color: #1e1e1e; padding: 15px; border: 1px solid #3f3f3f;")
         
         header_layout = QVBoxLayout()
         header_frame.setLayout(header_layout)
         
         title = QLabel(f"Video PreProcessing Tool #{self.instance_id}")
         title.setAlignment(Qt.AlignCenter)
-        title.setFont(QFont("Arial", 18, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; background-color: transparent;")
+        title.setFont(heading_font(20))
         header_layout.addWidget(title)
         
         subtitle = QLabel("Comprehensive video preprocessing with downsampling, re-encoding, and format conversion")
         subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setFont(QFont("Arial", 10))
-        subtitle.setStyleSheet("color: #999999; font-style: italic; background-color: transparent;")
+        subtitle.setStyleSheet("color: #a2a7ad; background-color: transparent;")
         header_layout.addWidget(subtitle)
         
         layout.addWidget(header_frame)
@@ -1685,12 +1519,12 @@ class VideoProcessingGUI(QMainWindow):
         # Instructions
         instructions = QLabel("Select directories containing video files (.avi, .mp4, .mov, .mkv, .webm, .flv, .wmv, .m4v)")
         instructions.setWordWrap(True)
-        instructions.setStyleSheet("color: #999999; margin-bottom: 10px;")
+        instructions.setStyleSheet("color: #a2a7ad; margin-bottom: 10px;")
         group_layout.addWidget(instructions)
         
         # Directory list display
         self.dir_list_label = QLabel("No directories selected")
-        self.dir_list_label.setStyleSheet("border: 1px solid #3f3f3f; padding: 10px; background-color: #1e1e1e; min-height: 60px; color: #cccccc;")
+        self.dir_list_label.setStyleSheet("border: 1px solid #383b3f; padding: 10px; background-color: #232527; min-height: 60px; color: #e9eaec;")
         self.dir_list_label.setWordWrap(True)
         group_layout.addWidget(self.dir_list_label)
         
@@ -1861,24 +1695,13 @@ class VideoProcessingGUI(QMainWindow):
         # Show/Hide Advanced Options Button
         self.advanced_btn = QPushButton("Show Advanced Options ▼")
         self.advanced_btn.clicked.connect(self.toggle_advanced_options)
-        self.advanced_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #3f3f3f;
-                color: #cccccc;
-                text-align: left;
-                padding-left: 10px;
-            }
-            QPushButton:hover {
-                background-color: #4f4f4f;
-            }
-        """)
         group_layout.addWidget(self.advanced_btn, row, 0, 1, 2)
         row += 1
         
         # Advanced options frame (initially hidden)
         self.advanced_frame = QFrame()
         self.advanced_frame.setVisible(False)
-        self.advanced_frame.setStyleSheet("QFrame { border: 1px solid #3f3f3f; background-color: #1e1e1e; padding: 10px; }")
+        self.advanced_frame.setStyleSheet("QFrame { border: 1px solid #383b3f; background-color: #232527; padding: 10px; }")
         advanced_layout = QGridLayout()
         self.advanced_frame.setLayout(advanced_layout)
         
@@ -1927,7 +1750,7 @@ class VideoProcessingGUI(QMainWindow):
         
         # Output info
         info_label = QLabel("Videos saved to 'proc' subfolder in each input directory")
-        info_label.setStyleSheet("color: #999999; font-style: italic; margin-top: 10px;")
+        info_label.setStyleSheet("color: #a2a7ad; font-style: italic; margin-top: 10px;")
         info_label.setWordWrap(True)
         group_layout.addWidget(info_label, row, 0, 1, 2)
         
@@ -1990,6 +1813,7 @@ class VideoProcessingGUI(QMainWindow):
         button_layout = QHBoxLayout()
         
         self.start_btn = QPushButton("Start Processing")
+        make_main(self.start_btn)
         self.start_btn.clicked.connect(self.start_processing)
         self.start_btn.setEnabled(False)
         button_layout.addWidget(self.start_btn)
@@ -2017,7 +1841,7 @@ class VideoProcessingGUI(QMainWindow):
         group_layout.addWidget(self.file_progress_label)
 
         self.results_label = QLabel("")
-        self.results_label.setStyleSheet("color: #999999;")
+        self.results_label.setStyleSheet("color: #a2a7ad;")
         self.results_label.setVisible(False)
         group_layout.addWidget(self.results_label)
 
@@ -2027,24 +1851,24 @@ class VideoProcessingGUI(QMainWindow):
         
         # FFmpeg output log (shown above the status log)
         ffmpeg_label = QLabel("FFmpeg Output:")
-        ffmpeg_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #cccccc;")
+        ffmpeg_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #e9eaec;")
         group_layout.addWidget(ffmpeg_label)
 
         self.ffmpeg_log = QTextEdit()
         self.ffmpeg_log.setMaximumHeight(150)
         self.ffmpeg_log.setReadOnly(True)
-        self.ffmpeg_log.setStyleSheet("background-color: #1e1e1e; border: 1px solid #3f3f3f; color: #cccccc; font-family: 'Courier New', monospace; font-size: 9px;")
+        self.ffmpeg_log.setStyleSheet("background-color: #232527; border: 1px solid #383b3f; color: #e9eaec; font-family: 'Courier New', monospace; font-size: 9px;")
         group_layout.addWidget(self.ffmpeg_log)
 
         # Status log
         status_label = QLabel("Status Log:")
-        status_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #cccccc;")
+        status_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #e9eaec;")
         group_layout.addWidget(status_label)
 
         self.status_log = QTextEdit()
         self.status_log.setMaximumHeight(100)
         self.status_log.setReadOnly(True)
-        self.status_log.setStyleSheet("background-color: #1e1e1e; border: 1px solid #3f3f3f; color: #cccccc;")
+        self.status_log.setStyleSheet("background-color: #232527; border: 1px solid #383b3f; color: #e9eaec;")
         group_layout.addWidget(self.status_log)
 
         # Copy status log to clipboard
@@ -2501,7 +2325,7 @@ class VideoProcessingGUI(QMainWindow):
         QApplication.clipboard().setText(text)
         # Brief visual confirmation on the button itself
         original = "Copy Status Log to Clipboard"
-        self.copy_log_btn.setText("✅ Copied!")
+        self.copy_log_btn.setText("Copied!")
         QTimer.singleShot(1500, lambda: self.copy_log_btn.setText(original))
 
     def log_ffmpeg_output(self, output_line):

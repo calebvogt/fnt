@@ -25,6 +25,8 @@ from PyQt5.QtWidgets import (
     QInputDialog, QButtonGroup, QToolButton, QStyle, QStyleOptionButton
 )
 
+from fnt.theme import apply_dark_theme, make_main, make_small
+
 from .czi_reader import CZIFileReader, CZIImageData, HAS_AICSPYLIBCZI, HAS_AICSIMAGEIO
 from .image_processor import (
     CZIImageProcessor, ChannelDisplaySettings, ShapeAnnotation
@@ -149,7 +151,7 @@ class ImagePreviewWidget(QWidget):
         self.double_click_threshold = 300  # ms
 
         # Styling
-        self.setStyleSheet("background-color: #1e1e1e;")
+        self.setStyleSheet("background-color: #232527;")
 
     def set_annotations(self, annotations: List):
         """Set the list of annotations to display."""
@@ -1139,8 +1141,8 @@ class CheckmarkCheckBox(QCheckBox):
 
         # Draw indicator background
         r = indicator_rect
-        painter.setPen(QPen(QColor("#3f3f3f") if not self.isChecked() else QColor("#0078d4"), 1))
-        painter.setBrush(QBrush(QColor("#0078d4") if self.isChecked() else QColor("#1e1e1e")))
+        painter.setPen(QPen(QColor("#383b3f") if not self.isChecked() else QColor("#17a2e0"), 1))
+        painter.setBrush(QBrush(QColor("#17a2e0") if self.isChecked() else QColor("#232527")))
         painter.drawRoundedRect(r.adjusted(0, 0, -1, -1), 2, 2)
 
         # Draw checkmark if checked
@@ -1165,7 +1167,7 @@ class CheckmarkCheckBox(QCheckBox):
             QStyle.SE_CheckBoxContents, opt, self
         )
         if self.text():
-            painter.setPen(QColor("#cccccc"))
+            painter.setPen(QColor("#e9eaec"))
             painter.setFont(self.font())
             painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, self.text())
 
@@ -1299,7 +1301,7 @@ class ChannelControlWidget(QWidget):
 
         label_width = 70
         val_width = 30
-        label_style = "font-size: 10px; color: #cccccc;"
+        label_style = "font-size: 10px; color: #e9eaec;"
 
         # Row 0: Channel name (bold, own row above checkbox)
         name_label = QLabel(channel_name)
@@ -1411,7 +1413,7 @@ class ChannelControlWidget(QWidget):
         row6.addWidget(self.thresh_slider)
         self.thresh_range_label = QLabel("0.00–1.00")
         self.thresh_range_label.setFixedWidth(60)
-        self.thresh_range_label.setStyleSheet("font-size: 9px; color: #aaaaaa;")
+        self.thresh_range_label.setStyleSheet("font-size: 9px; color: #a2a7ad;")
         row6.addWidget(self.thresh_range_label)
         main_layout.addLayout(row6)
 
@@ -1465,7 +1467,7 @@ class ChannelControlWidget(QWidget):
         # Separator line
         sep = QWidget()
         sep.setFixedHeight(1)
-        sep.setStyleSheet("background-color: #3f3f3f;")
+        sep.setStyleSheet("background-color: #383b3f;")
         main_layout.addWidget(sep)
 
     def _on_change(self):
@@ -1634,6 +1636,7 @@ class CZIViewerWindow(QMainWindow):
 
         self.btn_zoom_out = QPushButton("-")
         self.btn_zoom_out.setFixedWidth(30)
+        make_small(self.btn_zoom_out)
         self.btn_zoom_out.clicked.connect(self._zoom_out)
         zoom_bar.addWidget(self.btn_zoom_out)
 
@@ -1644,11 +1647,13 @@ class CZIViewerWindow(QMainWindow):
 
         self.btn_zoom_in = QPushButton("+")
         self.btn_zoom_in.setFixedWidth(30)
+        make_small(self.btn_zoom_in)
         self.btn_zoom_in.clicked.connect(self._zoom_in)
         zoom_bar.addWidget(self.btn_zoom_in)
 
         self.btn_fit = QPushButton("Fit")
         self.btn_fit.setFixedWidth(50)
+        make_small(self.btn_fit)
         self.btn_fit.clicked.connect(self._fit_to_window)
         zoom_bar.addWidget(self.btn_fit)
 
@@ -1683,7 +1688,6 @@ class CZIViewerWindow(QMainWindow):
 
         self.btn_clear = QPushButton("Clear")
         self.btn_clear.clicked.connect(self._clear_files)
-        self.btn_clear.setStyleSheet("background-color: #5c5c5c;")
         btn_layout.addWidget(self.btn_clear)
 
         group_layout.addLayout(btn_layout)
@@ -1699,6 +1703,7 @@ class CZIViewerWindow(QMainWindow):
 
         self.btn_prev = QPushButton("<")
         self.btn_prev.setFixedWidth(40)
+        make_small(self.btn_prev)
         self.btn_prev.clicked.connect(self._prev_file)
         nav_layout.addWidget(self.btn_prev)
 
@@ -1708,13 +1713,14 @@ class CZIViewerWindow(QMainWindow):
 
         self.btn_next = QPushButton(">")
         self.btn_next.setFixedWidth(40)
+        make_small(self.btn_next)
         self.btn_next.clicked.connect(self._next_file)
         nav_layout.addWidget(self.btn_next)
 
         group_layout.addLayout(nav_layout)
 
         # Image info labels (shown below navigation)
-        info_style = "font-size: 10px; color: #aaaaaa;"
+        info_style = "font-size: 10px; color: #a2a7ad;"
         self.info_size_label = QLabel("Size: —")
         self.info_size_label.setStyleSheet(info_style)
         group_layout.addWidget(self.info_size_label)
@@ -1745,12 +1751,11 @@ class CZIViewerWindow(QMainWindow):
         self.channel_layout = QVBoxLayout()
 
         self.channel_placeholder = QLabel("Load a file to see channels")
-        self.channel_placeholder.setStyleSheet("color: #888888; font-style: italic;")
+        self.channel_placeholder.setStyleSheet("color: #a2a7ad; font-style: italic;")
         self.channel_layout.addWidget(self.channel_placeholder)
 
         self.btn_reset = QPushButton("Reset All Channels")
         self.btn_reset.clicked.connect(self._reset_adjustments)
-        self.btn_reset.setStyleSheet("background-color: #5c5c5c;")
         self.channel_layout.addWidget(self.btn_reset)
 
         group.setLayout(self.channel_layout)
@@ -1777,6 +1782,7 @@ class CZIViewerWindow(QMainWindow):
             btn = QToolButton()
             btn.setText(label_text)
             btn.setFixedSize(36, 28)
+            make_small(btn)
             btn.setCheckable(True)
             btn.setProperty("tool_name", tool_name)
             btn.setStyleSheet("font-size: 14px; font-weight: bold;")
@@ -1865,7 +1871,7 @@ class CZIViewerWindow(QMainWindow):
 
         # Shared list for all annotations/shapes
         list_label = QLabel("Annotations:")
-        list_label.setStyleSheet("font-size: 10px; color: #aaaaaa; margin-top: 4px;")
+        list_label.setStyleSheet("font-size: 10px; color: #a2a7ad; margin-top: 4px;")
         group_layout.addWidget(list_label)
 
         self.annotation_list = QListWidget()
@@ -1882,19 +1888,17 @@ class CZIViewerWindow(QMainWindow):
 
         self.btn_delete_annotation = QPushButton("Delete Selected")
         self.btn_delete_annotation.clicked.connect(self._delete_selected_item)
-        self.btn_delete_annotation.setStyleSheet("background-color: #5c5c5c;")
         btn_row.addWidget(self.btn_delete_annotation)
 
         self.btn_clear_all_drawings = QPushButton("Clear All")
         self.btn_clear_all_drawings.clicked.connect(self._clear_all_drawings)
-        self.btn_clear_all_drawings.setStyleSheet("background-color: #5c5c5c;")
         btn_row.addWidget(self.btn_clear_all_drawings)
         group_layout.addLayout(btn_row)
 
         # Help text
         help_label = QLabel("Select a tool, then click and drag on the image. Press Escape to deselect. Double-click text to edit.")
         help_label.setWordWrap(True)
-        help_label.setStyleSheet("color: #888888; font-size: 9px; font-style: italic;")
+        help_label.setStyleSheet("color: #a2a7ad; font-size: 9px; font-style: italic;")
         group_layout.addWidget(help_label)
 
         group.setLayout(group_layout)
@@ -1915,6 +1919,7 @@ class CZIViewerWindow(QMainWindow):
 
         btn_layout = QHBoxLayout()
         self.btn_export = QPushButton("Export Current")
+        make_main(self.btn_export)
         self.btn_export.clicked.connect(self._export_current)
         btn_layout.addWidget(self.btn_export)
 
@@ -1928,133 +1933,7 @@ class CZIViewerWindow(QMainWindow):
 
     def _apply_styles(self):
         """Apply FNT dark theme stylesheet."""
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 4px 10px;
-                border-radius: 4px;
-                font-weight: bold;
-                font-size: 11px;
-                min-height: 16px;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QComboBox {
-                min-width: 70px;
-            }
-            QComboBox QAbstractItemView {
-                min-width: 140px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-            }
-            QListWidget {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                color: #cccccc;
-            }
-            QListWidget::item:selected {
-                background-color: #0078d4;
-            }
-            QSlider::groove:horizontal {
-                border: 1px solid #3f3f3f;
-                height: 6px;
-                background: #1e1e1e;
-                border-radius: 3px;
-            }
-            QSlider::handle:horizontal {
-                background: #0078d4;
-                border: none;
-                width: 16px;
-                margin: -5px 0;
-                border-radius: 8px;
-            }
-            QScrollArea {
-                border: none;
-            }
-            QScrollBar:vertical {
-                background: #1e1e1e;
-                width: 10px;
-                border-radius: 5px;
-            }
-            QScrollBar::handle:vertical {
-                background: #0078d4;
-                border-radius: 5px;
-                min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background: #106ebe;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                height: 0px;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background: #1e1e1e;
-            }
-            QStatusBar {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border-top: 1px solid #3f3f3f;
-            }
-            QCheckBox {
-                color: #cccccc;
-            }
-            QCheckBox::indicator {
-                width: 16px;
-                height: 16px;
-            }
-            QCheckBox::indicator:unchecked {
-                border: 1px solid #3f3f3f;
-                background-color: #1e1e1e;
-            }
-            QCheckBox::indicator:checked {
-                border: 1px solid #0078d4;
-                background-color: #0078d4;
-            }
-        """)
+        apply_dark_theme()
 
     # =========================================================================
     # File handling

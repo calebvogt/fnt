@@ -21,7 +21,7 @@ from PyQt5.QtWidgets import (
     QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from fnt.theme import BLUE_BUTTON_STYLE, apply_dark_theme
+from fnt.theme import apply_dark_theme, make_main, make_small
 
 from .batch import Settings, find_recordings, load_and_process, run_batch
 from .labjack import VIDEO_SUFFIXES
@@ -208,6 +208,7 @@ class FiberPhotometryWindow(QWidget):
                                 "into it and skip recordings already done there (resume).")
         b = QPushButton("...")
         b.setFixedWidth(30)
+        make_small(b)
         b.clicked.connect(self._pick_out_dir)
         orow.addWidget(self.out_dir); orow.addWidget(b)
         of.addRow("Output:", orow)
@@ -215,7 +216,7 @@ class FiberPhotometryWindow(QWidget):
 
         row = QHBoxLayout()
         self.btn_run = QPushButton("Process recordings")
-        self.btn_run.setStyleSheet(BLUE_BUTTON_STYLE)
+        make_main(self.btn_run)
         self.btn_run.setMinimumHeight(34)
         self.btn_run.clicked.connect(self.start)
         self.btn_stop = QPushButton("Stop"); self.btn_stop.setEnabled(False)

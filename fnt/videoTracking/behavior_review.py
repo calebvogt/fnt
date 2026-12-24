@@ -286,8 +286,8 @@ class _Loader(QThread):
 class BehaviorReviewWindow(QWidget):
     def __init__(self, bouts_csv: str, ethogram: Optional[List[str]] = None):
         super().__init__()
-        from .mask_tracker_gui import DARK_STYLESHEET
-        self.setStyleSheet(DARK_STYLESHEET)
+        from fnt.theme import apply_dark_theme
+        apply_dark_theme()
         self.bouts_csv = bouts_csv
         self.bouts = load_bouts(bouts_csv)
         self.ethogram = list(ethogram or ETHOGRAM)[:len(KEYS)]
@@ -357,7 +357,7 @@ class BehaviorReviewWindow(QWidget):
         self.lbl_keys = QLabel(
             "X  split at the playhead · M  merge with the part before\n"
             ", / .  step a frame · click the timeline to jump · W  swap actor and recipient")
-        self.lbl_keys.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        self.lbl_keys.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         left.addWidget(self.lbl_keys)
         self.lbl_progress = QLabel("")
         left.addWidget(self.lbl_progress)
@@ -381,7 +381,7 @@ class BehaviorReviewWindow(QWidget):
             "<span style='color:#969696'>■ others</span> &nbsp; · &nbsp; "
             "● nose &nbsp; ○ tail base &nbsp; — spine &nbsp; · &nbsp; "
             "yellow border = the bout, grey = 0.5 s either side; timeline: the bout's parts")
-        legend.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        legend.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         right.addWidget(legend)
         row = QHBoxLayout()
         for text, slot in (("< Back (B)", self.prev_bout), ("Accept (A)", self.accept),
@@ -397,7 +397,7 @@ class BehaviorReviewWindow(QWidget):
             row.addWidget(btn)
         right.addLayout(row)
         self.clip_note = QLabel("")
-        self.clip_note.setStyleSheet("color: #aaaaaa; font-size: 11px;")
+        self.clip_note.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         self.clip_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
         right.addWidget(self.clip_note)
         root.addLayout(right, 1)

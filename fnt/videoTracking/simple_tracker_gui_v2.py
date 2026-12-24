@@ -35,11 +35,13 @@ from PyQt5.QtWidgets import (
     QGroupBox, QSpinBox, QDoubleSpinBox, QListWidget, QListWidgetItem,
     QSlider, QScrollArea, QCheckBox, QComboBox, QShortcut
 )
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QRect, QPointF
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QRect
 from PyQt5.QtGui import (
     QImage, QPixmap, QPainter, QColor, QPen, QBrush,
-    QKeySequence, QPolygonF
+    QKeySequence
 )
+
+from fnt.theme import apply_dark_theme, make_main
 
 # Check for required dependencies
 try:
@@ -1458,138 +1460,6 @@ class SimpleTrackerGUI(QMainWindow):
     """Simple Tracker - Movement-based blob detection with batch export pipeline."""
 
     # Dark theme + blue scrollbar stylesheet
-    DARK_THEME = """
-        QMainWindow { background-color: #1e1e1e; color: #d4d4d4; }
-        QWidget { background-color: #1e1e1e; color: #d4d4d4; }
-        QGroupBox {
-            font-weight: bold; font-size: 11px;
-            border: 1px solid #333333;
-            border-radius: 6px; margin-top: 8px; padding-top: 8px;
-            padding-bottom: 4px; color: #e0e0e0;
-            background-color: #252526;
-        }
-        QGroupBox::title {
-            subcontrol-origin: margin; left: 10px; padding: 0 6px;
-            background-color: #252526;
-        }
-        QPushButton {
-            background-color: #0078d4; color: white; border: none;
-            padding: 5px 12px; border-radius: 4px;
-            font-weight: 600; font-size: 11px;
-        }
-        QPushButton:hover { background-color: #1a8ae8; }
-        QPushButton:pressed { background-color: #005a9e; }
-        QPushButton:disabled { background-color: #333333; color: #666666; }
-        QLabel { color: #d4d4d4; background-color: transparent; font-size: 11px; }
-        QSpinBox, QDoubleSpinBox {
-            background-color: #2d2d30; color: #d4d4d4;
-            border: 1px solid #3f3f46; border-radius: 4px;
-            padding: 3px 6px; min-height: 18px;
-        }
-        QSpinBox:focus, QDoubleSpinBox:focus {
-            border: 1px solid #0078d4;
-        }
-        QSpinBox::up-button, QSpinBox::down-button,
-        QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
-            background-color: #444444; border: none; width: 18px;
-        }
-        QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover { background-color: #555555; }
-        QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background-color: #555555; }
-        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
-            image: url(UP_ARROW_PATH); width: 9px; height: 6px;
-        }
-        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
-            image: url(DOWN_ARROW_PATH); width: 9px; height: 6px;
-        }
-        QComboBox {
-            background-color: #2d2d30; color: #d4d4d4;
-            border: 1px solid #3f3f46; border-radius: 4px;
-            padding: 3px 8px; min-height: 18px;
-        }
-        QComboBox:focus { border: 1px solid #0078d4; }
-        QComboBox::drop-down {
-            border: none; width: 20px;
-            background-color: #333333; border-radius: 0 4px 4px 0;
-        }
-        QComboBox QAbstractItemView {
-            background-color: #2d2d30; color: #d4d4d4;
-            border: 1px solid #3f3f46; selection-background-color: #0078d4;
-        }
-        QSlider::groove:horizontal {
-            border: none; height: 4px; border-radius: 2px;
-            background-color: #3f3f46;
-        }
-        QSlider::handle:horizontal {
-            background-color: #0078d4; width: 14px; height: 14px;
-            margin: -5px 0; border-radius: 7px;
-        }
-        QSlider::handle:horizontal:hover { background-color: #1a8ae8; }
-        QSlider::sub-page:horizontal {
-            background-color: #0078d4; border-radius: 2px;
-        }
-        QSlider::groove:horizontal:disabled { background-color: #2d2d30; }
-        QSlider::handle:horizontal:disabled { background-color: #555555; }
-        QSlider::sub-page:horizontal:disabled { background-color: #3f3f46; }
-        QListWidget {
-            background-color: #1e1e1e; color: #d4d4d4;
-            border: 1px solid #333333; border-radius: 4px;
-        }
-        QListWidget::item { padding: 4px 6px; border-bottom: 1px solid #2d2d30; }
-        QListWidget::item:selected { background-color: #0078d4; border-radius: 2px; }
-        QListWidget::item:hover { background-color: #2d2d30; }
-        QProgressBar {
-            border: 1px solid #3f3f46; border-radius: 4px;
-            background-color: #2d2d30; text-align: center;
-            color: #d4d4d4; min-height: 16px;
-        }
-        QProgressBar::chunk { background-color: #0078d4; border-radius: 3px; }
-        QStatusBar {
-            background-color: #1a1a1a; color: #999999;
-            border-top: 1px solid #333333; font-size: 10px;
-        }
-        QCheckBox { color: #d4d4d4; spacing: 8px; }
-        QCheckBox::indicator {
-            width: 16px; height: 16px; border: 2px solid #555; border-radius: 3px;
-            background-color: #2d2d30;
-        }
-        QCheckBox::indicator:checked {
-            background-color: #0078d4; border-color: #0078d4;
-            image: none;
-        }
-        QTableWidget {
-            background-color: #1e1e1e; color: #d4d4d4;
-            border: 1px solid #333333; gridline-color: #2d2d30;
-        }
-        QTableWidget::item { padding: 4px; }
-        QTableWidget::item:selected { background-color: #0078d4; }
-        QHeaderView::section {
-            background-color: #252526; color: #d4d4d4;
-            border: 1px solid #333333; padding: 4px;
-        }
-        QScrollBar:vertical {
-            background-color: transparent; width: 8px; border-radius: 4px;
-        }
-        QScrollBar::handle:vertical {
-            background-color: #555555; border-radius: 4px; min-height: 20px;
-        }
-        QScrollBar::handle:vertical:hover { background-color: #777777; }
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
-        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
-        QScrollBar:horizontal {
-            background-color: transparent; height: 8px; border-radius: 4px;
-        }
-        QScrollBar::handle:horizontal {
-            background-color: #555555; border-radius: 4px; min-width: 20px;
-        }
-        QScrollBar::handle:horizontal:hover { background-color: #777777; }
-        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
-        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }
-        QToolTip {
-            background-color: #2d2d30; color: #d4d4d4;
-            border: 1px solid #3f3f46; border-radius: 4px;
-            padding: 4px 8px; font-size: 11px;
-        }
-    """
 
     def __init__(self):
         super().__init__()
@@ -1635,12 +1505,7 @@ class SimpleTrackerGUI(QMainWindow):
         self.scrub_preview_timer.setSingleShot(True)
         self.scrub_preview_timer.timeout.connect(self._do_scrub_detection_frame)
 
-        # Apply theme with runtime arrow images
-        self._create_arrow_images()
-        up = self._up_arrow_path.replace('\\', '/')
-        down = self._down_arrow_path.replace('\\', '/')
-        themed = self.DARK_THEME.replace('UP_ARROW_PATH', up).replace('DOWN_ARROW_PATH', down)
-        self.setStyleSheet(themed)
+        apply_dark_theme()
         self.init_ui()
         self._setup_shortcuts()
 
@@ -1668,9 +1533,9 @@ class SimpleTrackerGUI(QMainWindow):
         """Add a subtle section divider label."""
         lbl = QLabel(text)
         lbl.setStyleSheet(
-            "color: #666666; font-size: 10px; font-weight: 600; "
+            "color: #6d7278; font-size: 10px; font-weight: 600; "
             "margin-top: 6px; padding: 2px 0; "
-            "border-top: 1px solid #333333; background: transparent;"
+            "border-top: 1px solid #383b3f; background: transparent;"
         )
         layout.addWidget(lbl)
 
@@ -1695,7 +1560,7 @@ class SimpleTrackerGUI(QMainWindow):
         val_lbl = QLabel(fmt(default))
         val_lbl.setMinimumWidth(28)
         val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        val_lbl.setStyleSheet("color: #999999; font-size: 10px; background: transparent;")
+        val_lbl.setStyleSheet("color: #a2a7ad; font-size: 10px; background: transparent;")
         row.addWidget(val_lbl)
         layout.addLayout(row)
         setattr(self, attr_slider, slider)
@@ -1739,7 +1604,7 @@ class SimpleTrackerGUI(QMainWindow):
         val_lbl = QLabel(fmt(default))
         val_lbl.setMinimumWidth(28)
         val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        val_lbl.setStyleSheet("color: #999999; font-size: 10px; background: transparent;")
+        val_lbl.setStyleSheet("color: #a2a7ad; font-size: 10px; background: transparent;")
         row.addWidget(val_lbl)
 
         layout.addLayout(row)
@@ -1790,44 +1655,6 @@ class SimpleTrackerGUI(QMainWindow):
             self.frame_slider.setValue(val + 1)
 
     # ── Arrow Image Generation ────────────────────────────────────────────
-
-    def _create_arrow_images(self):
-        """Create small arrow PNG images for spinbox/combobox buttons.
-
-        Generates 9×6 triangle PNGs at runtime using QPainter, saved to
-        a temp directory. This avoids the macOS rendering bug where CSS
-        border-triangle arrows appear as white boxes.
-        """
-        import tempfile
-        self._arrow_dir = tempfile.mkdtemp(prefix='simple_tracker_arrows_')
-
-        # Up arrow (light triangle on transparent bg)
-        up_img = QImage(9, 6, QImage.Format_ARGB32)
-        up_img.fill(QColor(0, 0, 0, 0))
-        painter = QPainter(up_img)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor('#cccccc'))
-        painter.drawPolygon(QPolygonF([
-            QPointF(4.5, 0.5), QPointF(8.5, 5.5), QPointF(0.5, 5.5)
-        ]))
-        painter.end()
-        self._up_arrow_path = os.path.join(self._arrow_dir, 'up.png')
-        up_img.save(self._up_arrow_path)
-
-        # Down arrow
-        down_img = QImage(9, 6, QImage.Format_ARGB32)
-        down_img.fill(QColor(0, 0, 0, 0))
-        painter = QPainter(down_img)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor('#cccccc'))
-        painter.drawPolygon(QPolygonF([
-            QPointF(4.5, 5.5), QPointF(0.5, 0.5), QPointF(8.5, 0.5)
-        ]))
-        painter.end()
-        self._down_arrow_path = os.path.join(self._arrow_dir, 'down.png')
-        down_img.save(self._down_arrow_path)
 
     # ── UI Initialization ─────────────────────────────────────────────────
 
@@ -1907,8 +1734,8 @@ class SimpleTrackerGUI(QMainWindow):
         self.preview_label.setAlignment(Qt.AlignCenter)
         self.preview_label.setMinimumSize(800, 600)
         self.preview_label.setStyleSheet(
-            "background-color: #1e1e1e; border: 1px solid #3f3f3f; "
-            "border-radius: 4px; color: #888888; font-size: 14px;"
+            "background-color: #232527; border: 1px solid #383b3f; "
+            "border-radius: 4px; color: #a2a7ad; font-size: 14px;"
         )
         self.preview_label.setMouseTracking(True)
         self.preview_label.mousePressEvent = self.on_preview_click
@@ -1935,7 +1762,7 @@ class SimpleTrackerGUI(QMainWindow):
         self.video_info_label.setAlignment(Qt.AlignCenter)
         self.video_info_label.setWordWrap(True)
         self.video_info_label.setStyleSheet(
-            "background-color: #2d2d30; color: #cccccc; "
+            "background-color: #1c1d1f; color: #e9eaec; "
             "padding: 10px; border-radius: 4px; font-size: 12px;"
         )
         layout.addWidget(self.video_info_label)
@@ -1961,10 +1788,6 @@ class SimpleTrackerGUI(QMainWindow):
 
         self.clear_videos_btn = QPushButton("Clear")
         self.clear_videos_btn.clicked.connect(self.clear_videos)
-        self.clear_videos_btn.setStyleSheet(
-            "QPushButton { background-color: #d47800; }"
-            "QPushButton:hover { background-color: #e68a00; }"
-        )
         btn_layout.addWidget(self.clear_videos_btn)
         video_layout.addLayout(btn_layout)
 
@@ -1996,38 +1819,23 @@ class SimpleTrackerGUI(QMainWindow):
 
         roi_info = QLabel("Define the arena boundary (optional)")
         roi_info.setWordWrap(True)
-        roi_info.setStyleSheet("color: #aaaaaa; font-size: 10px;")
+        roi_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         roi_layout.addWidget(roi_info)
 
         roi_btn_layout = QHBoxLayout()
         self.set_roi_btn = QPushButton("Draw Area")
         self.set_roi_btn.clicked.connect(self.start_tracking_area_drawing)
         self.set_roi_btn.setEnabled(False)
-        self.set_roi_btn.setStyleSheet(
-            "QPushButton { background-color: #00aa00; }"
-            "QPushButton:hover { background-color: #00cc00; }"
-            "QPushButton:disabled { background-color: #3f3f3f; color: #888888; }"
-        )
         roi_btn_layout.addWidget(self.set_roi_btn)
 
         self.skip_roi_btn = QPushButton("Skip")
         self.skip_roi_btn.clicked.connect(self.skip_tracking_area)
         self.skip_roi_btn.setEnabled(False)
-        self.skip_roi_btn.setStyleSheet(
-            "QPushButton { background-color: #666666; }"
-            "QPushButton:hover { background-color: #777777; }"
-            "QPushButton:disabled { background-color: #3f3f3f; color: #888888; }"
-        )
         roi_btn_layout.addWidget(self.skip_roi_btn)
 
         self.clear_roi_btn = QPushButton("Clear")
         self.clear_roi_btn.clicked.connect(self.clear_tracking_area)
         self.clear_roi_btn.setEnabled(False)
-        self.clear_roi_btn.setStyleSheet(
-            "QPushButton { background-color: #d47800; }"
-            "QPushButton:hover { background-color: #e68a00; }"
-            "QPushButton:disabled { background-color: #3f3f3f; color: #888888; }"
-        )
         roi_btn_layout.addWidget(self.clear_roi_btn)
         roi_layout.addLayout(roi_btn_layout)
 
@@ -2107,22 +1915,22 @@ class SimpleTrackerGUI(QMainWindow):
         )
         self.btn_bg_toggle.setStyleSheet("""
             QPushButton {
-                background-color: #333333; color: #cccccc; border: 1px solid #444444;
+                background-color: #383b3f; color: #e9eaec; border: 1px solid #383b3f;
                 padding: 6px 12px; border-radius: 4px; font-weight: 600;
             }
-            QPushButton:hover { background-color: #3f3f46; border-color: #555555; }
+            QPushButton:hover { background-color: #383b3f; border-color: #4b4f55; }
             QPushButton:checked {
                 background-color: #8b5cf6; color: white; border-color: #a78bfa;
             }
             QPushButton:checked:hover { background-color: #7c3aed; }
-            QPushButton:disabled { background-color: #2a2a2a; color: #555555; border-color: #333333; }
+            QPushButton:disabled { background-color: #232527; color: #4b4f55; border-color: #383b3f; }
         """)
         self.btn_bg_toggle.setEnabled(False)
         self.btn_bg_toggle.toggled.connect(self._on_bg_toggle_clicked)
         settings_layout.addWidget(self.btn_bg_toggle)
 
         self.bg_status_label = QLabel("")
-        self.bg_status_label.setStyleSheet("color: #999999; font-size: 9px;")
+        self.bg_status_label.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         settings_layout.addWidget(self.bg_status_label)
 
         # ── Object Size ──────────────────────────────────────────────────
@@ -2138,7 +1946,7 @@ class SimpleTrackerGUI(QMainWindow):
             "100 – 10000 px²", size_tip
         )
         self.area_range_label.setStyleSheet(
-            "color: #999999; font-size: 10px; background: transparent;"
+            "color: #a2a7ad; font-size: 10px; background: transparent;"
         )
         settings_layout.addWidget(self.area_range_label)
 
@@ -2187,7 +1995,7 @@ class SimpleTrackerGUI(QMainWindow):
         self.num_animals_spin.valueChanged.connect(self._on_num_animals_changed)
         num_row.addWidget(self.num_animals_spin)
         self.num_animals_info = QLabel("1 = largest blob only")
-        self.num_animals_info.setStyleSheet("color: #999999; font-size: 9px;")
+        self.num_animals_info.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         num_row.addWidget(self.num_animals_info, 1)
         settings_layout.addLayout(num_row)
 
@@ -2341,7 +2149,7 @@ class SimpleTrackerGUI(QMainWindow):
         self.chk_gpu_accel.toggled.connect(self._on_gpu_toggle)
         gpu_row.addWidget(self.chk_gpu_accel)
         self.lbl_gpu_status = QLabel("")
-        self.lbl_gpu_status.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_gpu_status.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         gpu_row.addWidget(self.lbl_gpu_status)
         gpu_row.addStretch()
         settings_layout.addLayout(gpu_row)
@@ -2349,7 +2157,7 @@ class SimpleTrackerGUI(QMainWindow):
         # ── Shortcut hint ─────────────────────────────────────────────────
         hint_label = QLabel("V = toggle detection  •  ←→ = step frames")
         hint_label.setStyleSheet(
-            "color: #555555; font-size: 9px; padding: 2px 0; background: transparent;"
+            "color: #4b4f55; font-size: 9px; padding: 2px 0; background: transparent;"
         )
         settings_layout.addWidget(hint_label)
 
@@ -2371,7 +2179,7 @@ class SimpleTrackerGUI(QMainWindow):
             self.detection_overlay_active = False
             self._schedule_preview_update()
             self.bg_status_label.setText("")
-            self.bg_status_label.setStyleSheet("color: #999999; font-size: 9px;")
+            self.bg_status_label.setStyleSheet("color: #a2a7ad; font-size: 9px;")
             return
 
         # Turn on: build model if needed, then enable overlay
@@ -2675,7 +2483,7 @@ class SimpleTrackerGUI(QMainWindow):
             "always saved automatically. Use the ROI Tool for\n"
             "ROI analysis after tracking."
         )
-        always_label.setStyleSheet("color: #666666; font-size: 9px; background: transparent;")
+        always_label.setStyleSheet("color: #6d7278; font-size: 9px; background: transparent;")
         layout.addWidget(always_label)
 
         self.chk_interpolate = DarkCheckBox("Interpolate tracks (fill gaps)")
@@ -2756,7 +2564,7 @@ class SimpleTrackerGUI(QMainWindow):
             "1 = largest blob only  •  2+ = multi-animal tracking"
         )
         self.num_animals_info.setWordWrap(True)
-        self.num_animals_info.setStyleSheet("color: #aaaaaa; font-size: 10px;")
+        self.num_animals_info.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         batch_layout.addWidget(self.num_animals_info)
 
         self.add_queue_btn = QPushButton("Add Video to Queue")
@@ -2770,11 +2578,7 @@ class SimpleTrackerGUI(QMainWindow):
         self.start_batch_btn = QPushButton("Start Batch Processing")
         self.start_batch_btn.clicked.connect(self.start_batch_tracking)
         self.start_batch_btn.setEnabled(False)
-        self.start_batch_btn.setStyleSheet(
-            "QPushButton { background-color: #0078d4; font-weight: bold; font-size: 14px; }"
-            "QPushButton:hover { background-color: #0086f0; }"
-            "QPushButton:disabled { background-color: #3f3f3f; color: #888888; }"
-        )
+        make_main(self.start_batch_btn)
         batch_layout.addWidget(self.start_batch_btn)
 
         self.cancel_btn = QPushButton("Cancel")

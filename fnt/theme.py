@@ -14,6 +14,8 @@ green: accepted is a solid blue line, still to review yellow, rejected a dashed
 grey one, and the selected item white and thicker.
 """
 
+import os
+import atexit
 import sys
 
 from PyQt5.QtGui import QColor, QFont, QPalette
@@ -68,14 +70,19 @@ BLUE_BUTTON_STYLE = f"""
                             padding: 6px 14px; }}
 """
 
-#: Everything a palette cannot say. Combo and spin boxes, check boxes and
-#: sliders are left to Qt's Fusion style, which draws them from the palette.
+_ICONS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                      "theme_icons").replace("\\", "/")
+
+#: Everything a palette cannot say. Sliders are left to Qt's Fusion style,
+#: which draws them from the palette. The boxes are not: its outlines are made
+#: for light windows and cannot be seen on this one.
 STYLESHEET = f"""
 QPushButton {{ background-color: {CARD}; color: {FG}; border: 1px solid {LINE};
                border-radius: {RADIUS}px; padding: 5px 12px; }}
 QPushButton:hover {{ background-color: {CARD_HOVER}; border-color: {LINE_STRONG}; }}
 QPushButton:pressed {{ background-color: {PANEL}; }}
-QPushButton:checked {{ background-color: {PANEL}; border-color: {ACCENT_HEX}; }}
+QPushButton:checked {{ background-color: {ACCENT_HEX}; color: {ON_ACCENT};
+                       border-color: {ACCENT_HEX}; }}
 QPushButton:focus {{ border-color: {ACCENT_HEX}; }}
 QPushButton:disabled {{ background-color: {BG}; color: {FAINT};
                         border-color: {LINE}; }}
@@ -87,6 +94,7 @@ QPushButton[main="true"]:pressed {{ background-color: {ACCENT_DOWN}; }}
 QPushButton[main="true"]:focus {{ border-color: {FG}; }}
 QPushButton[main="true"]:disabled {{ background-color: {CARD}; color: {FAINT};
                                      border-color: {LINE}; }}
+QPushButton[small="true"] {{ padding: 4px 2px; }}
 
 QLineEdit, QPlainTextEdit, QTextEdit, QTextBrowser {{
     background-color: {PANEL}; color: {FG}; border: 1px solid {LINE};
@@ -94,6 +102,50 @@ QLineEdit, QPlainTextEdit, QTextEdit, QTextBrowser {{
     selection-background-color: {ACCENT_HEX}; selection-color: {ON_ACCENT}; }}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {{ border-color: {ACCENT_HEX}; }}
 QLineEdit:disabled {{ color: {FAINT}; }}
+
+QComboBox, QAbstractSpinBox {{ background-color: {PANEL}; color: {FG};
+    border: 1px solid {LINE_STRONG}; border-radius: 4px; padding: 2px 5px;
+    selection-background-color: {ACCENT_HEX}; selection-color: {ON_ACCENT}; }}
+QComboBox:hover, QAbstractSpinBox:hover {{ border-color: {FAINT}; }}
+QComboBox:focus, QAbstractSpinBox:focus {{ border-color: {ACCENT_HEX}; }}
+QComboBox:disabled, QAbstractSpinBox:disabled {{ background-color: {BG};
+    color: {FAINT}; border-color: {LINE}; }}
+QComboBox::drop-down {{ border: none; width: 18px; }}
+QComboBox::down-arrow {{ image: url("{_ICONS}/down.png"); width: 10px; height: 8px; }}
+QComboBox::down-arrow:disabled {{ image: url("{_ICONS}/down_off.png"); }}
+QComboBox QAbstractItemView {{ background-color: {PANEL};
+    border: 1px solid {LINE_STRONG}; selection-background-color: {ACCENT_HEX};
+    selection-color: {ON_ACCENT}; }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+    subcontrol-origin: border; width: 16px; border: none; background: transparent; }}
+QAbstractSpinBox::up-button {{ subcontrol-position: top right; margin-top: 1px; }}
+QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; margin-bottom: 1px; }}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{
+    background-color: {CARD_HOVER}; }}
+QAbstractSpinBox::up-arrow {{ image: url("{_ICONS}/up.png"); width: 8px; height: 6px; }}
+QAbstractSpinBox::down-arrow {{ image: url("{_ICONS}/down.png"); width: 8px; height: 6px; }}
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off {{
+    image: url("{_ICONS}/up_off.png"); }}
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{
+    image: url("{_ICONS}/down_off.png"); }}
+
+QCheckBox::indicator, QRadioButton::indicator, QGroupBox::indicator,
+QAbstractItemView::indicator {{ width: 13px; height: 13px;
+    background-color: {PANEL}; border: 1px solid {FAINT}; border-radius: 3px; }}
+QRadioButton::indicator {{ border-radius: 7px; }}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {FG}; }}
+QCheckBox::indicator:checked, QGroupBox::indicator:checked,
+QAbstractItemView::indicator:checked {{ background-color: {ACCENT_HEX};
+    border-color: {ACCENT_HEX}; image: url("{_ICONS}/check.png"); }}
+QCheckBox::indicator:indeterminate, QAbstractItemView::indicator:indeterminate {{
+    background-color: {ACCENT_DOWN}; border-color: {ACCENT_DOWN}; }}
+QRadioButton::indicator:checked {{ border-color: {ACCENT_HEX};
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+        stop:0 {ACCENT_HEX}, stop:0.55 {ACCENT_HEX}, stop:0.65 {PANEL}, stop:1 {PANEL}); }}
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+    background-color: {BG}; border-color: {LINE}; }}
+QCheckBox::indicator:checked:disabled {{ background-color: {LINE};
+    border-color: {LINE}; image: url("{_ICONS}/check_off.png"); }}
 
 QListView, QTreeView, QTableView {{ background-color: {PANEL};
     alternate-background-color: {BG}; border: 1px solid {LINE};
@@ -172,6 +224,19 @@ def dark_palette():
     return p
 
 
+def _delete_windows():
+    """At exit, before Python clears up: the windows go while Qt still works.
+    Left to Python's own order, about half the runs that ended by themselves
+    (the UWB batch worker) crashed after their work was done, and a crash is
+    read as a failed run."""
+    from PyQt5 import sip
+    from PyQt5.QtCore import QThread
+    app = QApplication.instance()
+    for w in app.topLevelWidgets() if app is not None else ():
+        if not sip.isdeleted(w) and not any(t.isRunning() for t in w.findChildren(QThread)):
+            sip.delete(w)
+
+
 def apply_dark_theme(app=None):
     """Give `app` (default: the running QApplication) the FNT look.
 
@@ -180,6 +245,10 @@ def apply_dark_theme(app=None):
     app = app or QApplication.instance()
     if app is None:
         return
+    if app.property("fntLook") and app.styleSheet() == STYLESHEET:
+        return                           # again, it would restyle every open window
+    app.setProperty("fntLook", True)
+    atexit.register(_delete_windows)
     try:
         app.setStyle("Fusion")
     except Exception:
@@ -188,13 +257,21 @@ def apply_dark_theme(app=None):
     if sys.platform == "win32":
         # Qt 5 on Windows still picks MS Shell Dlg, the font of Windows 2000.
         app.setFont(QFont("Segoe UI", 9))
-    if app.styleSheet() != STYLESHEET:
-        app.setStyleSheet(STYLESHEET)
+    app.setStyleSheet(STYLESHEET)
 
 
 def make_main(button):
     """Mark ``button`` as the window's main action: the blue one."""
     button.setProperty("main", True)
+    button.style().unpolish(button)
+    button.style().polish(button)
+    return button
+
+
+def make_small(button):
+    """For a button with a fixed width: no room is lost to side margins, which
+    cut off its label."""
+    button.setProperty("small", True)
     button.style().unpolish(button)
     button.style().polish(button)
     return button

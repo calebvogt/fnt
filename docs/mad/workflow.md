@@ -153,7 +153,8 @@ In *Run Inference*, tick **Audio list** with **All**, then click
 **Run Inference**. (To predict as soon as training finishes instead, set
 *Run Training*'s **Then run inference on** dropdown before you train.)
 Predictions appear as pending (colored per the legend under *Labeling Tools*;
-colors follow the color map so they stay visible).
+colors follow the color map so they stay visible). A rejected call has a dashed
+outline, a confirmed one a solid one, so the two differ without the colors.
 
 Review with the keyboard:
 

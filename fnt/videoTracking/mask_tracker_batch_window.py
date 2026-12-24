@@ -70,8 +70,8 @@ class BatchWindow(QDialog):
         super().__init__()
         self.setWindowTitle(title)
         self.setWindowFlags(Qt.Window | Qt.WindowMinimizeButtonHint | Qt.WindowCloseButtonHint)
-        self.setStyleSheet("QDialog { background: #2b2b2b; color: #cccccc; }"
-                           "QLabel { color: #cccccc; } QTextEdit { background: #1a1a1a; color: #b0b0b0;"
+        self.setStyleSheet("QDialog { background: #1c1d1f; color: #e9eaec; }"
+                           "QLabel { color: #e9eaec; } QTextEdit { background: #232527; color: #a2a7ad;"
                            " font-family: monospace; font-size: 10px; }")
         self.worker = worker
         self.t0 = time.time()

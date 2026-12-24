@@ -8,6 +8,8 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QH
 from PyQt5.QtCore import QThread, pyqtSignal, Qt, QTimer
 from PyQt5.QtGui import QFont
 
+from fnt.theme import apply_dark_theme, heading_font, make_main
+
 #: Stops each ffmpeg call opening a console window of its own when the tool
 #: was started without a console (pythonw, a shortcut, a queued launch).
 NO_WINDOW = ({"creationflags": subprocess.CREATE_NO_WINDOW}
@@ -157,78 +159,7 @@ class CompressWavsWindow(QMainWindow):
         self.setMinimumSize(700, 600)
         
         # Apply dark mode styling matching video preprocessing
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-                min-height: 20px;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QLineEdit {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QTextEdit {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                color: #cccccc;
-            }
-            QProgressBar {
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                text-align: center;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QProgressBar::chunk {
-                background-color: #0078d4;
-            }
-            QFrame {
-                background-color: #2b2b2b;
-                border-color: #3f3f3f;
-            }
-        """)
+        apply_dark_theme()
         
         # Create central widget and main layout
         central_widget = QWidget()
@@ -238,22 +169,18 @@ class CompressWavsWindow(QMainWindow):
         
         # Header
         header_frame = QFrame()
-        header_frame.setFrameStyle(QFrame.Box | QFrame.Raised)
-        header_frame.setStyleSheet("background-color: #1e1e1e; padding: 15px; border: 1px solid #3f3f3f;")
         
         header_layout = QVBoxLayout()
         header_frame.setLayout(header_layout)
         
         title = QLabel("Compress WAV Files")
         title.setAlignment(Qt.AlignCenter)
-        title.setFont(QFont("Arial", 18, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; background-color: transparent;")
+        title.setFont(heading_font(20))
         header_layout.addWidget(title)
         
         subtitle = QLabel("Downsample WAV files to 250kHz mono PCM format")
         subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setFont(QFont("Arial", 10))
-        subtitle.setStyleSheet("color: #999999; font-style: italic; background-color: transparent;")
+        subtitle.setStyleSheet("color: #a2a7ad; background-color: transparent;")
         header_layout.addWidget(subtitle)
         
         layout.addWidget(header_frame)
@@ -265,12 +192,12 @@ class CompressWavsWindow(QMainWindow):
         # Instructions
         instructions = QLabel("Select a folder containing WAV files to compress")
         instructions.setWordWrap(True)
-        instructions.setStyleSheet("color: #999999; margin-bottom: 10px;")
+        instructions.setStyleSheet("color: #a2a7ad; margin-bottom: 10px;")
         folder_layout.addWidget(instructions)
         
         # Selected folder display
         self.lbl_folder = QLabel("No folder selected")
-        self.lbl_folder.setStyleSheet("border: 1px solid #3f3f3f; padding: 10px; background-color: #1e1e1e; min-height: 40px; color: #cccccc;")
+        self.lbl_folder.setStyleSheet("border: 1px solid #383b3f; padding: 10px; background-color: #232527; min-height: 40px; color: #e9eaec;")
         self.lbl_folder.setWordWrap(True)
         folder_layout.addWidget(self.lbl_folder)
         
@@ -312,7 +239,7 @@ class CompressWavsWindow(QMainWindow):
         
         # Codec info label
         self.codec_info_label = QLabel("• Best compression (~450 MB/hour)\n• Compatible with DeepAudioSegmenter\n• Audacity incompatible")
-        self.codec_info_label.setStyleSheet("color: #999999; font-style: italic; margin-top: 5px; margin-left: 20px;")
+        self.codec_info_label.setStyleSheet("color: #a2a7ad; font-style: italic; margin-top: 5px; margin-left: 20px;")
         self.codec_info_label.setWordWrap(True)
         folder_layout.addWidget(self.codec_info_label)
         
@@ -324,7 +251,7 @@ class CompressWavsWindow(QMainWindow):
         folder_layout.addWidget(self.chk_skip_done)
         
         info_label = QLabel("Compressed files saved to output subfolder in input directory")
-        info_label.setStyleSheet("color: #999999; font-style: italic; margin-top: 10px;")
+        info_label.setStyleSheet("color: #a2a7ad; font-style: italic; margin-top: 10px;")
         info_label.setWordWrap(True)
         folder_layout.addWidget(info_label)
         
@@ -334,6 +261,7 @@ class CompressWavsWindow(QMainWindow):
         # Control buttons
         btn_layout = QHBoxLayout()
         self.btn_process = QPushButton("Start Compression")
+        make_main(self.btn_process)
         self.btn_process.clicked.connect(self.start_compression)
         self.btn_process.setEnabled(False)
         btn_layout.addWidget(self.btn_process)
@@ -341,27 +269,6 @@ class CompressWavsWindow(QMainWindow):
         self.btn_stop = QPushButton("Stop Processing")
         self.btn_stop.clicked.connect(self.stop_compression)
         self.btn_stop.setEnabled(False)
-        self.btn_stop.setStyleSheet("""
-            QPushButton {
-                background-color: #c42b1c;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-                min-height: 20px;
-            }
-            QPushButton:hover {
-                background-color: #a52314;
-            }
-            QPushButton:pressed {
-                background-color: #8b1d10;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-        """)
         btn_layout.addWidget(self.btn_stop)
         btn_layout.addStretch()
         
@@ -385,13 +292,13 @@ class CompressWavsWindow(QMainWindow):
         
         # Status log
         status_label = QLabel("Status Log:")
-        status_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #cccccc;")
+        status_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #e9eaec;")
         progress_layout.addWidget(status_label)
         
         self.txt_output_display = QTextEdit()
         self.txt_output_display.setReadOnly(True)
         self.txt_output_display.setFont(QFont("Courier New", 9))
-        self.txt_output_display.setStyleSheet("background-color: #1e1e1e; border: 1px solid #3f3f3f; color: #cccccc;")
+        self.txt_output_display.setStyleSheet("background-color: #232527; border: 1px solid #383b3f; color: #e9eaec;")
         progress_layout.addWidget(self.txt_output_display)
         
         progress_group.setLayout(progress_layout)
@@ -446,12 +353,12 @@ class CompressWavsWindow(QMainWindow):
         """Update the folder display label"""
         if not self.folder_paths:
             self.lbl_folder.setText("No folder selected")
-            self.lbl_folder.setStyleSheet("border: 1px solid #3f3f3f; padding: 10px; background-color: #1e1e1e; min-height: 40px; color: #cccccc;")
+            self.lbl_folder.setStyleSheet("border: 1px solid #383b3f; padding: 10px; background-color: #232527; min-height: 40px; color: #e9eaec;")
             self.txt_output_display.clear()
         else:
             folder_text = "\n".join([f"• {folder}" for folder in self.folder_paths])
             self.lbl_folder.setText(folder_text)
-            self.lbl_folder.setStyleSheet("border: 1px solid #3f3f3f; padding: 10px; background-color: #1e1e1e; min-height: 40px; color: #cccccc;")
+            self.lbl_folder.setStyleSheet("border: 1px solid #383b3f; padding: 10px; background-color: #232527; min-height: 40px; color: #e9eaec;")
             
             # Count total WAV files
             self.txt_output_display.clear()

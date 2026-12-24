@@ -20,8 +20,8 @@ from typing import Dict, List
 
 import numpy as np
 import pandas as pd
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QPointF, QTimer, QSettings, QUrl
-from PyQt5.QtGui import QFont, QColor, QPainter, QImage, QPolygonF, QKeySequence, QDesktopServices, QCursor
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QSettings, QUrl
+from PyQt5.QtGui import QFont, QKeySequence, QDesktopServices, QCursor
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFileDialog, QProgressBar, QGroupBox,
@@ -30,6 +30,8 @@ from PyQt5.QtWidgets import (
     QFrame, QCheckBox, QShortcut, QSlider,
     QDialog, QDialogButtonBox, QInputDialog, QLineEdit
 )
+
+from fnt.theme import apply_dark_theme, make_main, make_small
 from scipy import signal
 
 from fnt.usv.audio_widgets import (
@@ -457,6 +459,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         self.btn_pan_left = QPushButton("<")
         self.btn_pan_left.setObjectName("small_btn")
         self.btn_pan_left.setFixedWidth(24)
+        make_small(self.btn_pan_left)
         self.btn_pan_left.setToolTip("Pan the spectrogram view left in time")
         self.btn_pan_left.clicked.connect(self.pan_left)
         scroll_layout.addWidget(self.btn_pan_left)
@@ -471,6 +474,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         self.btn_pan_right = QPushButton(">")
         self.btn_pan_right.setObjectName("small_btn")
         self.btn_pan_right.setFixedWidth(24)
+        make_small(self.btn_pan_right)
         self.btn_pan_right.setToolTip("Pan the spectrogram view right in time")
         self.btn_pan_right.clicked.connect(self.pan_right)
         scroll_layout.addWidget(self.btn_pan_right)
@@ -489,6 +493,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         self.btn_zoom_out = QPushButton("-")
         self.btn_zoom_out.setObjectName("small_btn")
         self.btn_zoom_out.setFixedWidth(24)
+        make_small(self.btn_zoom_out)
         self.btn_zoom_out.setToolTip("Zoom out (show more time)")
         self.btn_zoom_out.clicked.connect(self.zoom_out)
         controls_layout.addWidget(self.btn_zoom_out)
@@ -505,6 +510,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         self.btn_zoom_in = QPushButton("+")
         self.btn_zoom_in.setObjectName("small_btn")
         self.btn_zoom_in.setFixedWidth(24)
+        make_small(self.btn_zoom_in)
         self.btn_zoom_in.setToolTip("Zoom in (show less time)")
         self.btn_zoom_in.clicked.connect(self.zoom_in)
         controls_layout.addWidget(self.btn_zoom_in)
@@ -512,7 +518,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         # Separator
         sep1 = QFrame()
         sep1.setFrameShape(QFrame.VLine)
-        sep1.setStyleSheet("color: #3f3f3f;")
+        sep1.setStyleSheet("color: #383b3f;")
         controls_layout.addWidget(sep1)
 
         # Frequency display range
@@ -541,7 +547,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         # Separator
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.VLine)
-        sep2.setStyleSheet("color: #3f3f3f;")
+        sep2.setStyleSheet("color: #383b3f;")
         controls_layout.addWidget(sep2)
 
         # Colormap selector
@@ -556,18 +562,17 @@ class ClassicAudioDetectorWindow(QMainWindow):
         # Separator
         sep3 = QFrame()
         sep3.setFrameShape(QFrame.VLine)
-        sep3.setStyleSheet("color: #3f3f3f;")
+        sep3.setStyleSheet("color: #383b3f;")
         controls_layout.addWidget(sep3)
 
         # Playback controls (moved from left panel)
-        self.btn_play = QPushButton("Play (Space)")
+        self.btn_play = QPushButton("Play")
         self.btn_play.setToolTip("Play the current detection audio (Space key).\nAudio is slowed down according to the speed setting\nso ultrasonic calls become audible.")
         self.btn_play.clicked.connect(self.toggle_playback)
         self.btn_play.setEnabled(False)
         controls_layout.addWidget(self.btn_play)
 
         self.btn_stop = QPushButton("Stop")
-        self.btn_stop.setStyleSheet("background-color: #5c5c5c;")
         self.btn_stop.setToolTip("Stop audio playback immediately.")
         self.btn_stop.clicked.connect(self.stop_playback)
         self.btn_stop.setEnabled(False)
@@ -621,6 +626,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         self.btn_copy_view = QPushButton(self._COPY_VIEW_LABEL)
         self.btn_copy_view.setFixedWidth(92)
+        make_small(self.btn_copy_view)
         self.btn_copy_view.setFocusPolicy(Qt.NoFocus)
         self.btn_copy_view.setToolTip(
             "Copy the spectrogram exactly as it stands - current window, "
@@ -670,7 +676,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
         btn_row.addWidget(self.btn_add_files)
 
         self.btn_clear_files = QPushButton("Clear")
-        self.btn_clear_files.setStyleSheet("background-color: #5c5c5c;")
         self.btn_clear_files.setToolTip("Remove all loaded files")
         self.btn_clear_files.clicked.connect(self.clear_files)
         btn_row.addWidget(self.btn_clear_files)
@@ -709,7 +714,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         # Open Folder button
         self.btn_open_folder = QPushButton("Open Folder")
-        self.btn_open_folder.setStyleSheet("background-color: #5c5c5c;")
         self.btn_open_folder.setToolTip("Open the folder containing the current file\nin the system file browser.")
         self.btn_open_folder.clicked.connect(self.open_output_folder)
         self.btn_open_folder.setEnabled(False)
@@ -763,12 +767,14 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         self.btn_save_profile = QPushButton("Save")
         self.btn_save_profile.setMaximumWidth(50)
+        make_small(self.btn_save_profile)
         self.btn_save_profile.setToolTip("Save current settings as a custom profile")
         self.btn_save_profile.clicked.connect(self._save_custom_profile)
         profile_row.addWidget(self.btn_save_profile)
 
         self.btn_delete_profile = QPushButton("✕")
         self.btn_delete_profile.setMaximumWidth(26)
+        make_small(self.btn_delete_profile)
         self.btn_delete_profile.setToolTip("Delete the currently selected custom profile")
         self.btn_delete_profile.clicked.connect(self._delete_custom_profile)
         self.btn_delete_profile.setEnabled(False)
@@ -847,7 +853,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         # --- Detection Parameters (collapsible) ---
         self.btn_advanced_toggle = QPushButton("▶ Detection Parameters")
         self.btn_advanced_toggle.setFlat(True)
-        self.btn_advanced_toggle.setStyleSheet("text-align: left; color: #aaaaaa; font-size: 11px; padding: 2px 0px;")
+        self.btn_advanced_toggle.setStyleSheet("text-align: left; color: #a2a7ad; font-size: 11px; padding: 2px 0px;")
         self.btn_advanced_toggle.setCursor(Qt.PointingHandCursor)
         self.btn_advanced_toggle.clicked.connect(self._toggle_advanced_options)
         group_layout.addWidget(self.btn_advanced_toggle)
@@ -1427,7 +1433,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         # Query Preview Snapshot button
         self.btn_preview_snapshot = QPushButton("Query Preview Snapshot (Q)")
-        self.btn_preview_snapshot.setStyleSheet("background-color: #2d7d46;")
         self.btn_preview_snapshot.setToolTip(
             "Run the full DSP detection pipeline on only the currently\n"
             "visible spectrogram window (shortcut: Q).\n\n"
@@ -1446,7 +1451,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
         group_layout.addWidget(self.btn_preview_snapshot)
 
         self.btn_stop_dsp = QPushButton("Stop Detection")
-        self.btn_stop_dsp.setStyleSheet("background-color: #d13438;")
         self.btn_stop_dsp.setToolTip("Stop DSP detection after the current file finishes.\nResults for the file being processed will be discarded.")
         self.btn_stop_dsp.clicked.connect(self.stop_dsp_detection)
         self.btn_stop_dsp.setVisible(False)
@@ -1496,7 +1500,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
         queue_row.addWidget(self.btn_add_all_to_queue)
 
         self.btn_clear_queue = QPushButton("Clear")
-        self.btn_clear_queue.setStyleSheet("background-color: #5c5c5c;")
         self.btn_clear_queue.setToolTip("Remove all files from the detection queue")
         self.btn_clear_queue.clicked.connect(self.clear_queue)
         queue_row.addWidget(self.btn_clear_queue)
@@ -1505,7 +1508,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         # Queue display (after queue-button row)
         self.lbl_queue = QLabel("Queue: 0 files")
-        self.lbl_queue.setStyleSheet("color: #999999;")
+        self.lbl_queue.setStyleSheet("color: #a2a7ad;")
         group_layout.addWidget(self.lbl_queue)
 
         # GPU acceleration checkbox (directly above Run DSP Detection)
@@ -1522,14 +1525,14 @@ class ClassicAudioDetectorWindow(QMainWindow):
         self.chk_gpu_accel.toggled.connect(self._on_gpu_toggle)
         gpu_row.addWidget(self.chk_gpu_accel)
         self.lbl_gpu_status = QLabel("")
-        self.lbl_gpu_status.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_gpu_status.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         gpu_row.addWidget(self.lbl_gpu_status)
         gpu_row.addStretch()
         group_layout.addLayout(gpu_row)
 
         # Run button
         self.btn_run_dsp = QPushButton("Run DSP Detection")
-        self.btn_run_dsp.setStyleSheet("background-color: #0078d4;")
+        make_main(self.btn_run_dsp)
         self.btn_run_dsp.setToolTip(
             "Run DSP-based detection on all queued files.\n"
             "Writes <wav>_FNT_CAD_detections.csv next to each file.\n"
@@ -1556,7 +1559,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         group_layout.addWidget(self.dsp_file_progress)
 
         self.lbl_dsp_status = QLabel("")
-        self.lbl_dsp_status.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_dsp_status.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         group_layout.addWidget(self.lbl_dsp_status)
 
         group.setLayout(group_layout)
@@ -1663,7 +1666,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         # Info
         self.lbl_det_info = QLabel("Peak: -- Hz | Dur: -- ms")
-        self.lbl_det_info.setStyleSheet("color: #999999;")
+        self.lbl_det_info.setStyleSheet("color: #a2a7ad;")
         group_layout.addWidget(self.lbl_det_info)
 
         # Status
@@ -1673,7 +1676,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         # Progress (moved from section 6)
         self.lbl_progress = QLabel("0/0 reviewed")
-        self.lbl_progress.setStyleSheet("color: #999999;")
+        self.lbl_progress.setStyleSheet("color: #a2a7ad;")
         group_layout.addWidget(self.lbl_progress)
 
         self.progress_bar = QProgressBar()
@@ -1720,7 +1723,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         self.btn_harmonic = QPushButton("Harmonic (H)")
         self.btn_harmonic.setFont(_label_font)
-        self.btn_harmonic.setStyleSheet("background-color: #6b3fa0;")
         self.btn_harmonic.clicked.connect(self.mark_harmonic)
         self.btn_harmonic.setEnabled(False)
         self.btn_harmonic.setToolTip("Mark current detection as a harmonic (H key).\n"
@@ -1733,7 +1735,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         self.btn_skip = QPushButton("Skip (S)")
         self.btn_skip.setFont(_label_font)
-        self.btn_skip.setStyleSheet("background-color: #5c5c5c;")
         self.btn_skip.clicked.connect(self.skip_detection)
         self.btn_skip.setEnabled(False)
         self.btn_skip.setToolTip("Skip to the next detection without changing\nits current status (S key).\nUseful for reviewing without modifying labels.")
@@ -1743,7 +1744,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
         _undo_key = "⌘Z" if _sys.platform == "darwin" else "Ctrl+Z"
         self.btn_undo = QPushButton(f"Undo ({_undo_key})")
         self.btn_undo.setFont(_label_font)
-        self.btn_undo.setStyleSheet("background-color: #5c5c5c;")
         self.btn_undo.clicked.connect(self.undo_action)
         self.btn_undo.setEnabled(False)
         self.btn_undo.setToolTip(
@@ -1790,14 +1790,12 @@ class ClassicAudioDetectorWindow(QMainWindow):
         btn_row2.setSpacing(2)
 
         self.btn_add_usv = QPushButton("+ Add Label (P)")
-        self.btn_add_usv.setStyleSheet("background-color: #6b4c9a;")
         self.btn_add_usv.setToolTip("Add a new call: places a box (40 ± 4 kHz, 30 ms) in the middle of the view.\nDrag its edges to fit the call; it is re-measured when you let go.")
         self.btn_add_usv.clicked.connect(self.add_new_usv)
         self.btn_add_usv.setEnabled(False)
         btn_row2.addWidget(self.btn_add_usv)
 
         self.btn_delete = QPushButton("Delete (D)")
-        self.btn_delete.setStyleSheet("background-color: #5c5c5c;")
         self.btn_delete.setToolTip("Permanently delete the currently selected detection (D key).\nThis cannot be undone.")
         self.btn_delete.clicked.connect(self.delete_current)
         self.btn_delete.setEnabled(False)
@@ -1810,9 +1808,6 @@ class ClassicAudioDetectorWindow(QMainWindow):
         mask_row.setSpacing(2)
         self.btn_edit_mask = QPushButton("Edit Mask (M)")
         self.btn_edit_mask.setCheckable(True)
-        self.btn_edit_mask.setStyleSheet(
-            "QPushButton:checked { background-color: #2d6cdf; color: white; "
-            "font-weight: bold; }")
         self.btn_edit_mask.setToolTip(
             "Paint the exact call shape with a brush (left-click) / erase "
             "(right-click) on the selected detection. The mask gives tighter "
@@ -1848,14 +1843,12 @@ class ClassicAudioDetectorWindow(QMainWindow):
         delete_row.setSpacing(2)
 
         self.btn_delete_pending = QPushButton("Delete Pending")
-        self.btn_delete_pending.setStyleSheet("background-color: #5c5c5c;")
         self.btn_delete_pending.setToolTip("Permanently delete all unreviewed detections.\nUseful for clearing noise after accepting valid calls.")
         self.btn_delete_pending.clicked.connect(self.delete_all_pending)
         self.btn_delete_pending.setEnabled(False)
         delete_row.addWidget(self.btn_delete_pending)
 
         self.btn_delete_all_labels = QPushButton("Delete All Labels")
-        self.btn_delete_all_labels.setStyleSheet("background-color: #8b0000;")
         self.btn_delete_all_labels.setToolTip(
             "Delete ALL detections (pending + accepted + rejected) for the current file,\n"
             "and remove its sibling CSV from disk. This CANNOT be undone by Undo;\n"
@@ -1869,7 +1862,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
 
         # Statistics label
         self.lbl_stats = QLabel("")
-        self.lbl_stats.setStyleSheet("color: #888888; font-size: 9px;")
+        self.lbl_stats.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_stats.setWordWrap(True)
         group_layout.addWidget(self.lbl_stats)
 
@@ -1879,7 +1872,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
             "B/N=Prev/Next F=Filter Overlay Q=Preview Snapshot Space=Play "
             "Ctrl+Z=Undo Ctrl+Shift+Z=Redo"
         )
-        lbl_hint.setStyleSheet("color: #666666; font-size: 9px; font-style: italic;")
+        lbl_hint.setStyleSheet("color: #6d7278; font-size: 9px; font-style: italic;")
         lbl_hint.setWordWrap(True)
         group_layout.addWidget(lbl_hint)
 
@@ -1943,7 +1936,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
             if dev['type'] != 'cpu':
                 lbl.setStyleSheet("color: #4CAF50; font-weight: bold;")
             else:
-                lbl.setStyleSheet("color: #999999;")
+                lbl.setStyleSheet("color: #a2a7ad;")
             layout.addWidget(lbl)
 
         layout.addSpacing(8)
@@ -2059,7 +2052,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
                 s.blockSignals(False)
 
             # Disable all DSP parameter widgets with strong visual indicator
-            locked_style = "background-color: #1a1a1a; color: #555555;"
+            locked_style = "background-color: #232527; color: #4b4f55;"
             for w in self._dsp_param_widgets:
                 w.setEnabled(False)
                 w.setStyleSheet(locked_style)
@@ -2380,246 +2373,9 @@ class ClassicAudioDetectorWindow(QMainWindow):
         self.pan_right()
         self._pan_right_timer.start()
 
-    def _create_arrow_images(self):
-        """Create small arrow PNG images for spinbox/combobox buttons."""
-        import tempfile
-        self._arrow_dir = tempfile.mkdtemp(prefix='usv_arrows_')
-
-        # Up arrow (white triangle on transparent bg)
-        up_img = QImage(9, 6, QImage.Format_ARGB32)
-        up_img.fill(QColor(0, 0, 0, 0))
-        painter = QPainter(up_img)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor('#cccccc'))
-        painter.drawPolygon(QPolygonF([
-            QPointF(4.5, 0.5), QPointF(8.5, 5.5), QPointF(0.5, 5.5)
-        ]))
-        painter.end()
-        self._up_arrow_path = os.path.join(self._arrow_dir, 'up.png')
-        up_img.save(self._up_arrow_path)
-
-        # Down arrow
-        down_img = QImage(9, 6, QImage.Format_ARGB32)
-        down_img.fill(QColor(0, 0, 0, 0))
-        painter = QPainter(down_img)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor('#cccccc'))
-        painter.drawPolygon(QPolygonF([
-            QPointF(4.5, 5.5), QPointF(0.5, 0.5), QPointF(8.5, 0.5)
-        ]))
-        painter.end()
-        self._down_arrow_path = os.path.join(self._arrow_dir, 'down.png')
-        down_img.save(self._down_arrow_path)
-
     def _apply_styles(self):
         """Apply dark theme styles."""
-        self._create_arrow_images()
-        up = self._up_arrow_path.replace('\\', '/')
-        down = self._down_arrow_path.replace('\\', '/')
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-                font-family: Arial;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 6px 12px;
-                border-radius: 3px;
-                font-weight: bold;
-                min-height: 18px;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QPushButton#small_btn {
-                padding: 4px 8px;
-                min-height: 16px;
-            }
-            QPushButton#accept_btn {
-                background-color: #107c10;
-            }
-            QPushButton#accept_btn:hover {
-                background-color: #0e6b0e;
-            }
-            QPushButton#reject_btn {
-                background-color: #d13438;
-            }
-            QPushButton#reject_btn:hover {
-                background-color: #b52e31;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 8px;
-                padding-top: 6px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 8px;
-                padding: 0 4px 0 4px;
-            }
-            QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
-                padding: 4px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QSpinBox::up-button, QDoubleSpinBox::up-button {
-                subcontrol-origin: border;
-                subcontrol-position: top right;
-                width: 16px;
-                border-left: 1px solid #555555;
-                border-bottom: 1px solid #555555;
-                border-top-right-radius: 3px;
-                background-color: #404040;
-            }
-            QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover {
-                background-color: #505050;
-            }
-            QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed {
-                background-color: #606060;
-            }
-            QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
-                image: url(UP_ARROW_PATH);
-                width: 9px;
-                height: 6px;
-            }
-            QSpinBox::down-button, QDoubleSpinBox::down-button {
-                subcontrol-origin: border;
-                subcontrol-position: bottom right;
-                width: 16px;
-                border-left: 1px solid #555555;
-                border-top: 1px solid #555555;
-                border-bottom-right-radius: 3px;
-                background-color: #404040;
-            }
-            QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {
-                background-color: #505050;
-            }
-            QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed {
-                background-color: #606060;
-            }
-            QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
-                image: url(DOWN_ARROW_PATH);
-                width: 9px;
-                height: 6px;
-            }
-            QComboBox::drop-down {
-                subcontrol-origin: padding;
-                subcontrol-position: center right;
-                width: 18px;
-                border-left: 1px solid #555555;
-                border-top-right-radius: 3px;
-                border-bottom-right-radius: 3px;
-                background-color: #404040;
-            }
-            QComboBox::drop-down:hover {
-                background-color: #505050;
-            }
-            QComboBox::down-arrow {
-                image: url(DOWN_ARROW_PATH);
-                width: 9px;
-                height: 6px;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                selection-background-color: #0078d4;
-                border: 1px solid #3f3f3f;
-            }
-            QListWidget {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-            }
-            QListWidget::item {
-                padding: 2px;
-            }
-            QListWidget::item:selected {
-                background-color: #0078d4;
-            }
-            QProgressBar {
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                text-align: center;
-                background-color: #1e1e1e;
-            }
-            QProgressBar::chunk {
-                background-color: #0078d4;
-                border-radius: 2px;
-            }
-            QScrollArea {
-                border: none;
-            }
-            QScrollBar:vertical {
-                background-color: #1e1e1e;
-                width: 12px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #0078d4;
-                border-radius: 2px;
-                min-height: 20px;
-                margin: 1px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background-color: #106ebe;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                height: 0px;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background-color: #1e1e1e;
-            }
-            QScrollBar:horizontal {
-                background-color: #1e1e1e;
-                height: 14px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-            }
-            QScrollBar::handle:horizontal {
-                background-color: #0078d4;
-                border-radius: 2px;
-                min-width: 20px;
-                margin: 1px;
-            }
-            QScrollBar::handle:horizontal:hover {
-                background-color: #106ebe;
-            }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-                width: 0px;
-            }
-            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
-                background-color: #1e1e1e;
-            }
-            QCheckBox {
-                spacing: 5px;
-            }
-            QCheckBox::indicator {
-                width: 14px;
-                height: 14px;
-            }
-        """.replace('UP_ARROW_PATH', up).replace('DOWN_ARROW_PATH', down))
+        apply_dark_theme()
 
     # =========================================================================
     # File Management
@@ -4046,7 +3802,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         elif status == 'noise':
             self.lbl_det_status.setStyleSheet("font-weight: bold; color: #8b4513;")
         else:
-            self.lbl_det_status.setStyleSheet("font-weight: bold; color: #999999;")
+            self.lbl_det_status.setStyleSheet("font-weight: bold; color: #a2a7ad;")
 
         # Update jump spinner
         self.spin_jump.blockSignals(True)
@@ -4132,7 +3888,7 @@ class ClassicAudioDetectorWindow(QMainWindow):
         elif status == 'noise':
             self.lbl_det_status.setStyleSheet("font-weight: bold; color: #8b4513;")
         else:
-            self.lbl_det_status.setStyleSheet("font-weight: bold; color: #999999;")
+            self.lbl_det_status.setStyleSheet("font-weight: bold; color: #a2a7ad;")
 
         self.spin_jump.blockSignals(True)
         self.spin_jump.setRange(1, max(1, n_det))

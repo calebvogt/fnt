@@ -63,7 +63,9 @@ from PyQt5.QtWidgets import (
     QTableWidgetItem, QHeaderView, QSplitter, QSizePolicy
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-from PyQt5.QtGui import QImage, QPixmap, QFont, QPainter, QPen, QBrush, QColor
+from PyQt5.QtGui import QImage, QPixmap, QPainter, QPen, QBrush, QColor
+
+from fnt.theme import apply_dark_theme, heading_font, make_main, make_small
 
 # Playback is driven by OpenCV frame stepping into the preview label rather than
 # QtMultimedia. QMediaPlayer's Windows backends (DirectShow/WMF) report
@@ -89,23 +91,6 @@ def describe_exit_code(code):
     }
     hint = known.get(code)
     return f"code {code} ({hint})" if hint else f"code {code}"
-
-
-BLUE_BUTTON_STYLE = """
-    QPushButton {
-        background-color: #0078d4;
-        color: #ffffff;
-        padding: 5px 10px;
-        font-size: 8pt;
-        border: none;
-    }
-    QPushButton:hover {
-        background-color: #1a88e0;
-    }
-    QPushButton:pressed {
-        background-color: #006cbe;
-    }
-"""
 
 
 class ElidingLabel(QLabel):
@@ -850,118 +835,17 @@ class VideoTrimTool(QMainWindow):
     def init_ui(self):
         """Initialize the user interface"""
         # Apply dark theme matching ROI tool
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #1e1e1e;
-            }
-            QWidget {
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #0078d4;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLabel {
-                color: #cccccc;
-            }
-            QLineEdit, QComboBox {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QListWidget {
-                background-color: #2b2b2b;
-                border: 1px solid #3f3f3f;
-                color: #cccccc;
-            }
-            QProgressBar {
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                text-align: center;
-                background-color: #2b2b2b;
-            }
-            QProgressBar::chunk {
-                background-color: #0078d4;
-            }
-            QScrollBar:vertical {
-                background-color: #2b2b2b;
-                width: 12px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #0078d4;
-                border-radius: 4px;
-                min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background-color: #106ebe;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                height: 0px;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background: none;
-            }
-            QScrollBar:horizontal {
-                background-color: #2b2b2b;
-                height: 12px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:horizontal {
-                background-color: #0078d4;
-                border-radius: 4px;
-                min-width: 20px;
-            }
-            QScrollBar::handle:horizontal:hover {
-                background-color: #106ebe;
-            }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-                width: 0px;
-            }
-            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
-                background: none;
-            }
-        """)
+        apply_dark_theme()
         
         # Main container with resizable splitter
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(5)
         splitter.setStyleSheet("""
             QSplitter::handle {
-                background-color: #3f3f3f;
+                background-color: #383b3f;
             }
             QSplitter::handle:hover {
-                background-color: #0078d4;
+                background-color: #17a2e0;
             }
         """)
 
@@ -989,8 +873,7 @@ class VideoTrimTool(QMainWindow):
         
         # Title
         title = QLabel("Video Trim and Crop")
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        title.setStyleSheet("color: #0078d4;")
+        title.setFont(heading_font(20))
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
         
@@ -1078,7 +961,7 @@ class VideoTrimTool(QMainWindow):
         
         # Start position
         start_label = QLabel("Start Position:")
-        start_label.setFont(QFont("Arial", 10, QFont.Bold))
+        start_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(start_label)
         
         self.start_time_input = QLineEdit()
@@ -1088,7 +971,7 @@ class VideoTrimTool(QMainWindow):
         
         # Duration
         duration_label = QLabel("Duration:")
-        duration_label.setFont(QFont("Arial", 10, QFont.Bold))
+        duration_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(duration_label)
         
         duration_layout = QHBoxLayout()
@@ -1119,7 +1002,7 @@ class VideoTrimTool(QMainWindow):
         
         # Crop ROI
         crop_label = QLabel("Crop ROI (Optional):")
-        crop_label.setFont(QFont("Arial", 10, QFont.Bold))
+        crop_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(crop_label)
         
         crop_button_layout = QHBoxLayout()
@@ -1137,7 +1020,7 @@ class VideoTrimTool(QMainWindow):
         layout.addLayout(crop_button_layout)
         
         self.crop_status_label = QLabel("No crop region defined")
-        self.crop_status_label.setStyleSheet("color: #999999;")
+        self.crop_status_label.setStyleSheet("color: #a2a7ad;")
         self.crop_status_label.setWordWrap(True)  # wrap instructions, don't widen the column
         layout.addWidget(self.crop_status_label)
         
@@ -1153,7 +1036,7 @@ class VideoTrimTool(QMainWindow):
 
         # Output filename
         output_label = QLabel("Output Filename:")
-        output_label.setFont(QFont("Arial", 10, QFont.Bold))
+        output_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(output_label)
 
         self.output_filename = QLineEdit()
@@ -1166,12 +1049,12 @@ class VideoTrimTool(QMainWindow):
         # the user doesn't have to type — or worry about — .mp4 / .gif. Elides
         # when long; hover for the full name.
         self.output_filename_preview = ElidingLabel("")
-        self.output_filename_preview.setStyleSheet("color: #888; font-style: italic;")
+        self.output_filename_preview.setStyleSheet("color: #a2a7ad; font-style: italic;")
         layout.addWidget(self.output_filename_preview)
 
         # Image stabilization (optional, applied last in the pipeline)
         stab_label = QLabel("Image Stabilization (Optional):")
-        stab_label.setFont(QFont("Arial", 10, QFont.Bold))
+        stab_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(stab_label)
 
         self.stabilize_check = QCheckBox("Auto-stabilize shaky video (deshake)")
@@ -1254,7 +1137,7 @@ class VideoTrimTool(QMainWindow):
         # Small "ⓘ" info marker with the full explanation on hover.
         edge_info = QLabel("ⓘ")
         edge_info.setToolTip(edge_help)
-        edge_info.setStyleSheet("color: #0078d4; font-weight: bold;")
+        edge_info.setStyleSheet("color: #17a2e0; font-weight: bold;")
         edge_info.setCursor(Qt.WhatsThisCursor)
         edge_row.addWidget(edge_info)
 
@@ -1291,7 +1174,7 @@ class VideoTrimTool(QMainWindow):
         zoom_row.addWidget(self.stab_zoom_value)
         zoom_info = QLabel("ⓘ")
         zoom_info.setToolTip(zoom_help)
-        zoom_info.setStyleSheet("color: #0078d4; font-weight: bold;")
+        zoom_info.setStyleSheet("color: #17a2e0; font-weight: bold;")
         zoom_info.setCursor(Qt.WhatsThisCursor)
         zoom_row.addWidget(zoom_info)
         stab_params_layout.addLayout(zoom_row)
@@ -1310,22 +1193,7 @@ class VideoTrimTool(QMainWindow):
         self.btn_add_to_queue = QPushButton("+ Add Video to Processing Queue")
         self.btn_add_to_queue.clicked.connect(self.add_to_queue)
         self.btn_add_to_queue.setEnabled(False)
-        self.btn_add_to_queue.setStyleSheet("""
-            QPushButton {
-                background-color: #28a745;
-                color: white;
-                padding: 10px;
-                font-size: 12px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #218838;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-        """)
+        make_main(self.btn_add_to_queue)
         layout.addWidget(self.btn_add_to_queue)
         
         layout.addStretch()
@@ -1340,12 +1208,12 @@ class VideoTrimTool(QMainWindow):
         
         # Queue status
         self.queue_status_label = QLabel("Clips in queue: 0")
-        self.queue_status_label.setFont(QFont("Arial", 10, QFont.Bold))
+        self.queue_status_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(self.queue_status_label)
         
         # Queue list widget
         queue_label = QLabel("Queued Clips:")
-        queue_label.setFont(QFont("Arial", 9, QFont.Bold))
+        queue_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(queue_label)
         
         self.queue_table = QTableWidget()
@@ -1362,26 +1230,7 @@ class VideoTrimTool(QMainWindow):
         self.queue_table.setColumnWidth(0, 28)   # Remove button
         self.queue_table.setColumnWidth(2, 62)   # Duration
         self.queue_table.verticalHeader().setDefaultSectionSize(22)  # Smaller row height
-        self.queue_table.setStyleSheet("""
-            QTableWidget {
-                background-color: #2b2b2b;
-                border: 1px solid #3f3f3f;
-                color: #cccccc;
-                font-size: 8pt;
-                gridline-color: #3f3f3f;
-            }
-            QTableWidget::item {
-                padding: 1px;
-            }
-            QHeaderView::section {
-                background-color: #3f3f3f;
-                color: #cccccc;
-                padding: 3px;
-                border: 1px solid #2b2b2b;
-                font-weight: bold;
-                font-size: 8pt;
-            }
-        """)
+        self.queue_table.setStyleSheet("font-size: 8pt;")
         self.queue_table.cellChanged.connect(self.on_clip_name_changed)
         layout.addWidget(self.queue_table)
         
@@ -1393,7 +1242,7 @@ class VideoTrimTool(QMainWindow):
         # Elide the long "Processing video N/M: <filename>" status so it can't
         # force the whole left column wider (full text on hover).
         self.progress_label = ElidingLabel("", mode=Qt.ElideRight)
-        self.progress_label.setStyleSheet("color: #999999;")
+        self.progress_label.setStyleSheet("color: #a2a7ad;")
         layout.addWidget(self.progress_label)
         
         # Buttons
@@ -1402,21 +1251,7 @@ class VideoTrimTool(QMainWindow):
         self.btn_start_batch = QPushButton("Start Batch Processing")
         self.btn_start_batch.clicked.connect(self.start_batch_processing)
         self.btn_start_batch.setEnabled(False)
-        self.btn_start_batch.setStyleSheet("""
-            QPushButton {
-                background-color: #28a745;
-                color: white;
-                padding: 10px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #218838;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-        """)
+        make_main(self.btn_start_batch)
         button_layout.addWidget(self.btn_start_batch)
         
         self.btn_cancel_batch = QPushButton("Cancel")
@@ -1428,7 +1263,7 @@ class VideoTrimTool(QMainWindow):
         
         # --- FFmpeg output (raw, verbose) ---
         output_label = QLabel("FFmpeg Output:")
-        output_label.setFont(QFont("Arial", 9, QFont.Bold))
+        output_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(output_label)
 
         self.output_text = QTextEdit()
@@ -1436,8 +1271,8 @@ class VideoTrimTool(QMainWindow):
         self.output_text.setMinimumHeight(200)
         self.output_text.setStyleSheet("""
             QTextEdit {
-                background-color: #1e1e1e;
-                color: #d4d4d4;
+                background-color: #232527;
+                color: #e9eaec;
                 font-family: 'Menlo', 'Consolas', 'Courier New', monospace;
                 font-size: 9pt;
             }
@@ -1446,12 +1281,11 @@ class VideoTrimTool(QMainWindow):
 
         self.btn_copy_logs = QPushButton("Copy FFmpeg Output Logs to Clipboard")
         self.btn_copy_logs.clicked.connect(self.copy_logs_to_clipboard)
-        self.btn_copy_logs.setStyleSheet(BLUE_BUTTON_STYLE)
         layout.addWidget(self.btn_copy_logs)
 
         # --- Session log (high-level actions + distilled errors) ---
         session_label = QLabel("Session Logs:")
-        session_label.setFont(QFont("Arial", 9, QFont.Bold))
+        session_label.setStyleSheet("font-weight: 600;")
         layout.addWidget(session_label)
 
         self.session_text = QTextEdit()
@@ -1459,8 +1293,8 @@ class VideoTrimTool(QMainWindow):
         self.session_text.setMinimumHeight(200)
         self.session_text.setStyleSheet("""
             QTextEdit {
-                background-color: #1e1e1e;
-                color: #d4d4d4;
+                background-color: #232527;
+                color: #e9eaec;
                 font-family: 'Menlo', 'Consolas', 'Courier New', monospace;
                 font-size: 9pt;
             }
@@ -1469,7 +1303,6 @@ class VideoTrimTool(QMainWindow):
 
         self.btn_copy_session = QPushButton("Copy Session Logs to Clipboard")
         self.btn_copy_session.clicked.connect(self.copy_session_to_clipboard)
-        self.btn_copy_session.setStyleSheet(BLUE_BUTTON_STYLE)
         layout.addWidget(self.btn_copy_session)
 
         group.setLayout(layout)
@@ -1487,7 +1320,7 @@ class VideoTrimTool(QMainWindow):
         
         self.preview_label = QLabel()
         self.preview_label.setAlignment(Qt.AlignCenter)
-        self.preview_label.setStyleSheet("background-color: black; border: 2px solid #0078d4;")
+        self.preview_label.setStyleSheet("background-color: black; border: 2px solid #17a2e0;")
         self.preview_label.setMinimumSize(480, 270)  # 16:9 floor; stretches to fill
         self.preview_label.setText("Select a video to begin")
 
@@ -1500,14 +1333,14 @@ class VideoTrimTool(QMainWindow):
         
         # Time display (single slider mode)
         self.time_label = QLabel("Start Time: 00:00:00")
-        self.time_label.setFont(QFont("Arial", 12, QFont.Bold))
+        self.time_label.setStyleSheet("font-weight: 600;")
         self.time_label.setAlignment(Qt.AlignCenter)
         self.time_label.setVisible(False)  # Hidden by default (Manual mode is default)
         position_controls.addWidget(self.time_label)
 
         # Time display (Manual/range slider mode)
         self.manual_time_label = QLabel("Start: 00:00:00  |  Stop: 00:00:00  |  Duration: 00:00:00")
-        self.manual_time_label.setFont(QFont("Arial", 12, QFont.Bold))
+        self.manual_time_label.setStyleSheet("font-weight: 600;")
         self.manual_time_label.setAlignment(Qt.AlignCenter)
         self.manual_time_label.setVisible(True)  # Visible by default (Manual mode)
         position_controls.addWidget(self.manual_time_label)
@@ -1547,6 +1380,7 @@ class VideoTrimTool(QMainWindow):
         for label, seconds in adjustments:
             btn = QPushButton(label)
             btn.setFixedWidth(60)
+            make_small(btn)
             btn.clicked.connect(lambda checked, s=seconds: self.adjust_position(s))
             # Hold the button down to keep stepping instead of clicking repeatedly.
             btn.setAutoRepeat(True)
@@ -1776,7 +1610,7 @@ class VideoTrimTool(QMainWindow):
             self.btn_clear_crop.setEnabled(True)
         else:
             self.crop_status_label.setText("No crop region defined")
-            self.crop_status_label.setStyleSheet("color: #999999;")
+            self.crop_status_label.setStyleSheet("color: #a2a7ad;")
             self.btn_clear_crop.setEnabled(False)
     
     def on_slider_changed(self, value):
@@ -2010,7 +1844,7 @@ class VideoTrimTool(QMainWindow):
         self.btn_clear_crop.setEnabled(False)
         
         self.crop_status_label.setText("No crop region defined")
-        self.crop_status_label.setStyleSheet("color: #999999;")
+        self.crop_status_label.setStyleSheet("color: #a2a7ad;")
         
         self.preview_label.setMouseTracking(False)
         self.update_preview()
@@ -2417,18 +2251,6 @@ class VideoTrimTool(QMainWindow):
         
         # Remove button (red minus sign)
         remove_btn = QPushButton("X")
-        remove_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #dc3545;
-                color: white;
-                border: none;
-                padding: 2px;
-                font-size: 10pt;
-            }
-            QPushButton:hover {
-                background-color: #c82333;
-            }
-        """)
         remove_btn.setMaximumSize(25, 20)
         remove_btn.clicked.connect(lambda checked, row=row_position: self.remove_clip_from_queue(row))
         self.queue_table.setCellWidget(row_position, 0, remove_btn)
@@ -2707,7 +2529,7 @@ class VideoTrimTool(QMainWindow):
                 for col in range(self.queue_table.columnCount()):
                     item = self.queue_table.item(row, col)
                     if item:
-                        item.setBackground(QColor("#2d2d2d"))
+                        item.setBackground(QColor("#1c1d1f"))
                 widget = self.queue_table.cellWidget(row, 0)
                 if widget is not None:
                     try:
@@ -2848,7 +2670,7 @@ class TrimProgressWindow(QWidget):
     with failures stays up. Closing it stops the batch."""
 
     CLOSE_AFTER_MS = 8000
-    COLOURS = {"waiting": "#777777", "cutting": "#0078d4", "done": "#4caf50",
+    COLOURS = {"waiting": "#a2a7ad", "cutting": "#17a2e0", "done": "#4caf50",
                "failed": "#ef5350", "stopped": "#ef5350"}
 
     def __init__(self, clips: List[VideoTrimConfig], title: str = "Video Trim"):
@@ -2894,7 +2716,7 @@ class TrimProgressWindow(QWidget):
             self.table.setCellWidget(i, 2, b)
             self.table.setItem(i, 3, QTableWidgetItem(_hms(c.duration) + " of video"))
         self.foot = QLabel()
-        self.foot.setStyleSheet("color: #999999;")
+        self.foot.setStyleSheet("color: #a2a7ad;")
         self.foot.setWordWrap(True)
         lay.addWidget(self.head)
         lay.addWidget(self.total)
@@ -2993,7 +2815,7 @@ class TrimProgressWindow(QWidget):
         for i, c in enumerate(self.clips):
             st = self.table.item(i, 1)
             st.setText(self.state[i])
-            st.setForeground(QColor(self.COLOURS.get(self.state[i], "#dddddd")))
+            st.setForeground(QColor(self.COLOURS.get(self.state[i], "#e9eaec")))
             self.bars[i].setValue(self.pct[i])
             if self.state[i] == "cutting" and i in self.t_start and self.pct[i] > 0:
                 el = time.time() - self.t_start[i]

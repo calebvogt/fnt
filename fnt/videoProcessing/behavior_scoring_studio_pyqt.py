@@ -25,7 +25,7 @@ from PyQt5.QtWidgets import (
     QWidget, QHeaderView, QAbstractItemView
 )
 
-from fnt.theme import BLUE_BUTTON_STYLE, apply_dark_theme
+from fnt.theme import apply_dark_theme, make_main, make_small
 from fnt.videoProcessing.ethogram import (
     POINT, BehaviorDefinition, ScoringSession, format_time,
 )
@@ -100,7 +100,7 @@ class EventEditDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Ok).setStyleSheet(BLUE_BUTTON_STYLE)
+        make_main(buttons.button(QDialogButtonBox.Ok))
         v.addWidget(buttons)
 
     def apply_to_event(self):
@@ -164,7 +164,7 @@ class TimeBudgetDialog(QDialog):
 
         row = QHBoxLayout()
         export = QPushButton("Export Time Budget CSV")
-        export.setStyleSheet(BLUE_BUTTON_STYLE)
+        make_main(export)
         export.setToolTip(
             "Write these figures next to the scoring file, as time_budget.csv.")
         export.clicked.connect(self._export)
@@ -265,10 +265,10 @@ class TimelineWidget(QWidget):
         h = self.height()
 
         # Background
-        painter.fillRect(0, 0, w, h, QColor("#1e1e1e"))
+        painter.fillRect(0, 0, w, h, QColor("#232527"))
 
         if not self.behaviors:
-            painter.setPen(QColor("#666666"))
+            painter.setPen(QColor("#6d7278"))
             painter.drawText(self.rect(), Qt.AlignCenter, "Define behaviors in the ethogram to see the timeline")
             painter.end()
             return
@@ -285,7 +285,7 @@ class TimelineWidget(QWidget):
             y = self._behavior_row_y(i)
 
             # Alternating row background
-            row_color = QColor("#222222") if i % 2 == 0 else QColor("#282828")
+            row_color = QColor("#232527") if i % 2 == 0 else QColor("#282828")
             painter.fillRect(self.MARGIN_LEFT, y, self._get_timeline_width(), self.ROW_HEIGHT, row_color)
 
             # Row label
@@ -301,12 +301,12 @@ class TimelineWidget(QWidget):
 
         # Draw current frame indicator (center line)
         cx = self.MARGIN_LEFT + self._get_timeline_width() / 2
-        pen = QPen(QColor("#0078d4"), 2)
+        pen = QPen(QColor("#17a2e0"), 2)
         painter.setPen(pen)
         painter.drawLine(int(cx), 0, int(cx), h)
 
         # Border
-        painter.setPen(QColor("#3f3f3f"))
+        painter.setPen(QColor("#383b3f"))
         painter.drawRect(0, 0, w - 1, h - 1)
 
         painter.end()
@@ -324,7 +324,7 @@ class TimelineWidget(QWidget):
                 tick_interval = iv
                 break
 
-        painter.setPen(QColor("#666666"))
+        painter.setPen(QColor("#6d7278"))
         font = painter.font()
         font.setPointSize(7)
         painter.setFont(font)
@@ -585,7 +585,7 @@ class BehaviorScoringStudioWindow(QMainWindow):
         # Video display
         self.video_label = QLabel()
         self.video_label.setAlignment(Qt.AlignCenter)
-        self.video_label.setStyleSheet("background-color: black; border: 1px solid #3f3f3f;")
+        self.video_label.setStyleSheet("background-color: black; border: 1px solid #383b3f;")
         self.video_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.video_label.setText("Load a video to begin")
         right_layout.addWidget(self.video_label, 1)
@@ -993,10 +993,6 @@ class BehaviorScoringStudioWindow(QMainWindow):
         self.btn_remove_behavior.setToolTip(
             "Delete the selected behavior. Events already scored against it remain.")
         # Red only for the destructive action, as in the other tools.
-        self.btn_remove_behavior.setStyleSheet(
-            "QPushButton { background-color:#a02b2b; color:#fff; padding:5px 10px;"
-            " border:none; font-weight:bold; }"
-            "QPushButton:hover { background-color:#b83b3b; }")
         self.btn_remove_behavior.clicked.connect(self._remove_behavior)
         btn_row.addWidget(self.btn_remove_behavior)
 
@@ -1053,7 +1049,7 @@ class BehaviorScoringStudioWindow(QMainWindow):
 
         # Last event label
         self.lbl_last_event = QLabel("Last event: --")
-        self.lbl_last_event.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_last_event.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         group_layout.addWidget(self.lbl_last_event)
 
         # Undo button
@@ -1101,6 +1097,7 @@ class BehaviorScoringStudioWindow(QMainWindow):
         self.btn_step_back_big = QPushButton("|<")
         self.btn_step_back_big.setObjectName("small_btn")
         self.btn_step_back_big.setFixedWidth(30)
+        make_small(self.btn_step_back_big)
         self.btn_step_back_big.setToolTip("Back 10 frames")
         self.btn_step_back_big.clicked.connect(lambda: self._step_frames(-10))
         bar_layout.addWidget(self.btn_step_back_big)
@@ -1108,6 +1105,7 @@ class BehaviorScoringStudioWindow(QMainWindow):
         self.btn_step_back = QPushButton("<")
         self.btn_step_back.setObjectName("small_btn")
         self.btn_step_back.setFixedWidth(24)
+        make_small(self.btn_step_back)
         self.btn_step_back.setToolTip("Back 1 frame")
         self.btn_step_back.clicked.connect(lambda: self._step_frames(-1))
         bar_layout.addWidget(self.btn_step_back)
@@ -1116,12 +1114,14 @@ class BehaviorScoringStudioWindow(QMainWindow):
         self.btn_play_pause.setToolTip(
             "Play or pause. Space does the same; arrow keys step frames.")
         self.btn_play_pause.setFixedWidth(60)
+        make_small(self.btn_play_pause)
         self.btn_play_pause.clicked.connect(self._toggle_play_pause)
         bar_layout.addWidget(self.btn_play_pause)
 
         self.btn_step_fwd = QPushButton(">")
         self.btn_step_fwd.setObjectName("small_btn")
         self.btn_step_fwd.setFixedWidth(24)
+        make_small(self.btn_step_fwd)
         self.btn_step_fwd.setToolTip("Forward 1 frame")
         self.btn_step_fwd.clicked.connect(lambda: self._step_frames(1))
         bar_layout.addWidget(self.btn_step_fwd)
@@ -1129,6 +1129,7 @@ class BehaviorScoringStudioWindow(QMainWindow):
         self.btn_step_fwd_big = QPushButton(">|")
         self.btn_step_fwd_big.setObjectName("small_btn")
         self.btn_step_fwd_big.setFixedWidth(30)
+        make_small(self.btn_step_fwd_big)
         self.btn_step_fwd_big.setToolTip("Forward 10 frames")
         self.btn_step_fwd_big.clicked.connect(lambda: self._step_frames(10))
         bar_layout.addWidget(self.btn_step_fwd_big)
@@ -1163,45 +1164,18 @@ class BehaviorScoringStudioWindow(QMainWindow):
         """Match the other FNT tools.
 
         The base look comes from fnt.theme (Fusion plus the shared palette), so
-        only the pieces specific to this window are styled here. The previous
-        sheet painted EVERY button blue, which left nothing to mark the actions
-        that actually commit something.
-        """
+        only the pieces specific to this window are styled here."""
         self.setStyleSheet("""
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 8px;
-                padding-top: 6px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 8px;
-                padding: 0 4px;
-                color: #0078d4;
-            }
             QLabel#video_info {
-                background-color: #1e1e1e;
-                color: #cccccc;
+                background-color: #232527;
+                color: #e9eaec;
                 padding: 4px;
-                border: 1px solid #3f3f3f;
+                border: 1px solid #383b3f;
             }
             QLabel#scoring_feedback {
                 font-size: 13px;
                 font-weight: bold;
                 border-radius: 4px;
-            }
-            QTableWidget, QListWidget {
-                background-color: #1e1e1e;
-                alternate-background-color: #262626;
-                gridline-color: #3f3f3f;
-            }
-            QHeaderView::section {
-                background-color: #333333;
-                color: #dddddd;
-                padding: 3px;
-                border: none;
             }
         """)
 
@@ -1209,7 +1183,7 @@ class BehaviorScoringStudioWindow(QMainWindow):
         for widget in (getattr(self, name, None) for name in
                        ("btn_export_csv", "btn_time_budget")):
             if widget is not None:
-                widget.setStyleSheet(BLUE_BUTTON_STYLE)
+                make_main(widget)
 
     def _add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Video Folder")
@@ -1721,7 +1695,7 @@ class BehaviorScoringStudioWindow(QMainWindow):
             return
         for (subj, beh_name), start_ev in self.current_session.active_states.items():
             # Find behavior color
-            color = "#cccccc"
+            color = "#e9eaec"
             for beh in self.current_session.ethogram:
                 if beh.name == beh_name:
                     color = beh.color

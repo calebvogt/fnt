@@ -31,6 +31,8 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, pyqtSignal, QRectF, QPointF
 from PyQt5.QtGui import QPainter, QColor, QPen, QBrush, QImage, QPixmap
 
+from fnt.theme import apply_dark_theme, make_main
+
 # Shared with the Behavior tab's category editor so a behavior keeps the same
 # colour everywhere it appears — category list, video overlay, ethogram.
 BEHAVIOR_COLORS = [
@@ -345,21 +347,7 @@ class EthogramDialog(QDialog):
         self.setWindowTitle(f"Ethogram — {os.path.basename(os.path.dirname(behavior_csv))}")
         self.setMinimumSize(940, 660)
         self.resize(1200, 820)
-        self.setStyleSheet(
-            "QDialog, QWidget { background-color: #2b2b2b; color: #cccccc; }"
-            "QGroupBox { border: 1px solid #555; border-radius: 4px; "
-            "margin-top: 8px; padding-top: 12px; font-weight: bold; }"
-            "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }"
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 5px 10px; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
-            "QPushButton:disabled { color: #666; background-color: #333; }"
-            "QComboBox { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 3px 6px; }"
-            "QTreeWidget { background-color: #1e1e1e; border: 1px solid #444; }"
-            "QHeaderView::section { background-color: #333; border: 1px solid #444; "
-            "padding: 2px 6px; }"
-        )
+        apply_dark_theme()
 
         self.behavior_csv = behavior_csv
         self.output_dir = os.path.dirname(behavior_csv)
@@ -430,8 +418,8 @@ class EthogramDialog(QDialog):
         self.slider.setMaximum(max(0, self._n_frames() - 1))
         self.slider.valueChanged.connect(self._show_frame)
         self.slider.setStyleSheet(
-            "QSlider::groove:horizontal { background: #3c3c3c; height: 6px; border-radius: 3px; }"
-            "QSlider::handle:horizontal { background: #2979ff; width: 12px; "
+            "QSlider::groove:horizontal { background: #383b3f; height: 6px; border-radius: 3px; }"
+            "QSlider::handle:horizontal { background: #17a2e0; width: 12px; "
             "margin: -4px 0; border-radius: 6px; }"
         )
         nav.addWidget(self.slider, 1)
@@ -471,7 +459,7 @@ class EthogramDialog(QDialog):
         ev.setSpacing(4)
         self.lbl_bout = QLabel("Click a bout in the ethogram")
         self.lbl_bout.setWordWrap(True)
-        self.lbl_bout.setStyleSheet("color: #cccccc; font-size: 11px;")
+        self.lbl_bout.setStyleSheet("color: #e9eaec; font-size: 11px;")
         ev.addWidget(self.lbl_bout)
 
         row = QHBoxLayout()
@@ -533,7 +521,7 @@ class EthogramDialog(QDialog):
 
         bottom = QHBoxLayout()
         self.lbl_status = QLabel("")
-        self.lbl_status.setStyleSheet("color: #999; font-size: 11px;")
+        self.lbl_status.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         bottom.addWidget(self.lbl_status, 1)
         btn_export = QPushButton("Export Bouts + Stats…")
         btn_export.setToolTip(
@@ -545,12 +533,7 @@ class EthogramDialog(QDialog):
         btn_export.clicked.connect(self._export)
         bottom.addWidget(btn_export)
         self.btn_save = QPushButton("Save Corrections")
-        self.btn_save.setStyleSheet(
-            "QPushButton { background-color: #2e7d32; color: white; "
-            "font-weight: bold; padding: 6px 14px; }"
-            "QPushButton:hover { background-color: #388e3c; }"
-            "QPushButton:disabled { background-color: #333; color: #666; }"
-        )
+        make_main(self.btn_save)
         self.btn_save.setToolTip(
             "Rewrite behavior_predictions.csv from the corrected bouts.\n"
             "The original is kept once as behavior_predictions_original.csv."

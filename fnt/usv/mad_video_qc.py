@@ -26,6 +26,8 @@ from fnt.usv.usv_detector.mad_video import (VideoClip, VideoQCConfig, VideoQCErr
                                             ZoneRFID, cameras_for, masks_at, read_clip,
                                             recording_ids, segment_clip, zone_rfid)
 
+from fnt.theme import make_small
+
 #: Playback speeds offered for the video's own player.
 SPEEDS = (0.1, 0.25, 0.5, 1.0)
 #: Outline colours, one per mouse found in a frame (not identities).
@@ -270,6 +272,7 @@ class MADVideoQCWindow(QDialog):
         top.addWidget(self.combo_speed)
         self.btn_play = QPushButton("Play")
         self.btn_play.setFixedWidth(70)
+        make_small(self.btn_play)
         self.btn_play.clicked.connect(self._toggle_play)
         top.addWidget(self.btn_play)
         v.addLayout(top)

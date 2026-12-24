@@ -58,8 +58,11 @@ def modal(parent, **kw):
 
 
 def close_all():
-    for w in _WINDOWS:
-        w.close()
+    for w in reversed(_WINDOWS):         # a dialog before its parent, which deletes it
+        try:
+            w.close()
+        except RuntimeError:             # already deleted by Qt
+            pass
     _WINDOWS.clear()
     app().processEvents()
 

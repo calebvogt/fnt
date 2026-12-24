@@ -561,7 +561,8 @@ def test_overlapping_predictions_keep_the_best_and_labels_pick_and_d_rejects():
     c = np.zeros((48, 64), bool)
     c[35:45, 45:60] = True
     dets = [{"segmentation": mask_to_rle(m), "score": sc} for m, sc in ((b, 0.3), (a, 0.6), (c, 0.4))]
-    kept = G._drop_overlapping(dets, (48, 64))
+    from fnt.videoTracking.mtt_predict import drop_overlapping
+    kept = drop_overlapping(dets, (48, 64))
     assert [d["score"] for d in kept] == [0.6, 0.4]
 
     w = window()

@@ -34,7 +34,7 @@ from .mtt_exits import load_exits, median_frame, save_camera_exits
 
 PENDING_COLOR = QColor("#f2d024")
 OK_COLOR = QColor("#3ddc84")
-DRAW_COLOR = QColor("#2979ff")
+DRAW_COLOR = QColor("#17a2e0")
 HANDLE_PX = 7          # a corner within this many screen pixels is grabbed
 SNAP_PX = 12           # a click this close to the first corner closes a new outline
 
@@ -324,7 +324,7 @@ class ExitCanvas(QWidget):
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.fillRect(self.rect(), QColor(30, 30, 30))
         if self.loading or self._pixmap is None:
-            painter.setPen(QColor("#aaaaaa"))
+            painter.setPen(QColor("#a2a7ad"))
             painter.drawText(self.rect(), Qt.AlignCenter, self.loading)
             painter.end()
             return
@@ -373,8 +373,8 @@ class ExitsWindow(QWidget):
 
     def __init__(self, cameras: Dict[Tuple[str, str], List[str]], focus: Sequence[str] = (), parent=None):
         super().__init__(parent)
-        from .mask_tracker_gui import DARK_STYLESHEET
-        self.setStyleSheet(DARK_STYLESHEET)
+        from fnt.theme import apply_dark_theme
+        apply_dark_theme()
         self.setWindowTitle("Mask Tracker — Exits")
         rank = {k: i for i, k in enumerate(focus)}
         self.cameras = cameras
@@ -437,7 +437,7 @@ class ExitsWindow(QWidget):
             "<b>Space</b> save and next camera (also Enter, N), <b>Shift+Space</b> back (also B). Deciding "
             "the last proposal on a camera opens the next one.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #999999; font-size: 11px;")
+        hint.setStyleSheet("color: #a2a7ad; font-size: 11px;")
 
         side = QVBoxLayout()
         side.addWidget(QLabel("Cameras:"))
@@ -467,7 +467,7 @@ class ExitsWindow(QWidget):
                         "wall cut-outs and gaps, with the strip just outside). Not cover inside the view (a feeder, "
                         "a water tower, a tube): an animal that vanishes there is hiding, not gone.")
         banner.setWordWrap(True)
-        banner.setStyleSheet("font-size: 12px; padding: 4px; color: #bbbbbb;")
+        banner.setStyleSheet("font-size: 12px; padding: 4px; color: #a2a7ad;")
         left = QVBoxLayout()
         left.addWidget(banner)
         left.addWidget(self.canvas, 1)

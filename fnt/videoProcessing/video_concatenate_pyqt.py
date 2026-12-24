@@ -17,6 +17,8 @@ import shutil
 from datetime import datetime as _datetime, timedelta as _timedelta
 from pathlib import Path
 
+from fnt.theme import apply_dark_theme, heading_font, make_main
+
 try:
     from PyQt5.QtWidgets import (
         QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -25,7 +27,7 @@ try:
         QComboBox, QSpinBox, QCheckBox, QDialog, QSizePolicy, QRadioButton
     )
     from PyQt5.QtCore import Qt, QThread, pyqtSignal, QMutex, QWaitCondition, QRect, QPointF
-    from PyQt5.QtGui import (QFont, QImage, QPixmap, QPainter, QPen, QColor,
+    from PyQt5.QtGui import (QImage, QPixmap, QPainter, QPen, QColor,
                               QBrush, QPolygonF)
     PYQT_AVAILABLE = True
 except ImportError:
@@ -2560,14 +2562,14 @@ class OCRRoiSelector(QDialog):
         self.setWindowTitle("Select OCR Timestamp Region")
         self.setMinimumSize(750, 550)
         self.setStyleSheet("""
-            QDialog { background-color: #2b2b2b; color: #cccccc; }
-            QLabel { color: #cccccc; background-color: transparent; }
+            QDialog { background-color: #1c1d1f; color: #e9eaec; }
+            QLabel { color: #e9eaec; background-color: transparent; }
             QPushButton {
-                background-color: #0078d4; color: white; border: none;
+                background-color: #17a2e0; color: #06202e; border: none;
                 padding: 8px 16px; border-radius: 4px; font-weight: bold;
             }
-            QPushButton:hover { background-color: #106ebe; }
-            QPushButton:disabled { background-color: #3f3f3f; color: #888888; }
+            QPushButton:hover { background-color: #3cb4ea; }
+            QPushButton:disabled { background-color: #383b3f; color: #a2a7ad; }
         """)
         self._build_ui()
         self._load_frame(frame_idx=0)
@@ -2583,7 +2585,7 @@ class OCRRoiSelector(QDialog):
             "Draw a rectangle around the timestamp text in the video frame below.\n"
             "The OCR engine will read text from this region for every output video.")
         instr.setWordWrap(True)
-        instr.setStyleSheet("color: #999999; margin-bottom: 6px;")
+        instr.setStyleSheet("color: #a2a7ad; margin-bottom: 6px;")
         layout.addWidget(instr)
 
         # Frame display
@@ -2622,17 +2624,12 @@ class OCRRoiSelector(QDialog):
             "The separators (/ : - .) don't matter — the parser only\n"
             "uses the digit positions and group ordering.")
         self.fmt_combo.setFixedWidth(220)
-        self.fmt_combo.setStyleSheet(
-            "QComboBox { background-color: #3c3c3c; border: 1px solid #555; "
-            "color: #cccccc; padding: 3px 6px; }"
-            "QComboBox QAbstractItemView { background-color: #3c3c3c; "
-            "color: #cccccc; selection-background-color: #0078d4; }")
         fmt_row.addWidget(self.fmt_combo)
 
         fmt_row.addSpacing(20)
 
         text_color_label = QLabel("Text color:")
-        text_color_label.setStyleSheet("color: #cccccc;")
+        text_color_label.setStyleSheet("color: #e9eaec;")
         fmt_row.addWidget(text_color_label)
 
         self.text_color_combo = QComboBox()
@@ -2646,11 +2643,6 @@ class OCRRoiSelector(QDialog):
             "This tells the preprocessor how to produce a clean\n"
             "dark-text-on-white image for the OCR engine.")
         self.text_color_combo.setFixedWidth(140)
-        self.text_color_combo.setStyleSheet(
-            "QComboBox { background-color: #3c3c3c; border: 1px solid #555; "
-            "color: #cccccc; padding: 3px 6px; }"
-            "QComboBox QAbstractItemView { background-color: #3c3c3c; "
-            "color: #cccccc; selection-background-color: #0078d4; }")
         fmt_row.addWidget(self.text_color_combo)
 
         fmt_row.addStretch()
@@ -2665,7 +2657,7 @@ class OCRRoiSelector(QDialog):
         self.processed_img_label.setMinimumWidth(150)
         self.processed_img_label.setAlignment(Qt.AlignCenter)
         self.processed_img_label.setStyleSheet(
-            "border: 1px solid #555; background-color: #1e1e1e; padding: 2px;")
+            "border: 1px solid #4b4f55; background-color: #232527; padding: 2px;")
         self.processed_img_label.setToolTip(
             "This shows the preprocessed ROI image that is fed to the\n"
             "OCR engine. The image is binarised (black & white) with\n"
@@ -2675,7 +2667,7 @@ class OCRRoiSelector(QDialog):
 
         preview_text_col = QVBoxLayout()
         self.ocr_raw_label = QLabel("Raw OCR: —")
-        self.ocr_raw_label.setStyleSheet("color: #999999;")
+        self.ocr_raw_label.setStyleSheet("color: #a2a7ad;")
         preview_text_col.addWidget(self.ocr_raw_label)
 
         self.ocr_parsed_label = QLabel("Parsed: —")
@@ -2929,28 +2921,7 @@ class PerFolderNamingDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Output Filenames")
         self.setMinimumWidth(600)
-        self.setStyleSheet("""
-            QDialog { background-color: #1e1e2e; color: #e0e0e0; }
-            QLabel { color: #e0e0e0; }
-            QLineEdit {
-                background-color: #2a2a3e; color: #e0e0e0;
-                border: 1px solid #555; border-radius: 3px; padding: 4px;
-            }
-            QPushButton {
-                background-color: #3a3a5e; color: #e0e0e0;
-                border: 1px solid #555; border-radius: 3px; padding: 6px 16px;
-            }
-            QPushButton:hover { background-color: #4a4a7e; }
-            QRadioButton { color: #e0e0e0; spacing: 6px; }
-            QRadioButton::indicator {
-                width: 14px; height: 14px;
-                border: 2px solid #888; border-radius: 8px;
-                background-color: #2a2a3e;
-            }
-            QRadioButton::indicator:checked {
-                background-color: #66b3ff; border-color: #66b3ff;
-            }
-        """)
+        apply_dark_theme()
 
         layout = QVBoxLayout(self)
 
@@ -3066,138 +3037,8 @@ class VideoConcatenationGUI(QMainWindow):
         self.setMinimumSize(700, 600)
         
         # Set application style - Dark Mode
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-                min-height: 20px;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QLineEdit {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QSpinBox, QComboBox {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                selection-background-color: #0078d4;
-                border: 1px solid #3f3f3f;
-            }
-            QCheckBox {
-                color: #cccccc;
-                spacing: 8px;
-            }
-            QTextEdit {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                color: #cccccc;
-            }
-            QProgressBar {
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                text-align: center;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QProgressBar::chunk {
-                background-color: #0078d4;
-            }
-            QScrollArea {
-                border: none;
-                background-color: #2b2b2b;
-            }
-            QFrame {
-                background-color: #2b2b2b;
-                border-color: #3f3f3f;
-            }
-        """)
+        apply_dark_theme()
         
-        # Generate arrow PNGs at runtime for cross-platform QSpinBox/QComboBox
-        # arrows (CSS border-triangles don't render in Qt on Windows).
-        import tempfile
-        arrow_dir = tempfile.mkdtemp(prefix="fnt_concat_arrows_")
-        for name, points in [("up", [(0, 5), (4, 0), (8, 5)]),
-                              ("dn", [(0, 0), (4, 5), (8, 0)])]:
-            img = QImage(8, 6, QImage.Format_ARGB32)
-            img.fill(QColor(0, 0, 0, 0))
-            p = QPainter(img)
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setBrush(QBrush(QColor(255, 255, 255)))
-            p.setPen(Qt.NoPen)
-            poly = QPolygonF([QPointF(x, y) for x, y in points])
-            p.drawPolygon(poly)
-            p.end()
-            img.save(os.path.join(arrow_dir, f"{name}.png"))
-        _up = os.path.join(arrow_dir, "up.png").replace("\\", "/")
-        _dn = os.path.join(arrow_dir, "dn.png").replace("\\", "/")
-        self._arrow_style = (
-            "QSpinBox::up-button, QSpinBox::down-button {"
-            "  background-color: #3f3f3f; border: none; width: 16px;"
-            "}"
-            "QSpinBox::up-button:hover, QSpinBox::down-button:hover {"
-            "  background-color: #0078d4;"
-            "}"
-            f"QSpinBox::up-arrow {{ image: url({_up}); width: 8px; height: 6px; }}"
-            f"QSpinBox::down-arrow {{ image: url({_dn}); width: 8px; height: 6px; }}"
-            "QComboBox::drop-down {"
-            "  subcontrol-origin: padding; subcontrol-position: center right;"
-            "  width: 20px; border: none; background-color: #3f3f3f;"
-            "  border-top-right-radius: 3px; border-bottom-right-radius: 3px;"
-            "}"
-            "QComboBox::drop-down:hover { background-color: #0078d4; }"
-            f"QComboBox::down-arrow {{ image: url({_dn}); width: 8px; height: 6px; }}"
-        )
-        # Apply arrow style on top of the main stylesheet
-        self.setStyleSheet(self.styleSheet() + self._arrow_style)
-
         # Create central widget and main layout
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -3233,22 +3074,18 @@ class VideoConcatenationGUI(QMainWindow):
     def create_header(self, layout):
         """Create header section"""
         header_frame = QFrame()
-        header_frame.setFrameStyle(QFrame.Box | QFrame.Raised)
-        header_frame.setStyleSheet("background-color: #1e1e1e; padding: 15px; border: 1px solid #3f3f3f;")
         
         header_layout = QVBoxLayout()
         header_frame.setLayout(header_layout)
         
         title = QLabel(f"Video Concatenation Tool #{self.instance_id}")
         title.setAlignment(Qt.AlignCenter)
-        title.setFont(QFont("Arial", 18, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; background-color: transparent;")
+        title.setFont(heading_font(20))
         header_layout.addWidget(title)
         
         subtitle = QLabel("Join multiple video files together using FFmpeg concat")
         subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setFont(QFont("Arial", 10))
-        subtitle.setStyleSheet("color: #999999; font-style: italic; background-color: transparent;")
+        subtitle.setStyleSheet("color: #a2a7ad; background-color: transparent;")
         header_layout.addWidget(subtitle)
         
         layout.addWidget(header_frame)
@@ -3261,12 +3098,12 @@ class VideoConcatenationGUI(QMainWindow):
         # Instructions
         instructions = QLabel("Select directories containing video files to concatenate (.mp4, .avi, .mov, .mkv, etc.)\nVideos in each directory will be concatenated into a single output file.")
         instructions.setWordWrap(True)
-        instructions.setStyleSheet("color: #999999; margin-bottom: 10px;")
+        instructions.setStyleSheet("color: #a2a7ad; margin-bottom: 10px;")
         group_layout.addWidget(instructions)
         
         # Directory list display
         self.dir_list_label = QLabel("No directories selected")
-        self.dir_list_label.setStyleSheet("border: 1px solid #3f3f3f; padding: 10px; background-color: #1e1e1e; min-height: 60px; color: #cccccc;")
+        self.dir_list_label.setStyleSheet("border: 1px solid #383b3f; padding: 10px; background-color: #232527; min-height: 60px; color: #e9eaec;")
         self.dir_list_label.setWordWrap(True)
         group_layout.addWidget(self.dir_list_label)
         
@@ -3308,8 +3145,8 @@ class VideoConcatenationGUI(QMainWindow):
             "exists, a numbered suffix is added automatically.")
         basic_grid.addWidget(self.output_filename_edit, 0, 1)
 
-        info_label = QLabel("💡 Files saved in concatenated_output/ subfolder")
-        info_label.setStyleSheet("color: #999999; font-style: italic;")
+        info_label = QLabel("Files saved in concatenated_output/ subfolder")
+        info_label.setStyleSheet("color: #a2a7ad; font-style: italic;")
         basic_grid.addWidget(info_label, 0, 2)
 
         # Row 1: Sort order
@@ -3333,8 +3170,8 @@ class VideoConcatenationGUI(QMainWindow):
             "chunk numbering when chunking is enabled.")
         basic_grid.addWidget(self.sort_order_combo, 1, 1)
 
-        sort_info_label = QLabel("ℹ️ Choose ViewTron for DVR recordings")
-        sort_info_label.setStyleSheet("color: #999999; font-style: italic;")
+        sort_info_label = QLabel("Choose ViewTron for DVR recordings")
+        sort_info_label.setStyleSheet("color: #a2a7ad; font-style: italic;")
         basic_grid.addWidget(sort_info_label, 1, 2)
 
         basic_grid.setColumnStretch(1, 1)
@@ -3343,24 +3180,13 @@ class VideoConcatenationGUI(QMainWindow):
         # --- Advanced Options toggle button ---
         self.advanced_btn = QPushButton("Show Advanced Options ▼")
         self.advanced_btn.clicked.connect(self.toggle_advanced_options)
-        self.advanced_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #3f3f3f;
-                color: #cccccc;
-                text-align: left;
-                padding-left: 10px;
-            }
-            QPushButton:hover {
-                background-color: #4f4f4f;
-            }
-        """)
         group_layout.addWidget(self.advanced_btn)
 
         # --- Advanced options frame (initially hidden) ---
         self.advanced_frame = QFrame()
         self.advanced_frame.setVisible(False)
         self.advanced_frame.setStyleSheet(
-            "QFrame { border: 1px solid #3f3f3f; background-color: #1e1e1e; padding: 10px; }")
+            "QFrame { border: 1px solid #383b3f; background-color: #232527; padding: 10px; }")
         advanced_layout = QVBoxLayout()
         self.advanced_frame.setLayout(advanced_layout)
 
@@ -3510,7 +3336,7 @@ class VideoConcatenationGUI(QMainWindow):
         # Separator
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet("background-color: #3f3f3f; border: none; max-height: 1px;")
+        sep.setStyleSheet("background-color: #383b3f; border: none; max-height: 1px;")
         advanced_layout.addWidget(sep)
 
         # ---- Chunking section ----
@@ -3550,7 +3376,7 @@ class VideoConcatenationGUI(QMainWindow):
         chunk_info = QLabel(
             "ℹ️ Chunks are numbered sequentially "
             "(e.g. _part001, _part002, ...)")
-        chunk_info.setStyleSheet("color: #999999; font-style: italic;")
+        chunk_info.setStyleSheet("color: #a2a7ad; font-style: italic;")
         chunk_info.setWordWrap(True)
         chunk_grid.addWidget(chunk_info, 1, 0, 1, 2)
 
@@ -3560,7 +3386,7 @@ class VideoConcatenationGUI(QMainWindow):
         sep2 = QFrame()
         sep2.setFrameShape(QFrame.HLine)
         sep2.setStyleSheet(
-            "background-color: #3f3f3f; border: none; max-height: 1px;")
+            "background-color: #383b3f; border: none; max-height: 1px;")
         advanced_layout.addWidget(sep2)
 
         # ---- OCR section ----
@@ -3593,7 +3419,7 @@ class VideoConcatenationGUI(QMainWindow):
         ocr_settings_row = QHBoxLayout()
 
         ocr_engine_label = QLabel("OCR Engine:")
-        ocr_engine_label.setStyleSheet("color: #cccccc;")
+        ocr_engine_label.setStyleSheet("color: #e9eaec;")
         ocr_settings_row.addWidget(ocr_engine_label)
 
         self.ocr_engine_combo = QComboBox()
@@ -3615,7 +3441,7 @@ class VideoConcatenationGUI(QMainWindow):
         ocr_settings_row.addSpacing(12)
 
         self.ocr_decoder_label = QLabel("Speed:")
-        self.ocr_decoder_label.setStyleSheet("color: #cccccc;")
+        self.ocr_decoder_label.setStyleSheet("color: #e9eaec;")
         ocr_settings_row.addWidget(self.ocr_decoder_label)
 
         self.ocr_decoder_combo = QComboBox()
@@ -3638,7 +3464,7 @@ class VideoConcatenationGUI(QMainWindow):
         ocr_rate_row = QHBoxLayout()
 
         ocr_rate_label = QLabel("Sample interval (sec):")
-        ocr_rate_label.setStyleSheet("color: #cccccc;")
+        ocr_rate_label.setStyleSheet("color: #e9eaec;")
         ocr_rate_row.addWidget(ocr_rate_label)
 
         self.ocr_sample_interval_spin = QSpinBox()
@@ -3661,7 +3487,7 @@ class VideoConcatenationGUI(QMainWindow):
         ocr_rate_row.addWidget(self.ocr_sample_interval_spin)
 
         ocr_rate_info = QLabel("")
-        ocr_rate_info.setStyleSheet("color: #999999; font-style: italic;")
+        ocr_rate_info.setStyleSheet("color: #a2a7ad; font-style: italic;")
         self._ocr_rate_info_label = ocr_rate_info
 
         def _update_rate_info(val):
@@ -3682,7 +3508,7 @@ class VideoConcatenationGUI(QMainWindow):
         ocr_roi_row = QHBoxLayout()
 
         self.ocr_roi_label = QLabel("ROI: not set")
-        self.ocr_roi_label.setStyleSheet("color: #999999;")
+        self.ocr_roi_label.setStyleSheet("color: #a2a7ad;")
         ocr_roi_row.addWidget(self.ocr_roi_label, stretch=1)
 
         self.ocr_redraw_btn = QPushButton("Select ROI")
@@ -3690,8 +3516,6 @@ class VideoConcatenationGUI(QMainWindow):
             "Open the ROI selector to draw/redraw the OCR region.\n"
             "Configure OCR engine and speed settings above first.")
         self.ocr_redraw_btn.clicked.connect(self._open_roi_selector)
-        self.ocr_redraw_btn.setStyleSheet(
-            "background-color: #3f3f3f; color: #cccccc; padding: 4px 12px;")
         ocr_roi_row.addWidget(self.ocr_redraw_btn)
 
         ocr_inner_layout.addLayout(ocr_roi_row)
@@ -3893,6 +3717,7 @@ class VideoConcatenationGUI(QMainWindow):
         button_layout = QHBoxLayout()
         
         self.start_btn = QPushButton("Start Concatenation")
+        make_main(self.start_btn)
         self.start_btn.clicked.connect(self.start_concatenation)
         self.start_btn.setEnabled(False)
         button_layout.addWidget(self.start_btn)
@@ -3925,30 +3750,28 @@ class VideoConcatenationGUI(QMainWindow):
         
         # Status log
         status_label = QLabel("Status Log:")
-        status_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #cccccc;")
+        status_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #e9eaec;")
         group_layout.addWidget(status_label)
         
         self.status_log = QTextEdit()
         self.status_log.setMaximumHeight(100)
         self.status_log.setReadOnly(True)
-        self.status_log.setStyleSheet("background-color: #1e1e1e; border: 1px solid #3f3f3f; color: #cccccc;")
+        self.status_log.setStyleSheet("background-color: #232527; border: 1px solid #383b3f; color: #e9eaec;")
         group_layout.addWidget(self.status_log)
 
         self.copy_status_btn = QPushButton("Copy Status Log Output")
-        self.copy_status_btn.setStyleSheet(
-            "background-color: #3f3f3f; color: #cccccc; padding: 4px 12px; border: 1px solid #555555;")
         self.copy_status_btn.clicked.connect(self.copy_status_log)
         group_layout.addWidget(self.copy_status_btn)
 
         # FFmpeg output log
         ffmpeg_label = QLabel("FFmpeg Output:")
-        ffmpeg_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #cccccc;")
+        ffmpeg_label.setStyleSheet("font-weight: bold; margin-top: 10px; color: #e9eaec;")
         group_layout.addWidget(ffmpeg_label)
         
         self.ffmpeg_log = QTextEdit()
         self.ffmpeg_log.setMaximumHeight(150)
         self.ffmpeg_log.setReadOnly(True)
-        self.ffmpeg_log.setStyleSheet("background-color: #1e1e1e; border: 1px solid #3f3f3f; color: #cccccc; font-family: 'Courier New', monospace; font-size: 9px;")
+        self.ffmpeg_log.setStyleSheet("background-color: #232527; border: 1px solid #383b3f; color: #e9eaec; font-family: 'Courier New', monospace; font-size: 9px;")
         group_layout.addWidget(self.ffmpeg_log)
         
         group.setLayout(group_layout)

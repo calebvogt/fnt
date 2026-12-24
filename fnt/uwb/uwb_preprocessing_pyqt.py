@@ -44,6 +44,8 @@ from PyQt5.QtCore import (Qt, QThread, pyqtSignal, QTimer, QDateTime,
 from PyQt5.QtGui import (QTextCursor, QImage, QPixmap, QColor,
                          QCursor)
 
+from fnt.theme import apply_dark_theme, make_main, make_small
+
 from fnt.uwb.uwb_preview_canvas import (
     UWBPreview2D, UWBPreview3D, PreviewArena, fit_arena_to_data,
     BUILTIN_ARENAS, HAVE_GL as PREVIEW_HAVE_GL, GL_ERROR as PREVIEW_GL_ERROR,
@@ -1670,7 +1672,7 @@ class AnimationClipDialog(QDialog):
         self.view = QLabel()
         self.view.setAlignment(Qt.AlignCenter)
         self.view.setMinimumSize(480, 384)
-        self.view.setStyleSheet("background:#1e1e1e;")
+        self.view.setStyleSheet("background:#232527;")
         layout.addWidget(self.view, 1)
 
         if not self.frames:
@@ -1687,6 +1689,7 @@ class AnimationClipDialog(QDialog):
             row = QHBoxLayout()
             self.btn_play = QPushButton("Pause")
             self.btn_play.setFixedWidth(80)
+            make_small(self.btn_play)
             self.btn_play.clicked.connect(self._toggle)
             row.addWidget(self.btn_play)
             self.chk_loop = QCheckBox("Loop")
@@ -1826,9 +1829,7 @@ class InheritSettingsDialog(QDialog):
         buttons.addWidget(btn_skip)
         btn_apply = QPushButton("Apply Settings")
         btn_apply.setDefault(True)
-        btn_apply.setStyleSheet(
-            "QPushButton { background-color: #2ea043; color: white; "
-            "padding: 6px 14px; font-weight: bold; }")
+        make_main(btn_apply)
         btn_apply.clicked.connect(self.accept)
         buttons.addWidget(btn_apply)
         layout.addLayout(buttons)
@@ -2006,10 +2007,10 @@ class ExportConflictDialog(QDialog):
         tree.setIndentation(20)
         tree.setStyleSheet("""
             QTreeWidget {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
+                background-color: #232527;
+                border: 1px solid #383b3f;
                 border-radius: 4px;
-                color: #cccccc;
+                color: #e9eaec;
                 font-size: 11px;
             }
             QTreeWidget::item {
@@ -5120,123 +5121,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self.setGeometry(50, 50, 1500, 950)
         
         # Set dark theme style
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-                font-family: Arial;
-            }
-            /* Tooltips need their own rule: otherwise they inherit whatever
-               colours the hovered widget carries (a button styled
-               'color: white' rendered white text on a pale tooltip, and the
-               inherited padding/min-width squashed the box). Matches the
-               tooltip styling used by FNT's other tools. */
-            QToolTip {
-                background-color: #1e1e1e;
-                color: #dddddd;
-                border: 1px solid #0078d4;
-                border-radius: 3px;
-                padding: 4px 6px;
-                font-weight: normal;
-                font-size: 11px;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            /* Trimmed from 8px/16px padding and a 100px floor, which made
-               every button a 33px slab - heavy against the spinboxes and
-               checkboxes it sits between, and the floor kept even one-word
-               buttons full width. */
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 5px 12px;
-                border-radius: 4px;
-                font-weight: bold;
-                min-width: 84px;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #666666;
-            }
-            QGroupBox {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                border-radius: 6px;
-                margin-top: 12px;
-                padding-top: 12px;
-                font-weight: bold;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 4px 8px;
-                background-color: #2b2b2b;
-                color: #0078d4;
-            }
-            QCheckBox {
-                color: #cccccc;
-                spacing: 8px;
-            }
-            QComboBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                padding: 4px 8px;
-                min-width: 100px;
-            }
-            QScrollArea {
-                border: none;
-            }
-            QScrollBar:vertical {
-                background-color: #2b2b2b;
-                width: 12px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #0078d4;
-                border-radius: 4px;
-                min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background-color: #106ebe;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                height: 0px;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background: none;
-            }
-            QScrollBar:horizontal {
-                background-color: #2b2b2b;
-                height: 12px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:horizontal {
-                background-color: #0078d4;
-                border-radius: 4px;
-                min-width: 20px;
-            }
-            QScrollBar::handle:horizontal:hover {
-                background-color: #106ebe;
-            }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-                width: 0px;
-            }
-            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
-                background: none;
-            }
-        """)
+        apply_dark_theme()
 
         # Settings column on the left, live preview on the right — the same
         # left-controls / right-display layout as the other FNT tools. The
@@ -5344,7 +5229,7 @@ class UWBQuickVisualizationWindow(QWidget):
         db_layout.addLayout(open_row)
 
         self.lbl_db = QLabel("No database selected")
-        self.lbl_db.setStyleSheet("color: #666666; font-style: italic;")
+        self.lbl_db.setStyleSheet("color: #6d7278; font-style: italic;")
         self.lbl_db.setWordWrap(True)
         db_layout.addWidget(self.lbl_db)
 
@@ -5423,7 +5308,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self.tag_checkboxes = {}
 
         self.lbl_no_tags = QLabel("Load a database to see available tags")
-        self.lbl_no_tags.setStyleSheet("color: #666666; font-style: italic;")
+        self.lbl_no_tags.setStyleSheet("color: #6d7278; font-style: italic;")
         self.tag_layout.addWidget(self.lbl_no_tags)
 
         self.tag_group.setLayout(self.tag_layout)
@@ -6177,7 +6062,7 @@ class UWBQuickVisualizationWindow(QWidget):
         inctag_layout = QHBoxLayout()
         inctag_layout.addWidget(QLabel("Include tags:"))
         self.lbl_anim_tags = QLabel("All configured tags")
-        self.lbl_anim_tags.setStyleSheet("color:#aaaaaa; font-style:italic;")
+        self.lbl_anim_tags.setStyleSheet("color:#a2a7ad; font-style:italic;")
         inctag_layout.addWidget(self.lbl_anim_tags, 1)
         self.btn_anim_tags = QPushButton("Select…")
         # This label needs more room than the pane's shared floor allows, and
@@ -6339,7 +6224,7 @@ class UWBQuickVisualizationWindow(QWidget):
         animation_options_layout.addLayout(quality_layout)
 
         self.lbl_estimated_frames = QLabel("Estimated frames: -- (load data first)")
-        self.lbl_estimated_frames.setStyleSheet("color: #888; font-size: 10pt; font-style: italic;")
+        self.lbl_estimated_frames.setStyleSheet("color: #a2a7ad; font-size: 10pt; font-style: italic;")
         animation_options_layout.addWidget(self.lbl_estimated_frames)
 
         self.combo_animation_speed.currentTextChanged.connect(self.update_frame_estimate)
@@ -6380,7 +6265,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self.btn_preview_clip.clicked.connect(self.preview_animation_clip)
         clip_row.addWidget(self.btn_preview_clip)
         lbl_clip = QLabel(f"{self.ANIM_CLIP_SECONDS}s from the playhead")
-        lbl_clip.setStyleSheet("color: #888; font-size: 9pt; font-style: italic;")
+        lbl_clip.setStyleSheet("color: #a2a7ad; font-size: 9pt; font-style: italic;")
         clip_row.addWidget(lbl_clip)
         clip_row.addStretch(1)
         animation_options_layout.addLayout(clip_row)
@@ -6472,13 +6357,13 @@ class UWBQuickVisualizationWindow(QWidget):
         self.progress_bar.setTextVisible(True)
         self.progress_bar.setStyleSheet("""
             QProgressBar {
-                border: 1px solid #555555;
+                border: 1px solid #4b4f55;
                 border-radius: 3px;
                 text-align: center;
-                background-color: #1e1e1e;
+                background-color: #232527;
             }
             QProgressBar::chunk {
-                background-color: #0078d4;
+                background-color: #17a2e0;
             }
         """)
         progress_layout.addWidget(self.progress_bar)
@@ -6534,17 +6419,12 @@ class UWBQuickVisualizationWindow(QWidget):
             "several, then export them here.")
         self.btn_run_batch.clicked.connect(self.run_batch)
         self.btn_run_batch.setEnabled(False)
-        self.btn_run_batch.setStyleSheet(
-            "QPushButton { padding: 5px 10px; font-size: 11px; font-weight: bold; "
-            "background-color: #2ea043; color: white; }")
+        make_main(self.btn_run_batch)
         batch_btns_row2.addWidget(self.btn_run_batch)
         self.btn_stop_batch = QPushButton("Stop Batch")
         self.btn_stop_batch.setToolTip("Stop after tearing down the current trial")
         self.btn_stop_batch.clicked.connect(self.stop_batch)
         self.btn_stop_batch.setVisible(False)
-        self.btn_stop_batch.setStyleSheet(
-            "QPushButton { padding: 5px 10px; font-size: 11px; font-weight: bold; "
-            "background-color: #d41100; color: white; }")
         batch_btns_row2.addWidget(self.btn_stop_batch)
         batch_layout.addLayout(batch_btns_row2)
         retry_row = QHBoxLayout()
@@ -6606,7 +6486,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self.batch_progress_bar.setFixedHeight(16)
         _bp.addWidget(self.batch_progress_bar)
         self.lbl_batch_eta = QLabel("")
-        self.lbl_batch_eta.setStyleSheet("color: #888888; font-size: 9px;")
+        self.lbl_batch_eta.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_batch_eta.setWordWrap(True)
         _bp.addWidget(self.lbl_batch_eta)
         self.batch_progress_widget.setLayout(_bp)
@@ -6623,9 +6503,9 @@ class UWBQuickVisualizationWindow(QWidget):
         self.txt_messages.setMaximumHeight(150)
         self.txt_messages.setStyleSheet("""
             QTextEdit {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #555555;
+                background-color: #232527;
+                color: #e9eaec;
+                border: 1px solid #4b4f55;
                 padding: 5px;
                 font-family: Consolas, monospace;
                 font-size: 9px;
@@ -6641,7 +6521,7 @@ class UWBQuickVisualizationWindow(QWidget):
 
         self.lbl_status = QLabel("")
         self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet("color: #666666; font-style: italic; font-size: 10px;")
+        self.lbl_status.setStyleSheet("color: #6d7278; font-style: italic; font-size: 10px;")
         self.lbl_status.setVisible(False)
         layout.addWidget(self.lbl_status)
 
@@ -6688,13 +6568,13 @@ class UWBQuickVisualizationWindow(QWidget):
         # Time, weather and light sit ABOVE the arena, where the exported
         # video puts them.
         self.lbl_preview_time = QLabel("--")
-        self.lbl_preview_time.setStyleSheet("color: #cccccc; font-family: Consolas, monospace; font-size: 10px;")
+        self.lbl_preview_time.setStyleSheet("color: #e9eaec; font-family: Consolas, monospace; font-size: 10px;")
         self.lbl_preview_time.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.lbl_preview_time)
 
         self.lbl_preview_weather = QLabel("")
         self.lbl_preview_weather.setStyleSheet(
-            "color: #cccccc; font-family: Consolas, monospace; font-size: 10px;")
+            "color: #e9eaec; font-family: Consolas, monospace; font-size: 10px;")
         self.lbl_preview_weather.setAlignment(Qt.AlignCenter)
         self.lbl_preview_weather.setWordWrap(True)
         self.lbl_preview_weather.setTextFormat(Qt.RichText)
@@ -6702,7 +6582,7 @@ class UWBQuickVisualizationWindow(QWidget):
         layout.addWidget(self.lbl_preview_weather)
         self.lbl_preview_light = QLabel("")
         self.lbl_preview_light.setStyleSheet(
-            "color: #cccccc; font-family: Consolas, monospace; font-size: 10px;")
+            "color: #e9eaec; font-family: Consolas, monospace; font-size: 10px;")
         self.lbl_preview_light.setAlignment(Qt.AlignCenter)
         self.lbl_preview_light.setWordWrap(True)
         self.lbl_preview_light.setVisible(False)
@@ -6752,6 +6632,7 @@ class UWBQuickVisualizationWindow(QWidget):
         transport.setContentsMargins(0, 0, 0, 0)
         self.btn_preview_play = QPushButton("\u25b6 Play")
         self.btn_preview_play.setFixedWidth(84)
+        make_small(self.btn_preview_play)
         self.btn_preview_play.setToolTip(
             "Play the preview forward from the playhead. Space also "
             "toggles it.\n"
@@ -6804,6 +6685,7 @@ class UWBQuickVisualizationWindow(QWidget):
         # of finding it.
         self.btn_copy_view = QPushButton(self._COPY_VIEW_LABEL)
         self.btn_copy_view.setFixedWidth(96)
+        make_small(self.btn_copy_view)
         self.btn_copy_view.setToolTip(
             "Copy the preview exactly as it stands — current frame, zoom, "
             "trails, labels and behaviour overlays — to the clipboard as a "
@@ -7748,7 +7630,7 @@ class UWBQuickVisualizationWindow(QWidget):
         v.addLayout(bg_buttons_layout)
 
         self.lbl_background_status = QLabel("No background image loaded")
-        self.lbl_background_status.setStyleSheet("color: #666666; font-style: italic; font-size: 9px;")
+        self.lbl_background_status.setStyleSheet("color: #6d7278; font-style: italic; font-size: 9px;")
         self.lbl_background_status.setWordWrap(True)
         v.addWidget(self.lbl_background_status)
 
@@ -8531,8 +8413,8 @@ class UWBQuickVisualizationWindow(QWidget):
         self.lbl_step_stats.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.lbl_step_stats.setFixedHeight(122)
         self.lbl_step_stats.setStyleSheet(
-            "QPlainTextEdit { color: #9fb3c8; background-color: #232323; "
-            "border: 1px solid #3f3f3f; border-radius: 4px; "
+            "QPlainTextEdit { color: #9fb3c8; background-color: #232527; "
+            "border: 1px solid #383b3f; border-radius: 4px; "
             "font-family: Consolas, 'DejaVu Sans Mono', monospace; "
             "font-size: 9px; }")
         self.lbl_step_stats.setToolTip(
@@ -8869,12 +8751,12 @@ class UWBQuickVisualizationWindow(QWidget):
         v.addWidget(self._preview_stream_holder)
 
         self.lbl_preview_status = QLabel("Load a database and select tags to preview")
-        self.lbl_preview_status.setStyleSheet("color: #888888; font-style: italic; font-size: 9px;")
+        self.lbl_preview_status.setStyleSheet("color: #a2a7ad; font-style: italic; font-size: 9px;")
         self.lbl_preview_status.setWordWrap(True)
         v.addWidget(self.lbl_preview_status)
 
         self.lbl_cache_status = QLabel("")
-        self.lbl_cache_status.setStyleSheet("color: #666666; font-size: 9px;")
+        self.lbl_cache_status.setStyleSheet("color: #6d7278; font-size: 9px;")
         v.addWidget(self.lbl_cache_status)
 
         # The fast index builds/adopts automatically when the preview loads
@@ -10845,7 +10727,7 @@ class UWBQuickVisualizationWindow(QWidget):
         width = (roi or {}).get("linewidth", self.spin_roi_width.value())
         self.btn_roi_color.setStyleSheet(
             f"QPushButton {{ background-color: {colour}; border: 1px solid "
-            f"#888888; border-radius: 3px; min-width: 0px; }}")
+            f"#a2a7ad; border-radius: 3px; min-width: 0px; }}")
         self.spin_roi_width.blockSignals(True)
         self.spin_roi_width.setValue(float(width))
         self.spin_roi_width.blockSignals(False)
@@ -13690,7 +13572,7 @@ class UWBQuickVisualizationWindow(QWidget):
         self.bg_offset_y = 0.0
         self._recompute_xml_map_extent()
         self.lbl_background_status.setText("No background image loaded")
-        self.lbl_background_status.setStyleSheet("color: #666666; font-style: italic; font-size: 9px;")
+        self.lbl_background_status.setStyleSheet("color: #6d7278; font-style: italic; font-size: 9px;")
         self.btn_remove_background.setEnabled(False)
         self._sync_bg_transform_controls()
         self.log_message("Background image removed")
@@ -13832,7 +13714,7 @@ class UWBQuickVisualizationWindow(QWidget):
             
             # Info label
             info_label = QLabel(f"Showing first 100 rows of {len(df)} columns")
-            info_label.setStyleSheet("color: #cccccc; font-weight: bold; padding: 10px;")
+            info_label.setStyleSheet("color: #e9eaec; font-weight: bold; padding: 10px;")
             layout.addWidget(info_label)
             
             # Create table widget
@@ -13850,22 +13732,6 @@ class UWBQuickVisualizationWindow(QWidget):
             # Auto-resize columns
             table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
             
-            # Style table
-            table.setStyleSheet("""
-                QTableWidget {
-                    background-color: #1e1e1e;
-                    color: #cccccc;
-                    gridline-color: #3f3f3f;
-                    border: 1px solid #3f3f3f;
-                }
-                QHeaderView::section {
-                    background-color: #2b2b2b;
-                    color: #0078d4;
-                    font-weight: bold;
-                    padding: 4px;
-                    border: 1px solid #3f3f3f;
-                }
-            """)
             
             layout.addWidget(table)
             

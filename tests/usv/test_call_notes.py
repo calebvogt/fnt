@@ -82,6 +82,9 @@ def _win(tmp_path, project=None):
         def _active_review_wav_path(self):
             return "rec.wav"
 
+        def _file_ready(self):
+            return True
+
         def _example_store_paths(self, wav=None):
             return [self.store]
 

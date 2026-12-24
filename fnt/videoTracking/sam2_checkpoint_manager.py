@@ -27,6 +27,8 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import QThread, pyqtSignal
 
+from fnt.theme import make_small
+
 
 # SAM 2.1 model checkpoints
 SAM2_CHECKPOINTS = {
@@ -342,11 +344,12 @@ class SAM2CheckpointDialog(QDialog):
         browse_row.addWidget(self.radio_custom)
 
         self.lbl_custom_path = QLabel("(not set)")
-        self.lbl_custom_path.setStyleSheet("color: #999999;")
+        self.lbl_custom_path.setStyleSheet("color: #a2a7ad;")
         browse_row.addWidget(self.lbl_custom_path, 1)
 
         self.btn_browse = QPushButton("Browse...")
         self.btn_browse.setMaximumWidth(100)
+        make_small(self.btn_browse)
         self.btn_browse.clicked.connect(self._browse_custom)
         browse_row.addWidget(self.btn_browse)
         loc_layout.addLayout(browse_row)
@@ -361,7 +364,7 @@ class SAM2CheckpointDialog(QDialog):
             self.lbl_existing.setStyleSheet("color: #4CAF50;")
         else:
             self.lbl_existing = QLabel("No existing checkpoints found")
-            self.lbl_existing.setStyleSheet("color: #999999;")
+            self.lbl_existing.setStyleSheet("color: #a2a7ad;")
         layout.addWidget(self.lbl_existing)
 
         # Progress
@@ -398,7 +401,7 @@ class SAM2CheckpointDialog(QDialog):
         if d:
             self._custom_dir = Path(d)
             self.lbl_custom_path.setText(d)
-            self.lbl_custom_path.setStyleSheet("color: #cccccc;")
+            self.lbl_custom_path.setStyleSheet("color: #e9eaec;")
             self.radio_custom.setChecked(True)
 
             new_existing = _find_existing_checkpoints(self._custom_dir)

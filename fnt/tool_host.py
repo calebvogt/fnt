@@ -307,6 +307,9 @@ def main(argv=None):
     if icon:
         app.setWindowIcon(QIcon(icon))
 
+    from fnt.theme import apply_dark_theme
+    apply_dark_theme(app)
+
     try:
         window = load_window(args.module, args.attr)
     except BaseException as e:

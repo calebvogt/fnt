@@ -17,7 +17,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QColorDialog, QComboBox,
                              QPushButton, QTableWidget, QTableWidgetItem,
                              QTabWidget, QVBoxLayout, QWidget)
 
-from fnt.theme import BLUE_BUTTON_STYLE
+from fnt.theme import make_main
 from fnt.videoProcessing.ethogram import (
     MODIFIER_TYPES, MULTIPLE, NUMERIC, POINT, SINGLE, STATE, TEXT,
     BehaviorDefinition, ModifierSet, ModifierValue, Subject,
@@ -46,7 +46,7 @@ class ModifierSetDialog(QDialog):
             "e.g. 'Partner' or 'Body region'. A behavior can have several, and "
             "they are answered independently.")
         blurb.setWordWrap(True)
-        blurb.setStyleSheet("color:#bbbbbb;")
+        blurb.setStyleSheet("color:#a2a7ad;")
         layout.addWidget(blurb)
 
         layout.addWidget(QLabel("Set name:"))
@@ -97,7 +97,7 @@ class ModifierSetDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Ok).setStyleSheet(BLUE_BUTTON_STYLE)
+        make_main(buttons.button(QDialogButtonBox.Ok))
         layout.addWidget(buttons)
 
         if modifier_set:
@@ -202,7 +202,7 @@ class BehaviorEditDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Ok).setStyleSheet(BLUE_BUTTON_STYLE)
+        make_main(buttons.button(QDialogButtonBox.Ok))
         layout.addWidget(buttons)
 
         if behavior:
@@ -280,7 +280,7 @@ class BehaviorEditDialog(QDialog):
             "and 'Body region' stay distinct rather than merging into one "
             "string.")
         blurb.setWordWrap(True)
-        blurb.setStyleSheet("color:#bbbbbb;")
+        blurb.setStyleSheet("color:#a2a7ad;")
         v.addWidget(blurb)
 
         self.list_sets = QListWidget()
@@ -309,7 +309,7 @@ class BehaviorEditDialog(QDialog):
             "Exclusion is mutual, so it only needs stating once. This is what "
             "keeps mutually exclusive states from being left open by mistake.")
         blurb.setWordWrap(True)
-        blurb.setStyleSheet("color:#bbbbbb;")
+        blurb.setStyleSheet("color:#a2a7ad;")
         v.addWidget(blurb)
 
         self.list_exclusions = QListWidget()
@@ -374,7 +374,7 @@ class BehaviorEditDialog(QDialog):
 
     def _update_color_preview(self):
         self.lbl_color.setStyleSheet(
-            f"background-color:{self._color}; border:1px solid #555;")
+            f"background-color:{self._color}; border:1px solid #4b4f55;")
 
     # -- load / save -------------------------------------------------------
 
@@ -457,7 +457,7 @@ class SubjectEditDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Ok).setStyleSheet(BLUE_BUTTON_STYLE)
+        make_main(buttons.button(QDialogButtonBox.Ok))
         v.addWidget(buttons)
 
         if subject:
@@ -523,7 +523,7 @@ class ModifierPromptDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Ok).setStyleSheet(BLUE_BUTTON_STYLE)
+        make_main(buttons.button(QDialogButtonBox.Ok))
         v.addWidget(buttons)
 
     def keyPressEvent(self, event):

@@ -162,6 +162,8 @@ def _join_mad_threads_at_exit():
 
 
 import atexit  # noqa: E402
+
+from fnt.theme import ACCEPTED, REJECTED, TO_REVIEW, make_main, make_small
 atexit.register(_join_mad_threads_at_exit)
 
 
@@ -659,27 +661,23 @@ EXAMPLE_CONTEXT_FRAMES = 128
 # never produces, and every outline is stroked over a ``halo`` under-pen so it
 # stays legible across the map's full dark→bright range.
 #
-# Two rules keep the scheme readable as you switch maps:
-#   • ``rejected`` stays red wherever the map allows it — it's an audit trail,
-#     so stable semantics matter more than maximum pop.
-#   • ``confirmed`` always gets the map's single most contrasting hue; it's
-#     the state you scan for.
-# Overlay colours are SEMANTIC, not colormap-derived: green = confirmed,
-# yellow = pending, red = rejected, white = selected. A colour that changes
-# meaning when you switch Color Map costs more than it buys -- you stop being
-# able to read a screenshot without checking which map produced it. Contrast is
-# handled instead by the dark halo every mask and label is stroked with (see
-# _stroke_polys / _draw_haloed_text), which keeps mid-map hues legible even
-# where they sit close to the spectrogram underneath.
+# Overlay colours are SEMANTIC, not colormap-derived: blue = accepted, yellow =
+# still to review, dashed grey = rejected, white and thicker = selected. No two
+# of them differ by red against green alone, so a colour-blind reader can tell
+# them apart. A colour that changes meaning when you switch Color Map costs more
+# than it buys -- you stop being able to read a screenshot without checking
+# which map produced it. Contrast is handled instead by the dark halo every
+# mask and label is stroked with (see _stroke_polys / _draw_haloed_text), which
+# keeps mid-map hues legible even where they sit close to the spectrogram.
 _SEMANTIC_PALETTE = {
-    'confirmed': (55, 230, 95),
+    'confirmed': (86, 180, 233),
     'pending':   (255, 215, 40),
     'drawing':   (255, 120, 240),
-    'rejected':  (255, 60, 60),
+    'rejected':  (201, 206, 211),
     'selected':  (255, 255, 255),
     'edit':      (90, 170, 255),
     'prob':      (255, 215, 40),
-    'harmonic':  (120, 205, 255),
+    'harmonic':  (205, 165, 255),
     'halo':      (0, 0, 0),
     # Training-window shading: a faint lift of the spectrogram, not a hue --
     # it marks a region, and must not read as a fifth review state.
@@ -790,14 +788,14 @@ def apply_app_settings(settings, main=None):
 
 # yellow disappear. Same six meanings, darkened, with the halo flipped white.
 _SEMANTIC_PALETTE_LIGHT = {
-    'confirmed': (0, 140, 45),
+    'confirmed': (0, 95, 180),
     'pending':   (185, 125, 0),
     'drawing':   (200, 0, 190),
-    'rejected':  (200, 0, 0),
+    'rejected':  (95, 100, 108),
     'selected':  (0, 0, 0),
     'edit':      (0, 110, 190),
     'prob':      (185, 125, 0),
-    'harmonic':  (0, 90, 170),
+    'harmonic':  (110, 60, 170),
     'halo':      (255, 255, 255),
     'train_window': (0, 0, 0),
     'ridge':     (190, 70, 0),
@@ -2326,7 +2324,9 @@ class MADSpectrogramWidget(SpectrogramWidget):
         for col, w in ((halo, width + 2), (color, width)):
             pen = QPen(QColor(*col))
             pen.setWidth(w)
-            pen.setStyle(style)
+            # Dashes keep a solid halo, so the gaps read as gaps.
+            pen.setStyle(Qt.SolidLine if style == Qt.DashLine and col is halo
+                         else style)
             painter.setPen(pen)
             for poly in polys:
                 painter.drawPolygon(poly)
@@ -2651,7 +2651,9 @@ class MADSpectrogramWidget(SpectrogramWidget):
                             ))
                         polys.append(poly)
                     self._stroke_polys(painter, polys, outline_color,
-                                       MASK_OUTLINE_W, pal['halo'])
+                                       MASK_OUTLINE_W, pal['halo'],
+                                       Qt.DashLine if is_rej and not is_sel
+                                       else Qt.SolidLine)
                 # Class label centered horizontally over the mask, just above
                 # it. Bold because it sits on noisy spectrogram texture at
                 # 8 pt — the halo keeps it legible, weight keeps it readable.
@@ -3542,7 +3544,7 @@ class MADRunProgressDialog(QDialog):
         except Exception:
             from PyQt5.QtWidgets import QLabel as _QL
             msg = _QL("matplotlib not installed — live plot disabled.")
-            msg.setStyleSheet("color: #888888; font-size: 10px;")
+            msg.setStyleSheet("color: #a2a7ad; font-size: 10px;")
             parent_layout.addWidget(msg)
             return
 
@@ -3754,12 +3756,12 @@ class MADRunPanel(QWidget):
             )
         except Exception:
             msg = QLabel("matplotlib not installed — live plot disabled.")
-            msg.setStyleSheet("color: #888888; font-size: 10px;")
+            msg.setStyleSheet("color: #a2a7ad; font-size: 10px;")
             parent_layout.addWidget(msg)
             return
         # Dark theme matching Mask Tracker's training graph.
         self._figure = Figure(tight_layout=True)
-        self._figure.patch.set_facecolor("#1e1e1e")
+        self._figure.patch.set_facecolor("#232527")
         self._canvas = FigureCanvas(self._figure)
         self._canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self._canvas.setToolTip(_GRAPH_TOOLTIP)
@@ -3769,7 +3771,7 @@ class MADRunPanel(QWidget):
         (self._line_batch,) = self._ax.plot(
             [], [], color='#5a8dee', linewidth=0.9, alpha=0.55, label='batch')
         (self._line_train,) = self._ax.plot(
-            [], [], color='#2979ff', marker='o', markersize=3,
+            [], [], color='#17a2e0', marker='o', markersize=3,
             linewidth=1.8, label='train')
         (self._line_val,) = self._ax.plot(
             [], [], color='#ff9800', marker='s', markersize=3,
@@ -3784,7 +3786,7 @@ class MADRunPanel(QWidget):
         self._ax2.set_ylabel("Dice (pooled)", color="#4caf50", fontsize=9)
         self._ax2.tick_params(axis='y', colors="#4caf50", labelsize=8)
         for sp in self._ax2.spines.values():
-            sp.set_color("#3f3f3f")
+            sp.set_color("#383b3f")
         (self._line_dice,) = self._ax2.plot(
             [], [], color='#4caf50', marker='^', markersize=3,
             linewidth=1.6, label='dice')
@@ -3794,19 +3796,19 @@ class MADRunPanel(QWidget):
         self._canvas.draw_idle()
 
     def _style_axes(self):
-        self._ax.set_facecolor("#1e1e1e")
-        self._ax.set_title("Segmentation Training", color="#cccccc", fontsize=10)
-        self._ax.set_xlabel("Batch", color="#cccccc", fontsize=9)
-        self._ax.set_ylabel("Loss (log)", color="#cccccc", fontsize=9)
+        self._ax.set_facecolor("#232527")
+        self._ax.set_title("Segmentation Training", color="#e9eaec", fontsize=10)
+        self._ax.set_xlabel("Batch", color="#e9eaec", fontsize=9)
+        self._ax.set_ylabel("Loss (log)", color="#e9eaec", fontsize=9)
         self._ax.set_yscale("log")
-        self._ax.tick_params(colors="#999999", labelsize=7)
+        self._ax.tick_params(colors="#a2a7ad", labelsize=7)
         for spine in self._ax.spines.values():
-            spine.set_color("#555555")
-        self._ax.grid(alpha=0.18, color="#888888")
+            spine.set_color("#4b4f55")
+        self._ax.grid(alpha=0.18, color="#a2a7ad")
 
     def _style_legend(self):
-        self._ax.legend(loc='upper right', fontsize=7, facecolor="#2b2b2b",
-                        edgecolor="#555555", labelcolor="#cccccc", framealpha=0.9)
+        self._ax.legend(loc='upper right', fontsize=7, facecolor="#1c1d1f",
+                        edgecolor="#4b4f55", labelcolor="#e9eaec", framealpha=0.9)
 
     # --- run lifecycle -------------------------------------------------
     def reset_idle(self, message: str = "Idle."):
@@ -4148,7 +4150,7 @@ class MADGalleryDialog(QDialog):
             "<b>Apply</b>. Sorted by confidence so the model's weakest guesses "
             "come last.")
         head.setWordWrap(True)
-        head.setStyleSheet("color: #bbbbbb; font-size: 10px;")
+        head.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         v.addWidget(head)
 
         bar = QHBoxLayout()
@@ -4171,7 +4173,7 @@ class MADGalleryDialog(QDialog):
 
         row = QHBoxLayout()
         self.lbl_marks = QLabel("Nothing marked")
-        self.lbl_marks.setStyleSheet("font-size: 10px; color: #bbbbbb;")
+        self.lbl_marks.setStyleSheet("font-size: 10px; color: #a2a7ad;")
         row.addWidget(self.lbl_marks, 1)
         btn_all_acc = QPushButton("Mark page Accept")
         btn_all_acc.clicked.connect(lambda: self._mark_page('accept'))
@@ -4183,8 +4185,7 @@ class MADGalleryDialog(QDialog):
         btn_clear.clicked.connect(self._clear_marks)
         row.addWidget(btn_clear)
         self.btn_apply = QPushButton("Apply")
-        self.btn_apply.setStyleSheet(
-            MADMainWindow._review_btn_qss("#2d6cdf", "#3b7ae8"))
+        make_main(self.btn_apply)
         self.btn_apply.clicked.connect(self._apply)
         row.addWidget(self.btn_apply)
         bb = QDialogButtonBox(QDialogButtonBox.Close)
@@ -4283,10 +4284,10 @@ class MADGalleryDialog(QDialog):
 
     @staticmethod
     def _tile_qss(mark: Optional[str]) -> str:
-        border = {'accept': "#3fbf5f", 'reject': "#d64545"}.get(mark, "#4a4a4a")
+        border = {'accept': "#3fbf5f", 'reject': "#d64545"}.get(mark, "#4b4f55")
         width = 3 if mark else 1
         return (f"QPushButton {{ border: {width}px solid {border}; "
-                f"border-radius: 4px; background: #232323; color: #cccccc; "
+                f"border-radius: 4px; background: #232527; color: #e9eaec; "
                 f"font-size: 9px; text-align: bottom; padding-bottom: 2px; }}")
 
     # -- marking -------------------------------------------------------
@@ -4418,7 +4419,7 @@ class MADEvalDialog(QDialog):
             "<i>Use recordings you have labeled but that the model has not been "
             "trained on; otherwise the numbers flatter the model.</i>")
         blurb.setWordWrap(True)
-        blurb.setStyleSheet("color: #bbbbbb; font-size: 10px;")
+        blurb.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         v.addWidget(blurb)
 
         opts = QHBoxLayout()
@@ -4479,7 +4480,7 @@ class MADEvalDialog(QDialog):
         v.addWidget(self.progress)
 
         self.lbl_status = QLabel("")
-        self.lbl_status.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_status.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_status.setWordWrap(True)
         v.addWidget(self.lbl_status)
 
@@ -4643,7 +4644,7 @@ class MADEvalDialog(QDialog):
         cover = ""
         if res.scope == 'reviewed' and res.total_s > 0:
             pct = 100.0 * res.scored_s / res.total_s
-            cover = (f"<br><span style='color:#999999;'>Scored "
+            cover = (f"<br><span style='color:#a2a7ad;'>Scored "
                      f"{res.scored_s:.0f}s of {res.total_s:.0f}s "
                      f"({pct:.1f}% — the part you have judged).</span>")
 
@@ -4673,7 +4674,7 @@ class MADEvalDialog(QDialog):
         except Exception:
             return ""
         if len(trend) < 2:
-            return ("<br><span style='color:#999999;'>Evaluate the next model "
+            return ("<br><span style='color:#a2a7ad;'>Evaluate the next model "
                     "too and this will show the change between rounds.</span>")
         d = trend_delta(trend, 'f1')
         if d is None:
@@ -4740,7 +4741,7 @@ class MADRunSummaryDialog(QDialog):
         v.addLayout(top)
 
         self.lbl_stats = QLabel("")
-        self.lbl_stats.setStyleSheet("color: #bbbbbb; font-size: 10px;")
+        self.lbl_stats.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_stats.setWordWrap(True)
         v.addWidget(self.lbl_stats)
 
@@ -4767,7 +4768,7 @@ class MADRunSummaryDialog(QDialog):
         v.addWidget(self.table, 1)
 
         hint = QLabel("Double-click a row to open that recording for review.")
-        hint.setStyleSheet("color: #888888; font-size: 9px; font-style: italic;")
+        hint.setStyleSheet("color: #a2a7ad; font-size: 9px; font-style: italic;")
         v.addWidget(hint)
 
         row = QHBoxLayout()
@@ -5073,7 +5074,7 @@ class MADRunSummaryTable(QDialog):
             body = QLabel("<br>".join(body_lines))
             body.setWordWrap(True)
             body.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            body.setStyleSheet("color:#cccccc; font-size:10px;")
+            body.setStyleSheet("color:#e9eaec; font-size:10px;")
             body.setAlignment(Qt.AlignTop)
             if not plots:
                 wrap.addWidget(body, 1)
@@ -5135,7 +5136,7 @@ class MADRunSummaryTable(QDialog):
         row = QHBoxLayout()
         self.lbl_hint = QLabel(
             "Double-click a recording to open it." if n_ok else "")
-        self.lbl_hint.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_hint.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         row.addWidget(self.lbl_hint, 1)
         btn_copy = QPushButton("Copy to Clipboard")
         btn_copy.setToolTip("Copy the full summary, every file included.")
@@ -5284,7 +5285,7 @@ class MADConfirmedGalleryDialog(QDialog):
             "call in its recording, or <b>click</b> to tick it for "
             "deletion (Shift-click for a run).")
         head.setWordWrap(True)
-        head.setStyleSheet("color: #bbbbbb; font-size: 10px;")
+        head.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         v.addWidget(head)
 
         bar = QHBoxLayout()
@@ -5340,15 +5341,13 @@ class MADConfirmedGalleryDialog(QDialog):
 
         row = QHBoxLayout()
         self.lbl_status = QLabel("")
-        self.lbl_status.setStyleSheet("font-size: 10px; color: #bbbbbb;")
+        self.lbl_status.setStyleSheet("font-size: 10px; color: #a2a7ad;")
         row.addWidget(self.lbl_status, 1)
         self.btn_delete = QPushButton("Delete selected…")
         self.btn_delete.setEnabled(False)
         self.btn_delete.setToolTip(
             "Remove the ticked masks from their recordings' .mad sidecars, so "
             "they stop training the model. The .wav files are untouched.")
-        self.btn_delete.setStyleSheet(
-            MADMainWindow._review_btn_qss("#a03535", "#c04545"))
         self.btn_delete.clicked.connect(self._delete_selected)
         row.addWidget(self.btn_delete)
         bb = QDialogButtonBox(QDialogButtonBox.Close)
@@ -5577,13 +5576,14 @@ class MADConfirmedGalleryDialog(QDialog):
             # shares a long prefix, and the tail identifies which one it is.
             stem = os.path.splitext(os.path.basename(r['wav']))[0]
             btn.setText(f"{stem[-13:]}\n{r['t0']:.1f}s · {dur_ms:.0f}ms")
-            colour = "#3fbf5f" if r['kind'] == 'label' else "#d64545"
+            colour, line = ((ACCEPTED, "solid") if r['kind'] == 'label'
+                            else (REJECTED, "dashed"))
             btn.setStyleSheet(
                 # 2px, not 1: accepted-vs-rejected is the thing you scan a
                 # page of tiles FOR, and a hairline in a 158 px tile reads as
                 # decoration rather than status.
-                f"QToolButton {{ border: 2px solid {colour}; border-radius: 4px;"
-                f" background: #232323; color: #cccccc; font-size: 8px;"
+                f"QToolButton {{ border: 2px {line} {colour}; border-radius: 4px;"
+                f" background: #232527; color: #e9eaec; font-size: 8px;"
                 f" padding: 2px; }}"
                 f"QToolButton:hover {{ border-width: 3px; }}"
                 # Ticked-for-deletion has to be unmistakable at a glance across
@@ -6608,7 +6608,7 @@ class MADPreviewPanel(QWidget):
         v.addLayout(nav)
 
         self.lbl = QLabel("waiting for first epoch…")
-        self.lbl.setStyleSheet("color:#cccccc; font-size:10px;")
+        self.lbl.setStyleSheet("color:#e9eaec; font-size:10px;")
         self.lbl.setToolTip(_METRICS_TOOLTIP)
         v.addWidget(self.lbl)
         legend = QLabel(
@@ -6646,13 +6646,13 @@ class MADPreviewPanel(QWidget):
                 FigureCanvasQTAgg as FigureCanvas,
             )
             self._figure = Figure(tight_layout=True)
-            self._figure.patch.set_facecolor("#1e1e1e")
+            self._figure.patch.set_facecolor("#232527")
             self._canvas = FigureCanvas(self._figure)
             v.addWidget(self._canvas, 1)
             self._plot_ok = True
         except Exception:
             msg = QLabel("matplotlib not installed — previews disabled.")
-            msg.setStyleSheet("color:#888888;")
+            msg.setStyleSheet("color:#a2a7ad;")
             v.addWidget(msg, 1)
 
         # Coalesce rapid epochs into at most ~7 redraws/s so fast runs don't
@@ -6766,7 +6766,7 @@ class MADPreviewPanel(QWidget):
                 pm_area = int(scored.sum())
                 title = ("no labelled call"
                          + (f" · {pm_area}px predicted" if pm_area else " · clean"))
-            ax.set_title(title, color="#cccccc", fontsize=8)
+            ax.set_title(title, color="#e9eaec", fontsize=8)
             ax.set_xticks([])
             ax.set_yticks([])
         try:
@@ -7087,7 +7087,7 @@ class MADMainWindow(QMainWindow):
         self.session_log.setReadOnly(True)
         self.session_log.setMaximumHeight(140)
         self.session_log.setStyleSheet(
-            "font-size: 9px; font-family: monospace; background: #1e1e1e;")
+            "font-size: 9px; font-family: monospace; background: #232527;")
 
         # Live training graph — created before the tabs so the Train section
         # can wire its signals; it's placed in the right preview area below and
@@ -7141,7 +7141,7 @@ class MADMainWindow(QMainWindow):
         # so the old top-of-column Project group is gone.
         self.lbl_project_status = QLabel("No project loaded")
         self.lbl_project_status.setStyleSheet(
-            "color: #999999; font-size: 10px; padding: 3px 6px;")
+            "color: #a2a7ad; font-size: 10px; padding: 3px 6px;")
         self._left_container = QWidget()
         _lc = QVBoxLayout(self._left_container)
         _lc.setContentsMargins(0, 0, 0, 0)
@@ -7295,6 +7295,7 @@ class MADMainWindow(QMainWindow):
 
         self.btn_pan_left = QPushButton("<")
         self.btn_pan_left.setFixedWidth(24)
+        make_small(self.btn_pan_left)
         self.btn_pan_left.setToolTip("Pan left in time (←)")
         self.btn_pan_left.clicked.connect(self._pan_left)
         scroll_layout.addWidget(self.btn_pan_left)
@@ -7308,6 +7309,7 @@ class MADMainWindow(QMainWindow):
 
         self.btn_pan_right = QPushButton(">")
         self.btn_pan_right.setFixedWidth(24)
+        make_small(self.btn_pan_right)
         self.btn_pan_right.setToolTip("Pan right in time (→)")
         self.btn_pan_right.clicked.connect(self._pan_right)
         scroll_layout.addWidget(self.btn_pan_right)
@@ -7324,6 +7326,7 @@ class MADMainWindow(QMainWindow):
         controls_layout.addWidget(QLabel("Window:"))
         self.btn_zoom_out = QPushButton("-")
         self.btn_zoom_out.setFixedWidth(24)
+        make_small(self.btn_zoom_out)
         self.btn_zoom_out.setToolTip("Zoom out (↓)")
         self.btn_zoom_out.clicked.connect(self._zoom_out)
         controls_layout.addWidget(self.btn_zoom_out)
@@ -7332,7 +7335,7 @@ class MADMainWindow(QMainWindow):
         self.spin_view_window.setRange(0.1, 300.0)
         self.spin_view_window.setValue(2.0)
         self.spin_view_window.setSuffix(" s")
-        self.spin_view_window.setFixedWidth(70)
+        self.spin_view_window.setFixedWidth(76)
         self.spin_view_window.setToolTip(
             "Time window duration (seconds). Zoom with ↑/↓ or by scrolling the "
             "mouse wheel over the spectrogram (centered on the cursor).")
@@ -7345,12 +7348,13 @@ class MADMainWindow(QMainWindow):
 
         self.btn_zoom_in = QPushButton("+")
         self.btn_zoom_in.setFixedWidth(24)
+        make_small(self.btn_zoom_in)
         self.btn_zoom_in.setToolTip("Zoom in (↑)")
         self.btn_zoom_in.clicked.connect(self._zoom_in)
         controls_layout.addWidget(self.btn_zoom_in)
 
         sep1 = QFrame(); sep1.setFrameShape(QFrame.VLine)
-        sep1.setStyleSheet("color: #3f3f3f;")
+        sep1.setStyleSheet("color: #383b3f;")
         controls_layout.addWidget(sep1)
 
         controls_layout.addWidget(QLabel("Freq:"))
@@ -7359,7 +7363,7 @@ class MADMainWindow(QMainWindow):
         self.spin_display_min_freq.setSingleStep(5000)
         self.spin_display_min_freq.setValue(0)
         self.spin_display_min_freq.setSuffix(" Hz")
-        self.spin_display_min_freq.setFixedWidth(74)
+        self.spin_display_min_freq.setFixedWidth(88)
         self.spin_display_min_freq.setToolTip(
             "Lowest frequency shown on the spectrogram (display only — does not "
             "change the audio, labels, or model).")
@@ -7373,7 +7377,7 @@ class MADMainWindow(QMainWindow):
         self.spin_display_max_freq.setSingleStep(5000)
         self.spin_display_max_freq.setValue(125000)
         self.spin_display_max_freq.setSuffix(" Hz")
-        self.spin_display_max_freq.setFixedWidth(74)
+        self.spin_display_max_freq.setFixedWidth(88)
         self.spin_display_max_freq.setToolTip(
             "Highest frequency shown on the spectrogram (display only). Set near "
             "the Nyquist limit (½ the sample rate) to see the full band.")
@@ -7382,7 +7386,7 @@ class MADMainWindow(QMainWindow):
         controls_layout.addWidget(self.spin_display_max_freq)
 
         sep2 = QFrame(); sep2.setFrameShape(QFrame.VLine)
-        sep2.setStyleSheet("color: #3f3f3f;")
+        sep2.setStyleSheet("color: #383b3f;")
         controls_layout.addWidget(sep2)
 
         # Short labels, with the shortcuts moved into the tooltips.
@@ -7412,13 +7416,14 @@ class MADMainWindow(QMainWindow):
         controls_layout.addWidget(self.combo_colormap)
 
         sep3 = QFrame(); sep3.setFrameShape(QFrame.VLine)
-        sep3.setStyleSheet("color: #3f3f3f;")
+        sep3.setStyleSheet("color: #383b3f;")
         controls_layout.addWidget(sep3)
 
         # Playback — Play toggles to Stop while audio is playing.
         self.btn_play = QPushButton("Play")
         # Fixed so the button does not resize when it says "Stop".
         self.btn_play.setFixedWidth(52)
+        make_small(self.btn_play)
         self.btn_play.setToolTip("Play / stop the visible window (Space)")
         self.btn_play.clicked.connect(self._toggle_playback)
         controls_layout.addWidget(self.btn_play)
@@ -7427,6 +7432,7 @@ class MADMainWindow(QMainWindow):
         # the LO frequency beside it. Speed applies to Play only.
         self.btn_het = QPushButton("Het")
         self.btn_het.setFixedWidth(44)
+        make_small(self.btn_het)
         self.btn_het.setToolTip(
             "Heterodyne playback of the visible window at real-time speed "
             "(Shift+Space).\n\n"
@@ -7442,7 +7448,7 @@ class MADMainWindow(QMainWindow):
         self.spin_het_lo = QSpinBox()
         self.spin_het_lo.setRange(5, 120)
         self.spin_het_lo.setSuffix(" kHz")
-        self.spin_het_lo.setFixedWidth(70)
+        self.spin_het_lo.setFixedWidth(76)
         self.spin_het_lo.setToolTip(
             "Heterodyne LO: the frequency that plays as silence. Calls within "
             "~12 kHz of it are heard. Remembered between sessions.")
@@ -7509,6 +7515,7 @@ class MADMainWindow(QMainWindow):
 
         self.btn_copy_view = QPushButton(self._COPY_VIEW_LABEL)
         self.btn_copy_view.setFixedWidth(92)
+        make_small(self.btn_copy_view)
         self.btn_copy_view.setFocusPolicy(Qt.NoFocus)
         self.btn_copy_view.setToolTip(
             "Copy the spectrogram exactly as it stands — current window, "
@@ -7533,6 +7540,7 @@ class MADMainWindow(QMainWindow):
 
         self.btn_render_clip = QPushButton("Render Clip")
         self.btn_render_clip.setFixedWidth(96)
+        make_small(self.btn_render_clip)
         self.btn_render_clip.setFocusPolicy(Qt.NoFocus)
         self.btn_render_clip.setToolTip(
             "Render the current view as an mp4: the spectrogram exactly as it "
@@ -7559,6 +7567,7 @@ class MADMainWindow(QMainWindow):
 
         self.btn_video_qc = QPushButton("Fusion QC")
         self.btn_video_qc.setFixedWidth(84)
+        make_small(self.btn_video_qc)
         self.btn_video_qc.setFocusPolicy(Qt.NoFocus)
         self.btn_video_qc.setEnabled(False)
         self.btn_video_qc.setToolTip(self._VIDEO_QC_OFF_TIP)
@@ -7779,7 +7788,7 @@ class MADMainWindow(QMainWindow):
         vbox.addLayout(nav_row)
 
         self.lbl_data_summary = QLabel("No files loaded")
-        self.lbl_data_summary.setStyleSheet("color: #999999; font-size: 10px;")
+        self.lbl_data_summary.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         vbox.addWidget(self.lbl_data_summary)
 
         group.setLayout(vbox)
@@ -7787,14 +7796,6 @@ class MADMainWindow(QMainWindow):
 
     # Solid fill for tool buttons: gray when off, blue when active. Styling
     # both states avoids the translucent native "checked" overlay on macOS.
-    _ACTIVE_TOOL_QSS = (
-        "QPushButton { background-color: #4a4a4a; color: #e0e0e0; border: none; "
-        "border-radius: 5px; padding: 5px 10px; }"
-        "QPushButton:checked { background-color: #2d6cdf; color: white; "
-        "font-weight: bold; }"
-        "QPushButton:disabled { background-color: #3a3a3a; color: #777; }"
-    )
-
     def _create_paint_tools_section(self, layout):
         group = QGroupBox("Labeling Tools")
         self._grp_labeling_tools = group
@@ -7812,7 +7813,6 @@ class MADMainWindow(QMainWindow):
             "one.\nShortcut: M"
         )
         self.btn_sam.setCheckable(True)
-        self.btn_sam.setStyleSheet(self._ACTIVE_TOOL_QSS)
         self.btn_sam.clicked.connect(self._on_sam_clicked)
         self.btn_sam.setEnabled(False)
         tools_row.addWidget(self.btn_sam)
@@ -7823,8 +7823,8 @@ class MADMainWindow(QMainWindow):
         self.btn_sam_model.setToolTip(
             "Change the SAM2 model (switch between checkpoints, e.g. tiny ↔ "
             "large, or download another).")
-        self.btn_sam_model.setStyleSheet(self._ACTIVE_TOOL_QSS)
         self.btn_sam_model.setFixedWidth(28)
+        make_small(self.btn_sam_model)
         self.btn_sam_model.setEnabled(False)
         self.btn_sam_model.clicked.connect(self._change_sam_model)
         tools_row.addWidget(self.btn_sam_model)
@@ -7837,7 +7837,6 @@ class MADMainWindow(QMainWindow):
             "Shortcut: P"
         )
         self.btn_paint.setCheckable(True)
-        self.btn_paint.setStyleSheet(self._ACTIVE_TOOL_QSS)
         self.btn_paint.clicked.connect(self._on_brush_clicked)
         self.btn_paint.setEnabled(False)
         tools_row.addWidget(self.btn_paint)
@@ -7848,7 +7847,6 @@ class MADMainWindow(QMainWindow):
             "Shortcut: E"
         )
         self.btn_erase.setCheckable(True)
-        self.btn_erase.setStyleSheet(self._ACTIVE_TOOL_QSS)
         self.btn_erase.clicked.connect(self._on_eraser_clicked)
         self.btn_erase.setEnabled(False)
         tools_row.addWidget(self.btn_erase)
@@ -7880,7 +7878,7 @@ class MADMainWindow(QMainWindow):
 
         # Paint strokes auto-save to the sibling PNG (see mouseReleaseEvent).
         self.lbl_mask_status = QLabel("No mask")
-        self.lbl_mask_status.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_mask_status.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_mask_status.setWordWrap(True)
         self.lbl_mask_status.setMinimumWidth(0)
         self.lbl_mask_status.setSizePolicy(
@@ -7974,9 +7972,9 @@ class MADMainWindow(QMainWindow):
             "confirm) · " +
             swatch('pending', "▬ solid") + " = prediction, pending review · " +
             swatch('confirmed', "▬") + " = accepted · " +
-            swatch('rejected', "▬") + " = rejected · " +
+            swatch('rejected', "╌╌") + " = rejected · " +
             swatch('selected', "▬") + " = selected."
-            "<br><i style='color:#888888;'>Confirmed calls save as "
+            "<br><i style='color:#a2a7ad;'>Confirmed calls save as "
             "self-contained training examples.</i>"
         )
 
@@ -8056,7 +8054,7 @@ class MADMainWindow(QMainWindow):
 
         self.lbl_deploy_model_info = QLabel("No model selected")
         self.lbl_deploy_model_info.setStyleSheet(
-            "color: #999999; font-size: 9px;")
+            "color: #a2a7ad; font-size: 9px;")
         self.lbl_deploy_model_info.setWordWrap(True)
         vbox.addWidget(self.lbl_deploy_model_info)
 
@@ -8278,7 +8276,7 @@ class MADMainWindow(QMainWindow):
         )
         form.addRow("Device:", self.combo_train_device)
         self.lbl_train_device_info = QLabel("Detecting compute device…")
-        self.lbl_train_device_info.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_train_device_info.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_train_device_info.setWordWrap(True)
         form.addRow("", self.lbl_train_device_info)
 
@@ -8288,7 +8286,7 @@ class MADMainWindow(QMainWindow):
             "Trains on every accepted call in the Audio list. Labels on only "
             "one recording can't be validated against a held-out recording — "
             "the run log says which split it managed.")
-        post_note.setStyleSheet("color: #999999; font-size: 9px;")
+        post_note.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         post_note.setWordWrap(True)
         tc.addWidget(post_note)
 
@@ -8301,7 +8299,7 @@ class MADMainWindow(QMainWindow):
         after_row = QHBoxLayout()
         after_row.setSpacing(4)
         after_lbl = QLabel("Post-training inference:")
-        after_lbl.setStyleSheet("font-size: 9px; color: #bbbbbb;")
+        after_lbl.setStyleSheet("font-size: 9px; color: #a2a7ad;")
         after_row.addWidget(after_lbl)
         self.combo_train_after = QComboBox()
         self.combo_train_after.addItem("None", "none")
@@ -8363,7 +8361,7 @@ class MADMainWindow(QMainWindow):
         tbody.addWidget(self._post_infer_settings)
 
         self.lbl_train_after = QLabel("")
-        self.lbl_train_after.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_train_after.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_train_after.setWordWrap(True)
         self.lbl_train_after.setVisible(False)
         tbody.addWidget(self.lbl_train_after)
@@ -8413,7 +8411,7 @@ class MADMainWindow(QMainWindow):
         ibody.setSpacing(6)
         ibody.addWidget(model_box)
         scope_hint = QLabel("Run the selected model on:")
-        scope_hint.setStyleSheet("font-size: 9px; color: #bbbbbb;")
+        scope_hint.setStyleSheet("font-size: 9px; color: #a2a7ad;")
         ibody.addWidget(scope_hint)
 
         audio_row = QHBoxLayout()
@@ -8456,7 +8454,7 @@ class MADMainWindow(QMainWindow):
         ibody.addLayout(folder_row)
 
         self.lbl_infer_folder = QLabel("No folder chosen")
-        self.lbl_infer_folder.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_infer_folder.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_infer_folder.setWordWrap(True)
         ibody.addWidget(self.lbl_infer_folder)
 
@@ -8568,7 +8566,7 @@ class MADMainWindow(QMainWindow):
             "the detections. Turn off only to rule it out when debugging.")
         iform.addRow("", self.chk_infer_amp)
         self.lbl_infer_device_info = QLabel("Detecting compute device…")
-        self.lbl_infer_device_info.setStyleSheet("color: #999999; font-size: 9px;")
+        self.lbl_infer_device_info.setStyleSheet("color: #a2a7ad; font-size: 9px;")
         self.lbl_infer_device_info.setWordWrap(True)
         iform.addRow("", self.lbl_infer_device_info)
         ibody.addLayout(iform)
@@ -8879,7 +8877,7 @@ class MADMainWindow(QMainWindow):
         else:
             self.lbl_train_after.setText("No recordings match that choice.")
         self.lbl_train_after.setStyleSheet(
-            "color: #999999; font-size: 9px;" if n
+            "color: #a2a7ad; font-size: 9px;" if n
             else "color: #d0a000; font-size: 9px;")
         self.lbl_train_after.setVisible(True)
 
@@ -9153,7 +9151,7 @@ class MADMainWindow(QMainWindow):
         score_row.addWidget(self.slider_min_score, 1)
         self.lbl_min_score = QLabel("off")
         self.lbl_min_score.setFixedWidth(58)
-        self.lbl_min_score.setStyleSheet("font-size: 9px; color: #999999;")
+        self.lbl_min_score.setStyleSheet("font-size: 9px; color: #a2a7ad;")
         score_row.addWidget(self.lbl_min_score)
         vbox.addLayout(score_row)
 
@@ -9216,7 +9214,7 @@ class MADMainWindow(QMainWindow):
 
         self.lbl_annotation_count = QLabel("0 detections")
         self.lbl_annotation_count.setStyleSheet(
-            "color: #999999; font-size: 9px;")
+            "color: #a2a7ad; font-size: 9px;")
 
         self.btn_delete_selected = QPushButton("Delete (D)")
         self.btn_delete_selected.setToolTip(
@@ -9237,16 +9235,6 @@ class MADMainWindow(QMainWindow):
 
         group.setLayout(vbox)
         layout.addWidget(group)
-
-    @staticmethod
-    def _review_btn_qss(bg: str, hover: str) -> str:
-        """Rounded colored-button style matching the default (Skip) button."""
-        return (
-            f"QPushButton {{ background-color: {bg}; color: white; "
-            f"border: none; border-radius: 6px; padding: 5px 10px; }}"
-            f"QPushButton:hover {{ background-color: {hover}; }}"
-            f"QPushButton:disabled {{ background-color: #3a3a3a; color: #888; }}"
-        )
 
     def _build_review_controls(self, vbox, accept_tip: str, *,
                                count_label=None, delete_btn=None,
@@ -9323,7 +9311,7 @@ class MADMainWindow(QMainWindow):
         row1.setSpacing(2)
         s['accept'] = QPushButton("Accept (A)")
         s['accept'].setToolTip(accept_tip + "<br>Shortcut: A")
-        s['accept'].setStyleSheet(self._review_btn_qss("#2d7a3a", "#379247"))
+        make_main(s['accept'])
         s['accept'].clicked.connect(self._accept_current_pred)
         row1.addWidget(s['accept'])
         s['reject'] = QPushButton("Reject (R)")
@@ -9332,7 +9320,6 @@ class MADMainWindow(QMainWindow):
             "labeled 'Reject', and is saved as 'rejected' in the CSV — an audit "
             "trail of what was dismissed. Use Delete (D) to remove it entirely."
             "<br>Shortcut: R")
-        s['reject'].setStyleSheet(self._review_btn_qss("#8a2c2c", "#a83636"))
         s['reject'].clicked.connect(self._reject_current_pred)
         row1.addWidget(s['reject'])
         if delete_btn is not None:
@@ -9348,12 +9335,12 @@ class MADMainWindow(QMainWindow):
         rowf.setSpacing(2)
         s['fragment'] = QPushButton("Fragment (F)")
         s['fragment'].setToolTip(self.FRAGMENT_HELP)
-        s['fragment'].setStyleSheet(self._review_btn_qss("#8a5a00", "#a56c00"))
         s['fragment'].clicked.connect(self._fragment_current_pred)
         s['fragment'].setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         rowf.addWidget(s['fragment'], 1)
         help_btn = QPushButton("?")
         help_btn.setFixedWidth(26)
+        make_small(help_btn)
         help_btn.setToolTip("What is a fragment, and when to use it")
         help_btn.setFocusPolicy(Qt.NoFocus)
         help_btn.clicked.connect(self._show_fragment_help)
@@ -9367,7 +9354,6 @@ class MADMainWindow(QMainWindow):
         s['skip'].setToolTip(
             "Leave this prediction pending and advance to the next one (no "
             "decision recorded).<br>Shortcut: S")
-        s['skip'].setStyleSheet(self._review_btn_qss("#5a5a5a", "#6a6a6a"))
         s['skip'].clicked.connect(self._skip_current_pred)
         row2.addWidget(s['skip'])
         s['accept_all'] = QPushButton("Accept All Pending")
@@ -9741,7 +9727,7 @@ class MADMainWindow(QMainWindow):
             "Removes them entirely — CSV rows and masks are deleted (and, for "
             "accepted, the saved training example). This cannot be undone.")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #888888; font-size: 10px;")
+        note.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         v.addWidget(note)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Clear")
@@ -10118,7 +10104,7 @@ class MADMainWindow(QMainWindow):
         """
         self.lbl_min_score.setText("off" if value <= 0 else f"≥ {value / 100:.2f}")
         self.lbl_min_score.setStyleSheet(
-            "font-size: 9px; color: #999999;" if value <= 0
+            "font-size: 9px; color: #a2a7ad;" if value <= 0
             else "font-size: 9px; color: #7ec87e;")
         timer = getattr(self, '_min_score_timer', None)
         if timer is None:
@@ -13448,13 +13434,13 @@ class MADMainWindow(QMainWindow):
             return []
         ref = self._accepted_call_profile()
 
-        FG, GRID, NEW, REF = '#cccccc', '#3a3a3a', '#6fa8dc', '#c8a05a'
+        FG, GRID, NEW, REF = '#e9eaec', '#383b3f', '#6fa8dc', '#c8a05a'
 
         def _fig():
             f = Figure(figsize=self.PROFILE_FIG, dpi=100)
-            f.patch.set_facecolor('#2b2b2b')
+            f.patch.set_facecolor('#1c1d1f')
             ax = f.add_subplot(111)
-            ax.set_facecolor('#232323')
+            ax.set_facecolor('#232527')
             for s in ax.spines.values():
                 s.set_color(GRID)
             ax.tick_params(colors=FG, labelsize=7)
@@ -13501,7 +13487,7 @@ class MADMainWindow(QMainWindow):
         if rd.size == dur.size and rd.sum():
             ax.bar(x + 0.2, _norm(rd), width=0.4, color=REF,
                    label=f"you accepted (n={ref['n']})")
-            ax.legend(fontsize=6, facecolor='#232323', edgecolor=GRID,
+            ax.legend(fontsize=6, facecolor='#232527', edgecolor=GRID,
                       labelcolor=FG)
         ax.set_xticks(x)
         ax.set_xticklabels(labels[:len(x)], fontsize=6)
@@ -13518,7 +13504,7 @@ class MADMainWindow(QMainWindow):
             if rf.size == freq.size and rf.sum():
                 ax.step(fx, _norm(rf), where='post', color=REF, linewidth=1.4,
                         label="you accepted")
-                ax.legend(fontsize=6, facecolor='#232323', edgecolor=GRID,
+                ax.legend(fontsize=6, facecolor='#232527', edgecolor=GRID,
                           labelcolor=FG)
             ax.set_title("Peak frequency (kHz), % of each set",
                          color=FG, fontsize=8)
@@ -15897,7 +15883,7 @@ class MADMainWindow(QMainWindow):
         self.setWindowTitle(self.BASE_TITLE)
         self.lbl_project_status.setText("No project loaded")
         self.lbl_project_status.setStyleSheet(
-            "color: #999999; font-size: 10px; padding: 3px 6px;")
+            "color: #a2a7ad; font-size: 10px; padding: 3px 6px;")
         # Add Folder / Add Files stay enabled — loading audio doesn't require
         # a project.
         self.act_close_project.setEnabled(False)
@@ -17415,9 +17401,9 @@ class MADMainWindow(QMainWindow):
         lbl.setText(
             queue_html +
             f"<b>{base}</b> &nbsp;·&nbsp; {pos} &nbsp;·&nbsp; "
-            f"<span style='color:#3fbf5f'>{acc} accepted</span> &nbsp;·&nbsp; "
-            f"<span style='color:#d64545'>{rej} rejected</span> &nbsp;·&nbsp; "
-            f"<span style='color:#d8c341'>{pend} pending</span>{inside}")
+            f"<span style='color:{ACCEPTED}'>{acc} accepted</span> &nbsp;·&nbsp; "
+            f"<span style='color:{REJECTED}'>{rej} rejected</span> &nbsp;·&nbsp; "
+            f"<span style='color:{TO_REVIEW}'>{pend} pending</span>{inside}")
 
     def _touch_current_file_badge(self):
         """Re-badge JUST the on-screen recording's Audio-list row from memory.

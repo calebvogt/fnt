@@ -21,6 +21,8 @@ from PyQt5.QtWidgets import (
     QListWidget, QSplitter, QSizePolicy, QMessageBox, QShortcut
 )
 
+from fnt.theme import apply_dark_theme, heading_font, make_small
+
 from .czi_reader import CZIFileReader, CZIImageData, HAS_AICSPYLIBCZI, HAS_AICSIMAGEIO
 from .image_processor import CZIImageProcessor, ChannelDisplaySettings
 
@@ -228,7 +230,7 @@ class QuantPreviewWidget(QWidget):
         self._quant_overlay_mask_id = None
 
         # Styling
-        self.setStyleSheet("background-color: #1e1e1e;")
+        self.setStyleSheet("background-color: #232527;")
 
     def set_image(self, image: Optional[np.ndarray]):
         """Set image data (RGB numpy array) for display."""
@@ -714,14 +716,12 @@ class QuantificationToolWindow(QWidget):
 
         # Title
         title = QLabel("Image Quantification")
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; background-color: transparent;")
+        title.setFont(heading_font(20))
         main_layout.addWidget(title)
 
         # Description
         desc = QLabel("Cell counting and analysis for CZI microscopy images")
-        desc.setFont(QFont("Arial", 10))
-        desc.setStyleSheet("color: #999999; font-style: italic; margin-bottom: 6px;")
+        desc.setStyleSheet("color: #a2a7ad; margin-bottom: 6px;")
         main_layout.addWidget(desc)
 
         # Splitter: left panel + right preview
@@ -780,6 +780,7 @@ class QuantificationToolWindow(QWidget):
 
         self.btn_zoom_out = QPushButton("−")
         self.btn_zoom_out.setFixedWidth(30)
+        make_small(self.btn_zoom_out)
         self.btn_zoom_out.clicked.connect(self._zoom_out)
         zoom_bar.addWidget(self.btn_zoom_out)
 
@@ -790,11 +791,13 @@ class QuantificationToolWindow(QWidget):
 
         self.btn_zoom_in = QPushButton("+")
         self.btn_zoom_in.setFixedWidth(30)
+        make_small(self.btn_zoom_in)
         self.btn_zoom_in.clicked.connect(self._zoom_in)
         zoom_bar.addWidget(self.btn_zoom_in)
 
         self.btn_zoom_fit = QPushButton("Fit")
         self.btn_zoom_fit.setFixedWidth(50)
+        make_small(self.btn_zoom_fit)
         self.btn_zoom_fit.clicked.connect(self._zoom_fit)
         zoom_bar.addWidget(self.btn_zoom_fit)
 
@@ -812,8 +815,8 @@ class QuantificationToolWindow(QWidget):
         # Status bar
         self.status_label = QLabel("Ready")
         self.status_label.setStyleSheet(
-            "color: #aaaaaa; font-size: 10px; padding: 2px 4px; "
-            "border-top: 1px solid #3f3f3f;"
+            "color: #a2a7ad; font-size: 10px; padding: 2px 4px; "
+            "border-top: 1px solid #383b3f;"
         )
         main_layout.addWidget(self.status_label)
 
@@ -835,7 +838,6 @@ class QuantificationToolWindow(QWidget):
 
         self.btn_clear = QPushButton("Clear")
         self.btn_clear.clicked.connect(self._clear_files)
-        self.btn_clear.setStyleSheet("background-color: #5c5c5c;")
         btn_layout.addWidget(self.btn_clear)
 
         group_layout.addLayout(btn_layout)
@@ -851,6 +853,7 @@ class QuantificationToolWindow(QWidget):
 
         self.btn_prev = QPushButton("<")
         self.btn_prev.setFixedWidth(40)
+        make_small(self.btn_prev)
         self.btn_prev.clicked.connect(self._prev_file)
         nav_layout.addWidget(self.btn_prev)
 
@@ -860,13 +863,14 @@ class QuantificationToolWindow(QWidget):
 
         self.btn_next = QPushButton(">")
         self.btn_next.setFixedWidth(40)
+        make_small(self.btn_next)
         self.btn_next.clicked.connect(self._next_file)
         nav_layout.addWidget(self.btn_next)
 
         group_layout.addLayout(nav_layout)
 
         # Image info labels
-        info_style = "font-size: 10px; color: #aaaaaa;"
+        info_style = "font-size: 10px; color: #a2a7ad;"
         self.info_size_label = QLabel("Size: \u2014")
         self.info_size_label.setStyleSheet(info_style)
         group_layout.addWidget(self.info_size_label)
@@ -1422,124 +1426,7 @@ class QuantificationToolWindow(QWidget):
 
     def _apply_styles(self):
         """Apply FNT dark theme stylesheet."""
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QLabel {
-                color: #cccccc;
-                background-color: transparent;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 4px 10px;
-                border-radius: 4px;
-                font-weight: bold;
-                font-size: 11px;
-                min-height: 16px;
-            }
-            QPushButton:hover {
-                background-color: #106ebe;
-            }
-            QPushButton:pressed {
-                background-color: #005a9e;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #888888;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3f3f3f;
-                border-radius: 4px;
-                margin-top: 10px;
-                padding-top: 8px;
-                color: #cccccc;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
-                padding: 5px;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-            }
-            QComboBox {
-                min-width: 70px;
-            }
-            QComboBox QAbstractItemView {
-                min-width: 140px;
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-            }
-            QListWidget {
-                background-color: #1e1e1e;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                color: #cccccc;
-            }
-            QListWidget::item:selected {
-                background-color: #0078d4;
-            }
-            QSlider::groove:horizontal {
-                border: 1px solid #3f3f3f;
-                height: 6px;
-                background: #1e1e1e;
-                border-radius: 3px;
-            }
-            QSlider::handle:horizontal {
-                background: #0078d4;
-                border: none;
-                width: 16px;
-                margin: -5px 0;
-                border-radius: 8px;
-            }
-            QScrollArea {
-                border: none;
-            }
-            QScrollBar:vertical {
-                background: #1e1e1e;
-                width: 10px;
-                border-radius: 5px;
-            }
-            QScrollBar::handle:vertical {
-                background: #0078d4;
-                border-radius: 5px;
-                min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover {
-                background: #106ebe;
-            }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-                height: 0px;
-            }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-                background: #1e1e1e;
-            }
-            QCheckBox {
-                color: #cccccc;
-            }
-            QCheckBox::indicator {
-                width: 16px;
-                height: 16px;
-            }
-            QCheckBox::indicator:unchecked {
-                border: 1px solid #3f3f3f;
-                background-color: #1e1e1e;
-            }
-            QCheckBox::indicator:checked {
-                border: 1px solid #0078d4;
-                background-color: #0078d4;
-            }
-        """)
+        apply_dark_theme()
 
     def _setup_shortcuts(self):
         """Set up keyboard shortcuts for common actions."""

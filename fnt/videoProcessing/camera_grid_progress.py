@@ -286,13 +286,13 @@ def run_window(jobs, title, watch_pid=None, interval_ms=10000):
         table.setCellWidget(i, 2, b)
         table.setItem(i, 3, QTableWidgetItem(""))
     foot = QLabel()
-    foot.setStyleSheet("color: #999999;")
+    foot.setStyleSheet("color: #a2a7ad;")
     lay.addWidget(head)
     lay.addWidget(total)
     lay.addWidget(table, 1)
     lay.addWidget(foot)
-    colours = {"done": "#4caf50", "failed": "#ef5350", "stopped": "#ef5350", "encoding": "#0078d4",
-               "checking": "#26a69a", "reading clocks": "#ffb74d", "waiting": "#777777"}
+    colours = {"done": "#4caf50", "failed": "#ef5350", "stopped": "#ef5350", "encoding": "#17a2e0",
+               "checking": "#26a69a", "reading clocks": "#ffb74d", "waiting": "#a2a7ad"}
 
     def tick():
         refresh(jobs)
@@ -316,7 +316,7 @@ def run_window(jobs, title, watch_pid=None, interval_ms=10000):
             it = table.item(i, 1)
             it.setText(job.stage)
             from PyQt5.QtGui import QColor
-            it.setForeground(QColor(colours.get(job.stage, "#dddddd")))
+            it.setForeground(QColor(colours.get(job.stage, "#e9eaec")))
             bars[i].setValue(int(job.fraction * 1000))
             bars[i].setFormat(f"{job.fraction:.0%}" if job.stage not in ("waiting", "reading clocks")
                               else (f"{job.readings[0]}/{job.readings[1]}" if job.readings[1] else ""))

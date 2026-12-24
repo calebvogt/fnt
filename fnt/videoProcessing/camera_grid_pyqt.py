@@ -33,13 +33,14 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                              QWidget)
 
 from fnt.paths import is_network_path
-from fnt.theme import BLUE_BUTTON_STYLE as BLUE_BUTTON, apply_dark_theme
+from fnt.theme import apply_dark_theme, heading_font, make_main, make_small
 from fnt.videoProcessing.camera_grid_encode import (
     EncodeSettings, GridLayout, best_grid, build_chunk_command,
     build_concat_command, chunk_filename, estimate, human_size, human_time)
 from PyQt5.QtWidgets import QHeaderView, QTableWidget, QTableWidgetItem
 from fnt.videoProcessing.camera_timeline import (
     DEFAULT_PROFILE, CameraTrack, TrialTimeline, discover_cameras)
+
 
 PROFILE_CHOICES = [
     ("ViewTron / DVR (chronological)", "viewtron"),
@@ -164,7 +165,7 @@ class GridCell(QFrame):
         self._refresh_style()
 
     def _refresh_style(self):
-        colour = "#0078d4" if self.camera else "#3f3f3f"
+        colour = "#17a2e0" if self.camera else "#383b3f"
         self.setStyleSheet(f"background-color:#141414; border:2px solid {colour};")
 
     def set_camera(self, name):
@@ -191,7 +192,7 @@ class GridCell(QFrame):
             p.drawText(self.rect().adjusted(6, 4, -6, -4),
                        Qt.AlignTop | Qt.AlignLeft, self.camera)
         else:
-            p.setPen(QPen(QColor("#555")))
+            p.setPen(QPen(QColor("#4b4f55")))
             p.drawText(self.rect(), Qt.AlignCenter, "empty")
         p.end()
 
@@ -321,7 +322,7 @@ class CoverageStrip(QWidget):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor("#1b1b1b"))
         if not self.tracks or not self.window:
-            p.setPen(QPen(QColor("#777")))
+            p.setPen(QPen(QColor("#a2a7ad")))
             p.drawText(self.rect(), Qt.AlignCenter, "Add cameras to see coverage")
             p.end()
             return
@@ -331,7 +332,7 @@ class CoverageStrip(QWidget):
         p.setFont(QFont("Arial", 7))
         for i, track in enumerate(self.tracks):
             y = 3 + i * row_h
-            p.setPen(QPen(QColor("#bbb")))
+            p.setPen(QPen(QColor("#a2a7ad")))
             p.drawText(2, y + row_h - 3, track.name[:9])
             usable = max(1, self.width() - label_w - 6)
             buckets = track.coverage(start, end, buckets=usable)
@@ -686,7 +687,7 @@ class SamplePreviewDialog(QDialog):
         self.btn_play.clicked.connect(self.toggle)
         controls.addWidget(self.btn_play)
         self.lbl_time = QLabel("")
-        self.lbl_time.setStyleSheet("color:#999999;")
+        self.lbl_time.setStyleSheet("color:#a2a7ad;")
         controls.addWidget(self.lbl_time)
         controls.addStretch()
         layout.addLayout(controls)
@@ -700,7 +701,7 @@ class SamplePreviewDialog(QDialog):
         actions.addWidget(btn_copy)
 
         btn_save = QPushButton("Save As...")
-        btn_save.setStyleSheet(BLUE_BUTTON)
+        make_main(btn_save)
         btn_save.setToolTip(
             "Keep this sample by saving it somewhere of your choosing.")
         btn_save.clicked.connect(self.save_as)
@@ -838,7 +839,7 @@ class ClockCalibrationDialog(QDialog):
             "truthful; aligning cameras only to each other would leave them "
             "free to share a common offset from it.")
         blurb.setWordWrap(True)
-        blurb.setStyleSheet("color:#bbbbbb;")
+        blurb.setStyleSheet("color:#a2a7ad;")
         outer.addWidget(blurb)
 
         trow = QHBoxLayout()
@@ -872,7 +873,7 @@ class ClockCalibrationDialog(QDialog):
         cancel.clicked.connect(self.reject)
         actions.addWidget(cancel)
         apply = QPushButton("Apply Calibration")
-        apply.setStyleSheet(BLUE_BUTTON)
+        make_main(apply)
         apply.setToolTip(
             "Keep these offsets. They are applied to previews and to every "
             "exported video, including trials added to the queue afterwards.")
@@ -915,6 +916,7 @@ class ClockCalibrationDialog(QDialog):
         for label, delta in self.STEP_LABELS:
             b = QPushButton(label)
             b.setFixedWidth(46)
+            make_small(b)
             b.setToolTip(f"Shift this camera {abs(delta)} frame"
                          f"{'s' if abs(delta) > 1 else ''} "
                          f"{'later' if delta > 0 else 'earlier'}.")
@@ -923,7 +925,7 @@ class ClockCalibrationDialog(QDialog):
         buttons.addLayout(nudge)
 
         offset = QLabel()
-        offset.setStyleSheet("color:#cccccc;")
+        offset.setStyleSheet("color:#e9eaec;")
         offset.setToolTip("Current correction for this camera.")
         buttons.addWidget(offset)
 
@@ -1056,8 +1058,7 @@ class CameraGridWindow(QMainWindow):
         outer = QVBoxLayout(central)
 
         title = QLabel("Camera Grid")
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        title.setStyleSheet("color:#0078d4;")
+        title.setFont(heading_font(20))
         title.setAlignment(Qt.AlignCenter)
         outer.addWidget(title)
 
@@ -1071,7 +1072,7 @@ class CameraGridWindow(QMainWindow):
         outer.addWidget(splitter, 1)
 
         self.status = QLabel("Add a folder for each camera to begin.")
-        self.status.setStyleSheet("color:#999;")
+        self.status.setStyleSheet("color:#a2a7ad;")
         outer.addWidget(self.status)
 
     def _build_left(self):
@@ -1097,7 +1098,7 @@ class CameraGridWindow(QMainWindow):
             "files by hand first.\n\n"
             "Use 'Add Camera Folder' instead when you want to pick cameras "
             "one at a time, or when the filenames carry no camera label.")
-        auto.setStyleSheet(BLUE_BUTTON)
+        make_main(auto)
         auto.clicked.connect(self.add_trial_folder)
         sl.addWidget(auto)
 
@@ -1136,7 +1137,7 @@ class CameraGridWindow(QMainWindow):
         self.camera_list.setToolTip("Drag a camera onto a grid cell")
         sl.addWidget(self.camera_list)
         hint = QLabel("Drag a camera into a cell. Right-click a cell to clear it.")
-        hint.setStyleSheet("color:#888; font-style:italic;")
+        hint.setStyleSheet("color:#a2a7ad; font-style:italic;")
         hint.setWordWrap(True)
         sl.addWidget(hint)
         src.setLayout(sl)
@@ -1173,7 +1174,7 @@ class CameraGridWindow(QMainWindow):
         hint = QLabel("Sized automatically when cameras are detected. "
                       "Choosing a smaller grid keeps only the cameras that fit.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#888888; font-style:italic;")
+        hint.setStyleSheet("color:#a2a7ad; font-style:italic;")
         ll.addWidget(hint)
         lay.setLayout(ll)
         layout.addWidget(lay)
@@ -1301,12 +1302,12 @@ class CameraGridWindow(QMainWindow):
         self.estimate_label = QLabel("-")
         self.estimate_label.setWordWrap(True)
         self.estimate_label.setStyleSheet(
-            "color:#ddd; background:#1e1e1e; padding:8px;")
+            "color:#e9eaec; background:#232527; padding:8px;")
         el.addWidget(self.estimate_label)
         note = QLabel("Estimates from measured surveillance footage; actual size "
                       "varies with how much the scene moves.")
         note.setWordWrap(True)
-        note.setStyleSheet("color:#888; font-style:italic;")
+        note.setStyleSheet("color:#a2a7ad; font-style:italic;")
         el.addWidget(note)
         est.setLayout(el)
         layout.addWidget(est)
@@ -1352,7 +1353,7 @@ class CameraGridWindow(QMainWindow):
         rl.addWidget(self.btn_queue_add)
 
         self.btn_build = QPushButton("Build Grid Video")
-        self.btn_build.setStyleSheet(BLUE_BUTTON)
+        make_main(self.btn_build)
         self.btn_build.setToolTip("Encode the full trial with the settings above. This can run for many hours -- render a sample first.")
         self.btn_build.clicked.connect(self.start_build)
         rl.addWidget(self.btn_build)
@@ -1374,7 +1375,7 @@ class CameraGridWindow(QMainWindow):
         rl.addWidget(self.progress)
 
         self.lbl_eta = QLabel("")
-        self.lbl_eta.setStyleSheet("color:#999999;")
+        self.lbl_eta.setStyleSheet("color:#a2a7ad;")
         self.lbl_eta.setToolTip(
             "Elapsed time and an estimate of what remains, from the rate so "
             "far. It settles once the first chunk is underway.")
@@ -1413,7 +1414,7 @@ class CameraGridWindow(QMainWindow):
         ql.addLayout(qrow)
 
         self.btn_queue_run = QPushButton("Process Queue")
-        self.btn_queue_run.setStyleSheet(BLUE_BUTTON)
+        make_main(self.btn_queue_run)
         self.btn_queue_run.setToolTip(
             "Encode every queued trial in the order listed. A trial that fails "
             "does not stop the ones behind it, and the summary names whatever "
@@ -1423,7 +1424,7 @@ class CameraGridWindow(QMainWindow):
 
         self.queue_summary = QLabel("Queue empty.")
         self.queue_summary.setWordWrap(True)
-        self.queue_summary.setStyleSheet("color:#999999;")
+        self.queue_summary.setStyleSheet("color:#a2a7ad;")
         ql.addWidget(self.queue_summary)
         q.setLayout(ql)
         layout.addWidget(q)
@@ -1479,7 +1480,7 @@ class CameraGridWindow(QMainWindow):
         self.log_text.setReadOnly(True)
         self.log_text.setMinimumHeight(120)
         self.log_text.setStyleSheet(
-            "QTextEdit { background:#1e1e1e; color:#d4d4d4;"
+            "QTextEdit { background:#232527; color:#e9eaec;"
             " font-family:Consolas,monospace; font-size:9pt; }")
         gl.addWidget(self.log_text)
         log.setLayout(gl)
@@ -2036,7 +2037,7 @@ class CameraGridWindow(QMainWindow):
         if item:
             item.setText({"running": "...", "done": "OK",
                           "failed": "FAIL"}.get(state, ""))
-            item.setForeground(QColor(colours.get(state, "#cccccc")))
+            item.setForeground(QColor(colours.get(state, "#e9eaec")))
 
     def on_chunk_progress(self, index, total, fraction):
         overall = (index + fraction) / max(1, total)

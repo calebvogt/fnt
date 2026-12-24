@@ -48,6 +48,8 @@ from PyQt5.QtWidgets import (
 from .identity_view import Overlays, Scene
 from .mtt_identity import NOT_ANIMAL, corrections_path, read_corrections
 
+from fnt.theme import make_small
+
 CAM_COLOURS = [(90, 160, 255), (255, 170, 60), (120, 210, 120), (230, 110, 200), (200, 200, 90), (110, 220, 230)]
 JUMPS = ["unsure name", "name change on a track", "handoff between cameras", "long unnamed track", "correction"]
 USV_JUMP = "USV call bout"
@@ -585,8 +587,8 @@ class Solver(QThread):
 class ReviewWindow(QMainWindow):
     def __init__(self, cfg_path: str):
         super().__init__()
-        from .mask_tracker_gui import DARK_STYLESHEET
-        self.setStyleSheet(DARK_STYLESHEET)                  # dark, as the other Mask Tracker windows
+        from fnt.theme import apply_dark_theme
+        apply_dark_theme()
         self.cfg_path = cfg_path
         self.scene = Scene(cfg_path, "1080")
         self.player = Player({c: v["clip"] for c, v in self.scene.cams.items() if c in self.scene.cells},
@@ -636,6 +638,7 @@ class ReviewWindow(QMainWindow):
         for txt, d in (("-10 s", -300), ("-1 s", -30), ("<", -1), (">", 1), ("+1 s", 30), ("+10 s", 300)):
             b = QPushButton(txt)
             b.setFixedWidth(52)
+            make_small(b)
             b.clicked.connect(lambda _, d=d: self.step(d))
             bar.addWidget(b)
             if txt == "<":
@@ -648,6 +651,7 @@ class ReviewWindow(QMainWindow):
                              ("+", "Zoom in (+; or pinch, Ctrl+scroll, mouse wheel)", lambda: self.view.zoom_by(1.25))):
             b = QPushButton(txt)
             b.setFixedWidth(40)
+            make_small(b)
             b.setToolTip(tip)
             b.clicked.connect(fn)
             bar.addWidget(b)

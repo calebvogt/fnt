@@ -19,7 +19,8 @@ from PyQt5.QtWidgets import (
     QHeaderView, QStyle
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtGui import QFont
+
+from fnt.theme import apply_dark_theme, heading_font, make_main, make_small
 
 from fnt.gitProcessing.split_files import existing_parts, split_file
 
@@ -50,56 +51,13 @@ class SourceCurationDialog(QDialog):
         self.resize(800, 600)
         self._updating = False  # Guard against recursive signal loops
 
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                font-family: Arial;
-            }
-            QTreeWidget {
-                background-color: #2d2d2d;
-                border: 1px solid #3c3c3c;
-                border-radius: 3px;
-                color: #cccccc;
-                font-family: Consolas, monospace;
-                font-size: 10pt;
-            }
-            QTreeWidget::item:selected {
-                background-color: #264f78;
-                color: white;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                border-radius: 3px;
-                padding: 8px 16px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #1e90ff;
-            }
-            QLabel {
-                color: #cccccc;
-            }
-            QCheckBox {
-                color: #cccccc;
-            }
-            QHeaderView::section {
-                background-color: #2d2d2d;
-                color: #cccccc;
-                border: 1px solid #3c3c3c;
-                padding: 4px;
-                font-weight: bold;
-            }
-        """)
+        apply_dark_theme()
 
         layout = QVBoxLayout()
 
         # Title
         title = QLabel(f"Select files to transfer from: {os.path.basename(source_dir)}")
-        title.setFont(QFont("Arial", 12, QFont.Bold))
-        title.setStyleSheet("color: #0078d4;")
+        title.setFont(heading_font(14))
         title.setWordWrap(True)
         layout.addWidget(title)
 
@@ -151,7 +109,7 @@ class SourceCurationDialog(QDialog):
 
         # Status label
         self.status_label = QLabel("Loading...")
-        self.status_label.setStyleSheet("color: #999999; font-size: 10pt;")
+        self.status_label.setStyleSheet("color: #a2a7ad; font-size: 10pt;")
         layout.addWidget(self.status_label)
 
         # Confirm button
@@ -649,81 +607,18 @@ class GitHubCSVTransferWindow(QWidget):
         self.setMinimumSize(600, 500)
 
         # Apply dark theme
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                font-family: Arial;
-            }
-            QGroupBox {
-                font-weight: bold;
-                border: 1px solid #3c3c3c;
-                border-radius: 5px;
-                margin-top: 10px;
-                padding-top: 10px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px;
-                color: #0078d4;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                border-radius: 3px;
-                padding: 6px 14px;
-                font-size: 11px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #1e90ff;
-            }
-            QPushButton:disabled {
-                background-color: #3c3c3c;
-                color: #666666;
-            }
-            QLineEdit, QSpinBox {
-                background-color: #2d2d2d;
-                border: 1px solid #3c3c3c;
-                border-radius: 3px;
-                padding: 5px;
-                color: #cccccc;
-            }
-            QCheckBox {
-                color: #cccccc;
-            }
-            QProgressBar {
-                border: 1px solid #3c3c3c;
-                border-radius: 3px;
-                text-align: center;
-                background-color: #2d2d2d;
-            }
-            QProgressBar::chunk {
-                background-color: #0078d4;
-            }
-            QTextEdit {
-                background-color: #2d2d2d;
-                border: 1px solid #3c3c3c;
-                border-radius: 3px;
-                color: #cccccc;
-                font-family: Consolas, monospace;
-            }
-        """)
+        apply_dark_theme()
 
         layout = QVBoxLayout()
 
         # Title
         title = QLabel("Data Transfer Tool")
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        title.setStyleSheet("color: #0078d4;")
+        title.setFont(heading_font(20))
         layout.addWidget(title)
 
         # Description
         desc = QLabel("Transfer data files to a destination folder with optional automatic splitting for large files.")
-        desc.setFont(QFont("Arial", 10))
-        desc.setStyleSheet("color: #999999; font-style: italic; margin-bottom: 10px;")
+        desc.setStyleSheet("color: #a2a7ad; margin-bottom: 10px;")
         desc.setWordWrap(True)
         layout.addWidget(desc)
 
@@ -737,15 +632,17 @@ class GitHubCSVTransferWindow(QWidget):
         source_lbl.setFixedWidth(100)
         source_row.addWidget(source_lbl)
         self.source_label = QLabel("No folder selected")
-        self.source_label.setStyleSheet("color: #999999;")
+        self.source_label.setStyleSheet("color: #a2a7ad;")
         self.source_label.setWordWrap(True)
         source_row.addWidget(self.source_label, 1)
         self.source_btn = QPushButton("Browse")
         self.source_btn.setFixedWidth(80)
+        make_small(self.source_btn)
         self.source_btn.clicked.connect(self.select_source_folder)
         source_row.addWidget(self.source_btn)
         self.curate_btn = QPushButton("Curate")
         self.curate_btn.setFixedWidth(80)
+        make_small(self.curate_btn)
         self.curate_btn.clicked.connect(self.open_curation_dialog)
         self.curate_btn.setEnabled(False)
         self.curate_btn.setToolTip("Select which files and folders to include in the transfer")
@@ -758,11 +655,12 @@ class GitHubCSVTransferWindow(QWidget):
         dest_lbl.setFixedWidth(100)
         dest_row.addWidget(dest_lbl)
         self.dest_label = QLabel("No folder selected")
-        self.dest_label.setStyleSheet("color: #999999;")
+        self.dest_label.setStyleSheet("color: #a2a7ad;")
         self.dest_label.setWordWrap(True)
         dest_row.addWidget(self.dest_label, 1)
         self.dest_btn = QPushButton("Browse")
         self.dest_btn.setFixedWidth(80)
+        make_small(self.dest_btn)
         self.dest_btn.clicked.connect(self.select_dest_folder)
         dest_row.addWidget(self.dest_btn)
         folder_layout.addLayout(dest_row)
@@ -776,7 +674,7 @@ class GitHubCSVTransferWindow(QWidget):
 
         # File type checkboxes
         file_type_label = QLabel("File types to include:")
-        file_type_label.setStyleSheet("color: #cccccc; font-weight: bold;")
+        file_type_label.setStyleSheet("color: #e9eaec; font-weight: bold;")
         config_outer_layout.addWidget(file_type_label)
 
         file_type_row = QHBoxLayout()
@@ -806,7 +704,7 @@ class GitHubCSVTransferWindow(QWidget):
 
         # Container for dynamically detected "other" file type checkboxes
         self.other_types_label = QLabel("Other detected file types:")
-        self.other_types_label.setStyleSheet("color: #999999; font-style: italic;")
+        self.other_types_label.setStyleSheet("color: #a2a7ad; font-style: italic;")
         self.other_types_label.setVisible(False)
         config_outer_layout.addWidget(self.other_types_label)
 
@@ -851,7 +749,7 @@ class GitHubCSVTransferWindow(QWidget):
         progress_layout.addWidget(self.progress_bar)
 
         self.status_label = QLabel("Ready to transfer")
-        self.status_label.setStyleSheet("color: #999999;")
+        self.status_label.setStyleSheet("color: #a2a7ad;")
         progress_layout.addWidget(self.status_label)
 
         progress_group.setLayout(progress_layout)
@@ -875,14 +773,13 @@ class GitHubCSVTransferWindow(QWidget):
         self.transfer_btn = QPushButton("Start Transfer")
         self.transfer_btn.clicked.connect(self.start_transfer)
         self.transfer_btn.setMinimumHeight(36)
-        self.transfer_btn.setStyleSheet("font-size: 12px; font-weight: bold; padding: 8px;")
+        make_main(self.transfer_btn)
         button_layout.addWidget(self.transfer_btn, 1)
 
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.clicked.connect(self.cancel_transfer)
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.setMinimumHeight(36)
-        self.cancel_btn.setStyleSheet("font-size: 12px; font-weight: bold; padding: 8px;")
         button_layout.addWidget(self.cancel_btn, 1)
 
         layout.addLayout(button_layout)

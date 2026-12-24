@@ -46,7 +46,9 @@ from PyQt5.QtWidgets import (
     QSplitter, QSlider, QTextEdit, QSizePolicy
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QPoint
-from PyQt5.QtGui import QImage, QPixmap, QFont, QPainter, QPen, QColor, QPolygon
+from PyQt5.QtGui import QImage, QPixmap, QPainter, QPen, QColor, QPolygon
+
+from fnt.theme import apply_dark_theme, heading_font, make_small
 
 # Check for required dependencies
 try:
@@ -1669,143 +1671,7 @@ class ROIToolGUI(QMainWindow):
         _uarr_uri = self._uarr_path.replace("\\", "/")
 
         # Apply dark theme
-        QApplication.instance().setStyleSheet("""
-            QMainWindow { background-color: #1e1e1e; color: #d4d4d4; }
-            QWidget { background-color: #1e1e1e; color: #d4d4d4; }
-            QGroupBox {
-                font-weight: bold; font-size: 11px;
-                border: 1px solid #333333;
-                border-radius: 6px; margin-top: 6px; padding-top: 6px;
-                padding-bottom: 2px; color: #e0e0e0;
-                background-color: #252526;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin; left: 10px; padding: 0 6px;
-                background-color: #252526;
-            }
-            QPushButton {
-                background-color: #0078d4; color: white; border: none;
-                padding: 5px 12px; border-radius: 4px;
-                font-weight: 600; font-size: 11px;
-            }
-            QPushButton:hover { background-color: #1a8ae8; }
-            QPushButton:pressed { background-color: #005a9e; }
-            QPushButton:disabled { background-color: #333333; color: #666666; }
-            QLabel { color: #d4d4d4; background-color: transparent; font-size: 11px; }
-            QSpinBox, QDoubleSpinBox {
-                background-color: #2d2d30; color: #d4d4d4;
-                border: 1px solid #3f3f46; border-radius: 4px;
-                padding: 3px 6px; min-height: 18px;
-            }
-            QSpinBox:focus, QDoubleSpinBox:focus { border: 1px solid #0078d4; }
-            QSpinBox::up-button, QSpinBox::down-button,
-            QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
-                background-color: #0078d4; border: none; width: 18px;
-            }
-            QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover { background-color: #1a8ae8; }
-            QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background-color: #1a8ae8; }
-            QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
-                image: url(%s); width: 10px; height: 10px;
-            }
-            QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
-                image: url(%s); width: 10px; height: 10px;
-            }
-            QComboBox {
-                background-color: #2d2d30; color: #d4d4d4;
-                border: 1px solid #3f3f46; border-radius: 4px;
-                padding: 3px 8px; min-height: 18px;
-            }
-            QComboBox:focus { border: 1px solid #0078d4; }
-            QComboBox::drop-down {
-                border: none; width: 20px;
-                background-color: #0078d4; border-radius: 0 4px 4px 0;
-            }
-            QComboBox::down-arrow {
-                image: url(%s); width: 10px; height: 10px;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #2d2d30; color: #d4d4d4;
-                border: 1px solid #3f3f46; selection-background-color: #0078d4;
-            }
-            QSlider::groove:horizontal {
-                border: none; height: 4px; border-radius: 2px;
-                background-color: #3f3f46;
-            }
-            QSlider::handle:horizontal {
-                background-color: #0078d4; width: 14px; height: 14px;
-                margin: -5px 0; border-radius: 7px;
-            }
-            QSlider::handle:horizontal:hover { background-color: #1a8ae8; }
-            QSlider::sub-page:horizontal { background-color: #0078d4; border-radius: 2px; }
-            QSlider::groove:horizontal:disabled { background-color: #2d2d30; }
-            QSlider::handle:horizontal:disabled { background-color: #555555; }
-            QSlider::sub-page:horizontal:disabled { background-color: #3f3f46; }
-            QListWidget {
-                background-color: #1e1e1e; color: #d4d4d4;
-                border: 1px solid #333333; border-radius: 4px;
-            }
-            QListWidget::item { padding: 4px 6px; border-bottom: 1px solid #2d2d30; }
-            QListWidget::item:selected { background-color: #0078d4; border-radius: 2px; }
-            QListWidget::item:hover { background-color: #2d2d30; }
-            QTableWidget {
-                background-color: #1e1e1e; color: #d4d4d4;
-                border: 1px solid #333333; gridline-color: #2d2d30;
-            }
-            QTableWidget::item { padding: 4px; }
-            QTableWidget::item:selected { background-color: #0078d4; }
-            QHeaderView::section {
-                background-color: #252526; color: #d4d4d4;
-                border: 1px solid #333333; padding: 4px;
-            }
-            QCheckBox { color: #d4d4d4; spacing: 6px; font-size: 11px; }
-            QCheckBox::indicator {
-                width: 14px; height: 14px; border: 1px solid #555; border-radius: 3px;
-                background-color: #2d2d30;
-            }
-            QCheckBox::indicator:hover {
-                border-color: #2979ff;
-            }
-            QProgressBar {
-                border: 1px solid #3f3f46; border-radius: 4px;
-                background-color: #2d2d30; text-align: center;
-                color: #d4d4d4; min-height: 16px;
-            }
-            QProgressBar::chunk { background-color: #0078d4; border-radius: 3px; }
-            QScrollBar:vertical {
-                background-color: transparent; width: 8px; border-radius: 4px;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #555555; border-radius: 4px; min-height: 20px;
-            }
-            QScrollBar::handle:vertical:hover { background-color: #777777; }
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
-            QScrollBar:horizontal {
-                background-color: transparent; height: 8px; border-radius: 4px;
-            }
-            QScrollBar::handle:horizontal {
-                background-color: #555555; border-radius: 4px; min-width: 20px;
-            }
-            QScrollBar::handle:horizontal:hover { background-color: #777777; }
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
-            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }
-            QToolTip {
-                background-color: #2d2d30; color: #d4d4d4;
-                border: 1px solid #3f3f46; border-radius: 4px;
-                padding: 4px 8px; font-size: 11px;
-            }
-            QCheckBox::indicator:checked {
-                border-color: #2979ff;
-                background-color: #2979ff;
-                image: url(%s);
-            }
-            QSplitter::handle:horizontal {
-                background-color: #333333; width: 3px;
-            }
-            QSplitter::handle:horizontal:hover {
-                background-color: #0078d4;
-            }
-        """ % (_uarr_uri, _darr_uri, _darr_uri, _chk_uri))
+        apply_dark_theme()
 
         # Main layout with resizable splitter
         splitter = QSplitter(Qt.Horizontal)
@@ -1837,8 +1703,7 @@ class ROIToolGUI(QMainWindow):
         
         # Title
         title = QLabel("ROI Analysis Tool")
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; margin: 10px;")
+        title.setFont(heading_font(20))
         layout.addWidget(title)
         
         # Scroll area for all sections
@@ -1884,11 +1749,11 @@ class ROIToolGUI(QMainWindow):
         
         # Buttons
         btn_layout = QHBoxLayout()
-        self.btn_add_folder = QPushButton("📁 Add Folder")
+        self.btn_add_folder = QPushButton("Add Folder")
         self.btn_add_folder.clicked.connect(self.add_folder)
         btn_layout.addWidget(self.btn_add_folder)
         
-        self.btn_add_videos = QPushButton("🎬 Add Video(s)")
+        self.btn_add_videos = QPushButton("Add Video(s)")
         self.btn_add_videos.clicked.connect(self.add_videos)
         btn_layout.addWidget(self.btn_add_videos)
 
@@ -1898,7 +1763,7 @@ class ROIToolGUI(QMainWindow):
         self.btn_remove_video.setToolTip("Remove the selected video from the list")
         btn_layout.addWidget(self.btn_remove_video)
 
-        self.btn_clear_videos = QPushButton("🗑️ Clear All")
+        self.btn_clear_videos = QPushButton("Clear All")
         self.btn_clear_videos.clicked.connect(self.clear_videos)
         btn_layout.addWidget(self.btn_clear_videos)
         layout.addLayout(btn_layout)
@@ -1917,6 +1782,7 @@ class ROIToolGUI(QMainWindow):
         
         self.btn_prev = QPushButton("▲")
         self.btn_prev.setMaximumWidth(40)
+        make_small(self.btn_prev)
         self.btn_prev.clicked.connect(self.previous_video)
         self.btn_prev.setEnabled(False)
         self.btn_prev.setToolTip("Previous video")
@@ -1924,6 +1790,7 @@ class ROIToolGUI(QMainWindow):
         
         self.btn_next = QPushButton("▼")
         self.btn_next.setMaximumWidth(40)
+        make_small(self.btn_next)
         self.btn_next.clicked.connect(self.next_video)
         self.btn_next.setEnabled(False)
         self.btn_next.setToolTip("Next video")
@@ -1945,7 +1812,7 @@ class ROIToolGUI(QMainWindow):
         layout.setContentsMargins(6, 10, 6, 4)
         
         label = QLabel("Define arena boundary (optional)")
-        label.setStyleSheet("color: #999999; font-style: italic;")
+        label.setStyleSheet("color: #a2a7ad; font-style: italic;")
         layout.addWidget(label)
         
         self.btn_set_tracking_area = QPushButton("Draw Tracking Area")
@@ -2000,7 +1867,7 @@ class ROIToolGUI(QMainWindow):
         
         # ROI table with priority ordering
         priority_label = QLabel("ROI Priority (select row and use arrows, top = highest priority):")
-        priority_label.setStyleSheet("color: #999999; font-style: italic; font-size: 10px; margin-top: 5px;")
+        priority_label.setStyleSheet("color: #a2a7ad; font-style: italic; font-size: 10px; margin-top: 5px;")
         layout.addWidget(priority_label)
         
         # Table and arrow buttons in horizontal layout
@@ -2023,6 +1890,7 @@ class ROIToolGUI(QMainWindow):
         
         self.btn_move_up = QPushButton("▲")
         self.btn_move_up.setMaximumWidth(40)
+        make_small(self.btn_move_up)
         self.btn_move_up.setEnabled(False)
         self.btn_move_up.clicked.connect(self.move_roi_up)
         self.btn_move_up.setToolTip("Move ROI up (higher priority)")
@@ -2030,6 +1898,7 @@ class ROIToolGUI(QMainWindow):
         
         self.btn_move_down = QPushButton("▼")
         self.btn_move_down.setMaximumWidth(40)
+        make_small(self.btn_move_down)
         self.btn_move_down.setEnabled(False)
         self.btn_move_down.clicked.connect(self.move_roi_down)
         self.btn_move_down.setToolTip("Move ROI down (lower priority)")
@@ -2138,7 +2007,7 @@ class ROIToolGUI(QMainWindow):
         video_options_layout.setContentsMargins(20, 0, 0, 0)  # Indent
         
         video_label = QLabel("Video Display Options:")
-        video_label.setStyleSheet("color: #999999; font-style: italic; font-size: 10px;")
+        video_label.setStyleSheet("color: #a2a7ad; font-style: italic; font-size: 10px;")
         video_options_layout.addWidget(video_label)
         
         self.chk_show_tracking_area = QCheckBox("Show tracking area boundary")
@@ -2167,7 +2036,7 @@ class ROIToolGUI(QMainWindow):
         track_options_layout.setContentsMargins(0, 5, 0, 0)
         
         track_label = QLabel("Track Options (when tracks detected):")
-        track_label.setStyleSheet("color: #999999; font-style: italic; font-size: 10px;")
+        track_label.setStyleSheet("color: #a2a7ad; font-style: italic; font-size: 10px;")
         track_options_layout.addWidget(track_label)
         
         # Trail length option
@@ -2212,11 +2081,6 @@ class ROIToolGUI(QMainWindow):
 
         # Apply config to all videos
         self.btn_apply_all = QPushButton("Apply Configuration to All Videos")
-        self.btn_apply_all.setStyleSheet(
-            "QPushButton { background-color: #37474f; }"
-            "QPushButton:hover { background-color: #455a64; }"
-            "QPushButton:disabled { background-color: #333333; color: #666666; }"
-        )
         self.btn_apply_all.setToolTip(
             "Copy the current video's tracking area, ROIs, keypoints, and\n"
             "export settings to all other loaded videos."
@@ -2227,12 +2091,12 @@ class ROIToolGUI(QMainWindow):
         
         # Processing queue list
         queue_label = QLabel("Processing Queue:")
-        queue_label.setStyleSheet("color: #999999; font-style: italic; font-size: 10px; margin-top: 5px;")
+        queue_label.setStyleSheet("color: #a2a7ad; font-style: italic; font-size: 10px; margin-top: 5px;")
         layout.addWidget(queue_label)
         
         self.queue_list = QListWidget()
         self.queue_list.setMinimumHeight(80)
-        self.queue_list.setStyleSheet("background-color: #1e1e1e; border: 1px solid #333333;")
+        self.queue_list.setStyleSheet("background-color: #232527; border: 1px solid #383b3f;")
         layout.addWidget(self.queue_list, 1)
 
         # Processing buttons
@@ -2243,11 +2107,6 @@ class ROIToolGUI(QMainWindow):
         btn_layout.addWidget(self.btn_process)
 
         self.btn_cancel = QPushButton("Cancel")
-        self.btn_cancel.setStyleSheet(
-            "QPushButton { background-color: #c62828; }"
-            "QPushButton:hover { background-color: #e53935; }"
-            "QPushButton:disabled { background-color: #333333; color: #666666; }"
-        )
         self.btn_cancel.clicked.connect(self.cancel_processing)
         self.btn_cancel.setEnabled(False)
         btn_layout.addWidget(self.btn_cancel)
@@ -2261,15 +2120,15 @@ class ROIToolGUI(QMainWindow):
 
         # Processing status log
         log_label = QLabel("Processing Status Log:")
-        log_label.setStyleSheet("color: #999999; font-style: italic; font-size: 10px; margin-top: 5px;")
+        log_label.setStyleSheet("color: #a2a7ad; font-style: italic; font-size: 10px; margin-top: 5px;")
         layout.addWidget(log_label)
 
         self.processing_log = QTextEdit()
         self.processing_log.setReadOnly(True)
         self.processing_log.setMinimumHeight(100)
         self.processing_log.setStyleSheet(
-            "background-color: #1a1a1a; border: 1px solid #333333; "
-            "color: #cccccc; font-family: monospace; font-size: 10px;"
+            "background-color: #232527; border: 1px solid #383b3f; "
+            "color: #e9eaec; font-family: monospace; font-size: 10px;"
         )
         layout.addWidget(self.processing_log, 1)
 
@@ -2288,13 +2147,12 @@ class ROIToolGUI(QMainWindow):
         
         # Preview label
         preview_label = QLabel("Video Preview")
-        preview_label.setFont(QFont("Arial", 12, QFont.Bold))
-        preview_label.setStyleSheet("color: #0078d4;")
+        preview_label.setFont(heading_font(14))
         layout.addWidget(preview_label)
         
         # Preview frame
         self.preview_label = QLabel()
-        self.preview_label.setStyleSheet("border: 2px solid #333333; background-color: #1e1e1e;")
+        self.preview_label.setStyleSheet("border: 2px solid #383b3f; background-color: #232527;")
         self.preview_label.setAlignment(Qt.AlignCenter)
         self.preview_label.setMinimumSize(800, 600)
         self.preview_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
@@ -2310,7 +2168,7 @@ class ROIToolGUI(QMainWindow):
         self.slider_frame.valueChanged.connect(self._on_frame_scrub)
         scrub_row.addWidget(self.slider_frame, 1)
         self.lbl_frame_num = QLabel("0 / 0")
-        self.lbl_frame_num.setStyleSheet("color: #cccccc; font-size: 10px;")
+        self.lbl_frame_num.setStyleSheet("color: #e9eaec; font-size: 10px;")
         self.lbl_frame_num.setMinimumWidth(80)
         scrub_row.addWidget(self.lbl_frame_num)
         layout.addLayout(scrub_row)
@@ -3626,7 +3484,7 @@ class ROIToolGUI(QMainWindow):
             item = self.queue_list.item(i)
             text = item.text().lstrip("○● ✓✔✘ ")
             item.setText(f"○ {text}")
-            item.setForeground(QColor("#999999"))
+            item.setForeground(QColor("#a2a7ad"))
 
         self.processor = ROIProcessor(videos_to_process, output_mode=output_mode)
         self.processor.progress.connect(self.update_progress)

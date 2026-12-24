@@ -116,13 +116,13 @@ class _Tile(QFrame):
 
     def __init__(self, slot: int, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("QFrame { background-color: #141414; border: 1px solid #333; "
+        self.setStyleSheet("QFrame { background-color: #141414; border: 1px solid #383b3f; "
                            "border-radius: 3px; }")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 3, 4, 3)
         lay.setSpacing(2)
         self.lbl_name = QLabel(f"Worker {slot + 1}: waiting")
-        self.lbl_name.setStyleSheet("color: #cccccc; font-size: 10px; border: none;")
+        self.lbl_name.setStyleSheet("color: #e9eaec; font-size: 10px; border: none;")
         self.lbl_img = QLabel()
         self.lbl_img.setAlignment(Qt.AlignCenter)
         self.lbl_img.setMinimumSize(80, 45)
@@ -131,10 +131,10 @@ class _Tile(QFrame):
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(5)
-        self.bar.setStyleSheet("QProgressBar { background-color: #2a2a2a; border: none; }"
-                               "QProgressBar::chunk { background-color: #2979ff; }")
+        self.bar.setStyleSheet("QProgressBar { background-color: #232527; border: none; }"
+                               "QProgressBar::chunk { background-color: #17a2e0; }")
         self.lbl_stats = QLabel("")
-        self.lbl_stats.setStyleSheet("color: #999999; font-size: 10px; border: none;")
+        self.lbl_stats.setStyleSheet("color: #a2a7ad; font-size: 10px; border: none;")
         lay.addWidget(self.lbl_name)
         lay.addWidget(self.lbl_img, 1)
         lay.addWidget(self.bar)
@@ -170,7 +170,7 @@ class InferenceGrid(QWidget):
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(4)
         self.lbl_summary = QLabel("")
-        self.lbl_summary.setStyleSheet("color: #cccccc; font-size: 11px; font-weight: bold;")
+        self.lbl_summary.setStyleSheet("color: #e9eaec; font-size: 11px; font-weight: bold;")
         lay.addWidget(self.lbl_summary)
         self._grid_host = QWidget()
         self._grid = QGridLayout(self._grid_host)
@@ -203,7 +203,7 @@ class InferenceGrid(QWidget):
             self._names[slot] = name
             t = self.tiles[slot]
             t.lbl_name.setText(f"{idx + 1}. {name}")
-            t.lbl_name.setStyleSheet("color: #cccccc; font-size: 10px; border: none;")
+            t.lbl_name.setStyleSheet("color: #e9eaec; font-size: 10px; border: none;")
             t.bar.setValue(0)
             t.lbl_stats.setText("loading the model…")
 

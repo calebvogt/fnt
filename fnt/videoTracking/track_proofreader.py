@@ -41,6 +41,8 @@ from PyQt5.QtGui import (
     QPainter, QColor, QPen, QBrush, QImage, QPixmap,
 )
 
+from fnt.theme import apply_dark_theme, make_main
+
 from .track_store import TrackMaskReader, trajectories_dataframe
 
 # Distinct, colour-blind-friendly-ish palette for track identities. Identity is
@@ -250,18 +252,7 @@ class TrackProofreaderDialog(QDialog):
         self.setWindowTitle(f"Track Proofreader — {os.path.basename(tracks_h5)}")
         self.setMinimumSize(940, 680)
         self.resize(1180, 820)
-        self.setStyleSheet(
-            "QDialog, QWidget { background-color: #2b2b2b; color: #cccccc; }"
-            "QGroupBox { border: 1px solid #555; border-radius: 4px; "
-            "margin-top: 8px; padding-top: 12px; font-weight: bold; }"
-            "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }"
-            "QPushButton { background-color: #3c3c3c; border: 1px solid #555; "
-            "border-radius: 3px; padding: 5px 10px; }"
-            "QPushButton:hover { background-color: #4a4a4a; }"
-            "QPushButton:disabled { color: #666; background-color: #333; }"
-            "QListWidget { background-color: #1e1e1e; border: 1px solid #444; }"
-            "QListWidget::item:selected { background-color: #2979ff; color: white; }"
-        )
+        apply_dark_theme()
 
         self.reader = TrackMaskReader(tracks_h5)
         self.tracks_h5 = tracks_h5
@@ -305,8 +296,8 @@ class TrackProofreaderDialog(QDialog):
         self.slider.setMaximum(max(0, self._n_frames() - 1))
         self.slider.valueChanged.connect(self._show_frame)
         self.slider.setStyleSheet(
-            "QSlider::groove:horizontal { background: #3c3c3c; height: 6px; border-radius: 3px; }"
-            "QSlider::handle:horizontal { background: #2979ff; width: 12px; "
+            "QSlider::groove:horizontal { background: #383b3f; height: 6px; border-radius: 3px; }"
+            "QSlider::handle:horizontal { background: #17a2e0; width: 12px; "
             "margin: -4px 0; border-radius: 6px; }"
         )
         nav.addWidget(self.slider, 1)
@@ -338,7 +329,7 @@ class TrackProofreaderDialog(QDialog):
         self.track_list.itemDoubleClicked.connect(self._goto_track_start)
         gv.addWidget(self.track_list)
         self.lbl_sel = QLabel("Select a track")
-        self.lbl_sel.setStyleSheet("color: #999; font-size: 10px;")
+        self.lbl_sel.setStyleSheet("color: #a2a7ad; font-size: 10px;")
         self.lbl_sel.setWordWrap(True)
         gv.addWidget(self.lbl_sel)
         rv.addWidget(g_tracks, 1)
@@ -348,11 +339,6 @@ class TrackProofreaderDialog(QDialog):
         fv.setSpacing(4)
 
         self.btn_swap = QPushButton("Swap IDs from this frame →")
-        self.btn_swap.setStyleSheet(
-            "QPushButton { background-color: #2979ff; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #448aff; }"
-            "QPushButton:disabled { background-color: #333; color: #666; }"
-        )
         self.btn_swap.setToolTip(
             "Exchange the two selected tracks for every frame from the\n"
             "playhead onward — the fix for an identity swap at a crossing.\n"
@@ -376,11 +362,6 @@ class TrackProofreaderDialog(QDialog):
         fv.addWidget(self.btn_rename)
 
         self.btn_delete = QPushButton("Delete track")
-        self.btn_delete.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #e53935; }"
-            "QPushButton:disabled { background-color: #333; color: #666; }"
-        )
         self.btn_delete.setToolTip(
             "Drop the selected track from the output — for reflections,\n"
             "shadows, or a hand entering the arena. Masks stay in the store,\n"
@@ -415,15 +396,10 @@ class TrackProofreaderDialog(QDialog):
 
         bottom = QHBoxLayout()
         self.lbl_status = QLabel("")
-        self.lbl_status.setStyleSheet("color: #999; font-size: 11px;")
+        self.lbl_status.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         bottom.addWidget(self.lbl_status, 1)
         self.btn_save = QPushButton("Save Corrections")
-        self.btn_save.setStyleSheet(
-            "QPushButton { background-color: #2e7d32; color: white; "
-            "font-weight: bold; padding: 6px 14px; }"
-            "QPushButton:hover { background-color: #388e3c; }"
-            "QPushButton:disabled { background-color: #333; color: #666; }"
-        )
+        make_main(self.btn_save)
         self.btn_save.setToolTip(
             "Write corrected identities into the track store and regenerate\n"
             "trajectories.csv. The original CSV is kept as\n"

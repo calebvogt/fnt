@@ -16,7 +16,8 @@ from PyQt5.QtWidgets import (
     QMessageBox, QListWidget
 )
 from PyQt5.QtCore import QThread, pyqtSignal, QTimer
-from PyQt5.QtGui import QFont
+
+from fnt.theme import apply_dark_theme, heading_font, make_main
 
 
 class RenderWorker(QThread):
@@ -187,92 +188,19 @@ class RenderVideosWindow(QWidget):
         self.setMinimumSize(800, 600)
         
         # Apply dark theme styling
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #2b2b2b;
-                color: #cccccc;
-            }
-            QPushButton {
-                background-color: #0078d4;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #1084d8;
-            }
-            QPushButton:pressed {
-                background-color: #006cc1;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-                color: #666666;
-            }
-            QGroupBox {
-                border: 2px solid #3f3f3f;
-                border-radius: 5px;
-                margin-top: 10px;
-                font-weight: bold;
-                padding-top: 10px;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px 0 5px;
-            }
-            QLabel {
-                color: #cccccc;
-            }
-            QTextEdit {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                font-family: 'Consolas', 'Courier New', monospace;
-            }
-            QListWidget {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-            }
-            QComboBox {
-                background-color: #1e1e1e;
-                color: #cccccc;
-                border: 1px solid #3f3f3f;
-                border-radius: 3px;
-                padding: 5px;
-            }
-            QComboBox::drop-down {
-                border: none;
-            }
-            QComboBox::down-arrow {
-                image: none;
-                border-left: 5px solid transparent;
-                border-right: 5px solid transparent;
-                border-top: 5px solid #cccccc;
-                margin-right: 5px;
-            }
-            QCheckBox {
-                color: #cccccc;
-                spacing: 8px;
-            }
-        """)
+        apply_dark_theme()
         
         # Main layout
         main_layout = QVBoxLayout()
         
         # Title
         title = QLabel("SLEAP Batch Video Rendering")
-        title.setFont(QFont("Arial", 16, QFont.Bold))
-        title.setStyleSheet("color: #0078d4; margin: 10px;")
+        title.setFont(heading_font(20))
         main_layout.addWidget(title)
         
         # Description
         desc = QLabel("Render tracked videos from existing .slp prediction files")
-        desc.setStyleSheet("color: #999999; margin-bottom: 10px;")
+        desc.setStyleSheet("color: #a2a7ad; margin-bottom: 10px;")
         main_layout.addWidget(desc)
         
         # File Selection Section
@@ -281,11 +209,11 @@ class RenderVideosWindow(QWidget):
         
         # File selection buttons
         btn_layout = QHBoxLayout()
-        self.btn_select_folder = QPushButton("📁 Select Folder(s)")
+        self.btn_select_folder = QPushButton("Select Folder(s)")
         self.btn_select_folder.clicked.connect(self.select_folders)
-        self.btn_select_files = QPushButton("📄 Select Individual Files")
+        self.btn_select_files = QPushButton("Select Individual Files")
         self.btn_select_files.clicked.connect(self.select_files)
-        self.btn_clear = QPushButton("🗑️ Clear Selection")
+        self.btn_clear = QPushButton("Clear Selection")
         self.btn_clear.clicked.connect(self.clear_selection)
         
         btn_layout.addWidget(self.btn_select_folder)
@@ -326,44 +254,15 @@ class RenderVideosWindow(QWidget):
         # Run and Stop Buttons
         btn_layout = QHBoxLayout()
         
-        self.btn_run = QPushButton("▶️ Start Rendering")
+        self.btn_run = QPushButton("Start Rendering")
         self.btn_run.setMinimumHeight(50)
-        self.btn_run.setStyleSheet("""
-            QPushButton {
-                background-color: #16825d;
-                font-size: 14px;
-            }
-            QPushButton:hover {
-                background-color: #1a9667;
-            }
-            QPushButton:pressed {
-                background-color: #127352;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-            }
-        """)
+        make_main(self.btn_run)
         self.btn_run.clicked.connect(self.start_rendering)
         btn_layout.addWidget(self.btn_run)
         
-        self.btn_stop = QPushButton("⏹️ Stop Rendering")
+        self.btn_stop = QPushButton("Stop Rendering")
         self.btn_stop.setMinimumHeight(50)
         self.btn_stop.setEnabled(False)
-        self.btn_stop.setStyleSheet("""
-            QPushButton {
-                background-color: #c42b1c;
-                font-size: 14px;
-            }
-            QPushButton:hover {
-                background-color: #d83b2c;
-            }
-            QPushButton:pressed {
-                background-color: #a82010;
-            }
-            QPushButton:disabled {
-                background-color: #3f3f3f;
-            }
-        """)
         self.btn_stop.clicked.connect(self.stop_rendering)
         btn_layout.addWidget(self.btn_stop)
         
