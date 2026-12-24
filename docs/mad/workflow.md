@@ -92,7 +92,8 @@ Three tools, one key each:
 | **E** | Eraser | Trim a proposal. |
 
 **Enter** confirms the pending mask and saves it as a training example.
-**Esc** / **Clear** discards it. **U** undoes the last one.
+**Esc** / **Clear** discards it. **U** takes back the last stroke; **Ctrl+Z**
+undoes the last decision.
 
 **What to label — decide once, write it down, hold to it.** The model learns
 the boundary you draw; an inconsistent boundary teaches it that the boundary
@@ -352,7 +353,10 @@ For an overnight run without the GUI:
 mad analyze --model <project>/models/<run>/weights.pt --input <folder> --device cuda
 ```
 
-It resumes the same way (`--no-resume` to force a redo).
+It resumes the same way (`--no-resume` to force a redo). Closing the MAD window
+during a run asks first, then finishes the recording it is on. A recording whose
+`.mad` file could not be written (a dropped network drive, say) is listed as
+failed, not as done.
 
 **Batch Run Summary** (`Ctrl+B`) is the triage view: per-file detection counts,
 calls per minute, scan speed. Sort by detections, filter to files with calls or
@@ -437,5 +441,11 @@ Columns are documented in the technical reference.
 - **Resume skipped files it should have analyzed / analyzed files it should
   have skipped.** Resume keys on model *and* threshold *and* min-blob *and* the
   merge options. Change any of them and prior results are correctly not reused.
+  The last run over a file decides: a file run with model A and then with model B
+  is not done for A.
+- **"Recordings cannot be found" when training starts.** Their labels are in the
+  `.mad` files beside them, so training would leave those labels out. Connect the
+  drive they are on, or choose to train without them (`mad train
+  --allow-missing` on the command line).
 - **Accept-All on a file with the score filter set** only accepts the visible
   calls. That is intentional; the count label tells you how many are hidden.
