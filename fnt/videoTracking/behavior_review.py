@@ -410,6 +410,7 @@ class BehaviorReviewWindow(QWidget):
             "X  split at the playhead · M  merge with the part before\n"
             ", / .  step a frame · click the timeline to jump · W  swap actor and recipient")
         self.lbl_keys.setStyleSheet("color: #a2a7ad; font-size: 11px;")
+        self.lbl_keys.setWordWrap(True)
         left.addWidget(self.lbl_keys)
         self.lbl_progress = QLabel("")
         left.addWidget(self.lbl_progress)
@@ -434,26 +435,39 @@ class BehaviorReviewWindow(QWidget):
             "● nose &nbsp; ○ tail base &nbsp; — spine &nbsp; · &nbsp; "
             "yellow border = the bout, grey = 0.5 s either side; timeline: the bout's parts")
         legend.setStyleSheet("color: #a2a7ad; font-size: 11px;")
+        legend.setWordWrap(True)
         right.addWidget(legend)
-        row = QHBoxLayout()
-        for text, slot in (("< Back (B)", self.prev_bout), ("Accept (A)", self.accept),
+        rows = QGridLayout()            # two rows: one row of all the buttons is wider than a laptop screen
+        rows.setSpacing(4)
+        for i, (text, slot) in enumerate((("< Back (B)", self.prev_bout), ("Accept (A)", self.accept),
                            ("Reject (R)", self.reject), ("⚑ Needs review (V)", self.flag), ("Split (X)", self.split),
                            ("Merge (M)", self.merge), ("Swap roles (W)", self.swap_roles),
                            ("Head/tail swapped (F)", self.flip), ("Skip (S)", self.skip), ("Undo (Z)", self.undo),
                            ("Play/Pause (Space)", self.toggle_play), ("Save clip (C)", self.save_clip),
                            ("Speed trace (T)", self.toggle_speed),
-                           ("Next (N) >", self.next_bout)):
+                           ("Next (N) >", self.next_bout))):
             btn = QPushButton(text)
             btn.setFocusPolicy(Qt.NoFocus)
             btn.clicked.connect(lambda _=False, s=slot: s())
-            row.addWidget(btn)
-        right.addLayout(row)
+            rows.addWidget(btn, i // 7, i % 7)
+        right.addLayout(rows)
         self.clip_note = QLabel("")
         self.clip_note.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         self.clip_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
         right.addWidget(self.clip_note)
         root.addLayout(right, 1)
-        self.resize(1400, 980)
+        self._fit_screen()
+
+    def _fit_screen(self):
+        """Open at 1400 x 980, or as large as the screen allows, centred."""
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            self.resize(1400, 980)
+            return
+        free = screen.availableGeometry()
+        w, h = min(1400, free.width() - 20), min(980, free.height() - 40)     # 40: the title bar
+        self.resize(w, h)
+        self.move(free.x() + (free.width() - w) // 2, free.y() + (free.height() - h - 30) // 2)
 
     def _proposed(self, b: Optional[Dict] = None) -> str:
         b = b or self.bouts[self.idx]
@@ -1042,6 +1056,12 @@ class BehaviorReviewWindow(QWidget):
         super().closeEvent(e)
 
 
+def _view_room() -> int:
+    """Largest view side this screen can show with the text and buttons around it."""
+    screen = QApplication.primaryScreen()
+    return screen.availableGeometry().height() - BAR - 220 if screen is not None else 4000
+
+
 @plain_errors
 def main(argv=None):
     p = argparse.ArgumentParser(prog="behavior-review",
@@ -1052,7 +1072,7 @@ def main(argv=None):
                    help="Comma-separated behaviours for keys 1-9, 0, -, =, H, O (default: the rodent set).")
     p.add_argument("--view-size", type=int, default=VIEW, metavar="PX",
                    help="Side of the video view in screen pixels (default: %(default)s). Larger helps when a "
-                        "bout shows a whole room and the animals are small.")
+                        "bout shows a whole room and the animals are small. Reduced if the screen is too small.")
     args = p.parse_args(argv)
     if not 200 <= args.view_size <= 4000:
         p.error("--view-size must be between 200 and 4000")
@@ -1063,6 +1083,7 @@ def main(argv=None):
     except Exception:
         pass
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    globals()["VIEW"] = max(200, min(VIEW, _view_room()))
     eth = [s.strip() for s in args.ethogram.split(",") if s.strip()] or None
     win = BehaviorReviewWindow(args.bouts, eth)
     win.show()

@@ -372,7 +372,23 @@ def test_paths_beside_the_list_are_found_wherever_the_folder_is(monkeypatch):
         monkeypatch.undo()
 
 
+def test_a_view_too_big_for_the_screen_is_reduced_and_the_window_fits(monkeypatch):
+    monkeypatch.setattr(br, "VIEW", br.VIEW)              # put back afterwards
+    monkeypatch.setattr(br, "_view_room", lambda: 300)
+    monkeypatch.setattr(QApplication, "exec_", lambda *a: 0)
+    seen = []
+    monkeypatch.setattr(br.BehaviorReviewWindow, "show", lambda self: seen.append(self))
+    with tempfile.TemporaryDirectory() as tmp:
+        with pytest.raises(SystemExit):
+            br.main(["--bouts", make_session(tmp), "--view-size", "860"])
+        win = seen[0]
+        assert win.view.minimumWidth() == 300
+        assert win.minimumSizeHint().width() < 1500       # the buttons fit a laptop screen
+        win.close()
+
+
 def test_view_size_sets_the_side_of_the_video(monkeypatch):
+    monkeypatch.setattr(br, "_view_room", lambda: 4000)
     monkeypatch.setattr(br, "VIEW", br.VIEW)              # put back afterwards
     monkeypatch.setattr(QApplication, "exec_", lambda *a: 0)
     seen = []
