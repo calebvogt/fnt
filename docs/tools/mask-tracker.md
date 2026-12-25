@@ -1038,6 +1038,9 @@ reject or relabel each one):
 python -m fnt.videoTracking.behavior_review --bouts <folder>/bouts.csv
 ```
 
+`--view-size 860` makes the video bigger (640 screen pixels a side unless you say
+otherwise), which helps when a bout shows a whole room.
+
 In that window **Save clip (C)** writes the bout on screen, as shown (labels,
 border, timeline), to an MP4 in a `clips` folder beside `bouts.csv`. Labels sit
 on see-through plates, so an animal passing behind one stays visible. **⚑ Needs

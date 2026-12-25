@@ -103,7 +103,7 @@ LABEL_COLOURS = [(0, 159, 230), (233, 180, 86), (115, 158, 0), (66, 228, 240), (
                  (90, 60, 160), (120, 200, 200), (60, 130, 60), (140, 140, 140)]
 SPEED_BAR = 110        # height of the speed trace under the clip (tracks with a speed column)
 PAD_S = 0.5            # context shown before and after each bout
-VIEW = 640             # side of the square view, px
+VIEW = 640             # side of the square view, px (--view-size)
 BAR = 34               # timeline height, px
 REVIEW_FIELDS = ["bout_id", "seg", "frame0", "frame1", "kind", "decision", "label", "actor",
                  "recipient", "actor_label", "recipient_label", "flipped", "reviewed_at"]
@@ -1043,7 +1043,13 @@ def main(argv=None):
     p.add_argument("--bouts", required=True, help="Bouts CSV (video, frame0, frame1, kind, ...).")
     p.add_argument("--ethogram", default="",
                    help="Comma-separated behaviours for keys 1-9, 0, -, =, H, O (default: the rodent set).")
+    p.add_argument("--view-size", type=int, default=VIEW, metavar="PX",
+                   help="Side of the video view in screen pixels (default: %(default)s). Larger helps when a "
+                        "bout shows a whole room and the animals are small.")
     args = p.parse_args(argv)
+    if not 200 <= args.view_size <= 4000:
+        p.error("--view-size must be between 200 and 4000")
+    globals()["VIEW"] = args.view_size
     try:
         from .mask_tracker_gui import _host_like_startup
         _host_like_startup()

@@ -356,5 +356,21 @@ def test_a_bout_of_several_pairs_marks_the_pair_under_way():
         win.close()
 
 
+def test_view_size_sets_the_side_of_the_video(monkeypatch):
+    monkeypatch.setattr(br, "VIEW", br.VIEW)              # put back afterwards
+    monkeypatch.setattr(QApplication, "exec_", lambda *a: 0)
+    seen = []
+    monkeypatch.setattr(br.BehaviorReviewWindow, "show", lambda self: seen.append(self))
+    with tempfile.TemporaryDirectory() as tmp:
+        with pytest.raises(SystemExit) as e:
+            br.main(["--bouts", make_session(tmp), "--view-size", "860"])
+        assert e.value.code == 0
+        assert seen[0]._frames[0].shape[1] == 860 and seen[0].view.minimumWidth() == 860
+        seen[0].close()
+        with pytest.raises(SystemExit) as e:
+            br.main(["--bouts", make_session(tmp), "--view-size", "20"])
+        assert e.value.code not in (0, None)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
