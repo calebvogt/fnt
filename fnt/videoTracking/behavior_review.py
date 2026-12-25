@@ -28,6 +28,9 @@ Mask Tracker track store) for the masks and spines, ``segments`` and ``bout_id``
 with positions only (``cx``, ``cy``: motion-particle tracks, see :mod:`trail_chase`) show
 each of the two animals as a ring in its role's colour.
 
+File paths may be relative to the bouts CSV, so a folder holding the list and its clips can
+be copied to another computer and reviewed there.
+
 Decisions go to ``<bouts>_review.csv`` beside it after every decision, one row per
 segment (write-then-rename), so a session can stop at any point and pick up where it
 left off.
@@ -152,6 +155,10 @@ def load_bouts(path: str) -> List[Dict]:
         for k in ("video", "frame0", "frame1", "kind"):
             if not r.get(k):
                 raise ValueError(f"{path} row {i + 1}: no '{k}'")
+        for k in ("video", "tracks_csv", "tracks_h5"):       # beside the list: a session folder can move
+            beside = os.path.join(os.path.dirname(os.path.abspath(path)), r.get(k) or "")
+            if r.get(k) and not os.path.isabs(r[k]) and os.path.exists(beside):
+                r[k] = beside
     return rows
 
 

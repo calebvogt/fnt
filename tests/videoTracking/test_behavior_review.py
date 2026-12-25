@@ -356,6 +356,22 @@ def test_a_bout_of_several_pairs_marks_the_pair_under_way():
         win.close()
 
 
+def test_paths_beside_the_list_are_found_wherever_the_folder_is(monkeypatch):
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as elsewhere:
+        bouts = make_session(tmp)
+        with open(bouts, newline="") as fh:
+            text = fh.read().replace(tmp + os.sep, "")
+        with open(bouts, "w", newline="") as fh:
+            fh.write(text)
+        monkeypatch.chdir(elsewhere)
+        rows = br.load_bouts(bouts)
+        assert rows[0]["video"] == os.path.join(tmp, "clip.avi") and os.path.exists(rows[0]["tracks_csv"])
+        win = br.BehaviorReviewWindow(bouts)
+        assert win._frames
+        win.close()
+        monkeypatch.undo()
+
+
 def test_view_size_sets_the_side_of_the_video(monkeypatch):
     monkeypatch.setattr(br, "VIEW", br.VIEW)              # put back afterwards
     monkeypatch.setattr(QApplication, "exec_", lambda *a: 0)
