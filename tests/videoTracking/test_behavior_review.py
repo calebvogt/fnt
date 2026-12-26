@@ -383,7 +383,8 @@ def test_a_view_too_big_for_the_screen_is_reduced_and_the_window_fits(monkeypatc
             br.main(["--bouts", make_session(tmp), "--view-size", "860"])
         win = seen[0]
         assert win.view.minimumWidth() == 300
-        assert win.minimumSizeHint().width() < 1500       # the buttons fit a laptop screen
+        wide = max(1.0, win.fontMetrics().averageCharWidth() / 7)      # Qt without fonts (offscreen on Windows) draws wide boxes
+        assert win.minimumSizeHint().width() < 1500 * wide      # the buttons fit a laptop screen
         win.close()
 
 
@@ -402,6 +403,72 @@ def test_view_size_sets_the_side_of_the_video(monkeypatch):
         with pytest.raises(SystemExit) as e:
             br.main(["--bouts", make_session(tmp), "--view-size", "20"])
         assert e.value.code not in (0, None)
+
+
+def _named_session(tmp, sure=True):
+    """A session whose tracks carry names (track 1 loses its name half way) and whose tags have fixes."""
+    path = make_session(tmp, n_bouts=3, other="2")
+    tracks, tags = os.path.join(tmp, "named.csv"), os.path.join(tmp, "tags.csv")
+    with open(tracks, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["frame", "track", "cx", "cy", "name"])
+        for i in range(90):
+            for k, (x, y) in positions(i).items():
+                w.writerow([i, k, x, y, {1: "M1", 2: "F2"}[k] if sure else ""])
+            w.writerow([i, 3, 200, 40, "F3" if sure else ""])
+    with open(tags, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["frame", "name", "cx", "cy"])
+        for i in range(0, 90, 3):
+            for k, (x, y) in positions(i).items():
+                w.writerow([i, {1: "M1", 2: "F2"}[k], x + 4, y + 3])
+    with open(path, newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    for r in rows:
+        r.update(tracks_csv=tracks, tracks_h5="", tags_csv="tags.csv", focal="1", other="2")
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    return path
+
+
+def test_names_are_shown_and_asked_about():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = _named_session(tmp)
+        win = br.BehaviorReviewWindow(path)
+        tags = [t for t in win._tags[len(win._tags) // 2]]
+        assert {(t[0], t[3]) for t in tags if t[0] != "fix"} == {("actor", "M1"), ("recipient", "F2"), ("other", "F3")}
+        assert {t[3] for t in tags if t[0] == "fix"} == {"M1", "F2"}
+        press(win, Qt.Key_A)                                  # what it is: saved at once, the window stays
+        assert win.idx == 0 and win._asking
+        saved = br.load_review(br.review_path(path))
+        assert saved[win.bouts[0]["bout_id"]][0]["names"] == "M1>F2"
+        press(win, Qt.Key_2)                                  # not an answer to this question
+        assert win.idx == 0 and win._asking
+        press(win, Qt.Key_W)                                  # the names are swapped; the roles stay
+        assert win.idx == 1 and not win._asking
+        row = br.load_review(br.review_path(path))[win.bouts[0]["bout_id"]][0]
+        assert (row["decision"], row["names_ok"], row["actor"]) == ("accept", "swapped", "1")
+        press(win, Qt.Key_W)                                  # roles swapped, then accepted: the names follow the roles
+        press(win, Qt.Key_A)
+        assert br.load_review(br.review_path(path))[win.bouts[1]["bout_id"]][0]["names"] == "F2>M1"
+        press(win, Qt.Key_Z)                                  # undo takes the whole decision back
+        assert win.idx == 1 and not win._asking and win.bouts[1]["bout_id"] not in win.decisions
+        press(win, Qt.Key_R)                                  # a rejected bout has no names to judge
+        assert win.idx == 2 and not win._asking
+        assert win.show_tags
+        press(win, Qt.Key_U)
+        assert not win.show_tags
+        win.close()
+
+
+def test_unsure_names_are_not_asked_about():
+    with tempfile.TemporaryDirectory() as tmp:
+        win = br.BehaviorReviewWindow(_named_session(tmp, sure=False))
+        press(win, Qt.Key_A)
+        assert win.idx == 1 and not win._asking
+        win.close()
 
 
 if __name__ == "__main__":

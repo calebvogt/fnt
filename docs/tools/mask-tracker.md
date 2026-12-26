@@ -1060,6 +1060,18 @@ review file, to be looked at again. **Undo (Z)** takes back the last decision an
 shows that bout again. **Speed trace (T)** shows the two animals'
 speed against time under the clip (off to start with).
 
+**Bouts with names.** When the tracks file has a `name` column (the animal on
+each track, frame by frame, for example from UWB tags), the name stands before
+the label ("M9384 chase →", or "?" where it is not sure) and the other named
+animals get a thin grey ring. A `tags_csv` column in the bout list (a file with
+`frame`, `name`, `cx`, `cy` in video pixels) draws the tags' own positions as
+small diamonds, so you can see what a name rests on; **U** hides them. After the
+answer to what the bout is, the window asks **Are the names right?**: **A** yes,
+**W** the two are swapped, **R** wrong, **S** can't tell. Both answers are saved
+(`names_ok`, with the names shown in `names`). Rejected and skipped bouts, and
+bouts where no name is sure, don't ask. `--pad 2` shows two seconds before and
+after each bout instead of half a second.
+
 **Films for a quick look.** `chase-clips` films what was counted, so a person
 can judge the count in a few minutes without opening anything:
 

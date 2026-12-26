@@ -28,6 +28,14 @@ Mask Tracker track store) for the masks and spines, ``segments`` and ``bout_id``
 with positions only (``cx``, ``cy``: motion-particle tracks, see :mod:`trail_chase`) show
 each of the two animals as a ring in its role's colour.
 
+Animals with names (say, from UWB tags): a ``name`` column in ``tracks_csv`` puts the name of
+the animal on each track, frame by frame, before its label ("M9384 chase ->"; "?" where the
+name is not sure) and a thin grey ring and name on the others. The optional ``tags_csv``
+(``frame``, ``name``, ``cx``, ``cy`` in video pixels) draws the tags' own fixes as small
+diamonds, so the reviewer sees what a name rests on (U hides them). For such bouts a second
+question follows the first one, "Are the names right?": A yes, W swapped, R wrong, S can't
+tell; the answer is saved as ``names_ok``, with the names shown in ``names`` (actor>recipient).
+
 File paths may be relative to the bouts CSV, so a folder holding the list and its clips can
 be copied to another computer and reviewed there.
 
@@ -109,7 +117,10 @@ PAD_S = 0.5            # context shown before and after each bout
 VIEW = 640             # side of the square view, px (--view-size)
 BAR = 34               # timeline height, px
 REVIEW_FIELDS = ["bout_id", "seg", "frame0", "frame1", "kind", "decision", "label", "actor",
-                 "recipient", "actor_label", "recipient_label", "flipped", "reviewed_at"]
+                 "recipient", "actor_label", "recipient_label", "flipped", "reviewed_at", "names", "names_ok"]
+#: The second question of a bout whose tracks carry names (key, answer saved in ``names_ok``, button text).
+NAME_ANSWERS = [("A", "yes", "A  yes"), ("W", "swapped", "W  the two are swapped"),
+                ("R", "wrong", "R  wrong (another animal)"), ("S", "unsure", "S  can't tell")]
 
 
 def review_path(bouts_csv: str) -> str:
@@ -155,7 +166,7 @@ def load_bouts(path: str) -> List[Dict]:
         for k in ("video", "frame0", "frame1", "kind"):
             if not r.get(k):
                 raise ValueError(f"{path} row {i + 1}: no '{k}'")
-        for k in ("video", "tracks_csv", "tracks_h5"):       # beside the list: a session folder can move
+        for k in ("video", "tracks_csv", "tracks_h5", "tags_csv"):       # beside the list: a session folder can move
             beside = os.path.join(os.path.dirname(os.path.abspath(path)), r.get(k) or "")
             if r.get(k) and not os.path.isabs(r[k]) and os.path.exists(beside):
                 r[k] = beside
@@ -233,6 +244,8 @@ class _Keypoints:
 
     def __init__(self, path: str):
         self.rows: Dict[tuple, Dict] = {}
+        self.named = False                       # a ``name`` column that names at least one animal
+        self.tracks: Dict[int, List[int]] = {}   # the tracks of each frame
         with open(path, newline="", encoding="utf-8") as fh:
             for r in csv.DictReader(fh):
                 try:
@@ -240,12 +253,33 @@ class _Keypoints:
                 except (KeyError, ValueError):
                     continue
                 self.rows[key] = r
+                self.tracks.setdefault(key[0], []).append(key[1])
+                self.named = self.named or bool(r.get("name"))
 
     def get(self, frame: int, track) -> Optional[Dict]:
         try:
             return self.rows.get((int(frame), int(float(track))))
         except (TypeError, ValueError):
             return None
+
+
+class _TagFixes:
+    """Position fixes of the animals' tags (``frame``, ``name``, ``cx``, ``cy`` in video pixels), to
+    show beside the tracks what the names rest on."""
+    KEEP = 12                                    # frames a fix stays on screen
+
+    def __init__(self, path: str):
+        self.by_frame: Dict[int, List[tuple]] = {}
+        with open(path, newline="", encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                try:
+                    self.by_frame.setdefault(int(float(r["frame"])), []).append((r["name"], float(r["cx"]), float(r["cy"])))
+                except (KeyError, ValueError):
+                    continue
+
+    def recent(self, frame: int) -> List[tuple]:
+        """(name, x, y, age in frames) of the last fixes, oldest first."""
+        return [(n, x, y, a) for a in range(self.KEEP - 1, -1, -1) for n, x, y in self.by_frame.get(frame - a, ())]
 
 
 def _num(r: Optional[Dict], k: str) -> Optional[float]:
@@ -361,6 +395,9 @@ class BehaviorReviewWindow(QWidget):
         self._loading = False
         self._step_k = 1
         self.show_speed = False        # the speed trace under the clip (T)
+        self.show_tags = True          # the tags' own fixes (U), for bouts with a tags_csv
+        self._tag_cache: Dict[str, _TagFixes] = {}
+        self._asking = False           # the second question (are the names right?) is on screen
         self.setWindowTitle(f"Behavior Focus Session — {os.path.basename(bouts_csv)} ({len(self.bouts)} bouts)")
         self._build()
         self._timer = QTimer(self)
@@ -408,7 +445,8 @@ class BehaviorReviewWindow(QWidget):
         left.addLayout(grid)
         self.lbl_keys = QLabel(
             "X  split at the playhead · M  merge with the part before\n"
-            ", / .  step a frame · click the timeline to jump · W  swap actor and recipient")
+            ", / .  step a frame · click the timeline to jump · W  swap actor and recipient"
+            + ("\nU  show or hide the tags' own positions (diamonds)" if any(b.get("tags_csv") for b in self.bouts) else ""))
         self.lbl_keys.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         self.lbl_keys.setWordWrap(True)
         left.addWidget(self.lbl_keys)
@@ -423,6 +461,20 @@ class BehaviorReviewWindow(QWidget):
         self.lbl_info = QLabel("")
         self.lbl_info.setStyleSheet("font-size: 14px; font-weight: bold;")
         right.addWidget(self.lbl_info)
+        self.ask_bar = QWidget()                 # the second question, for bouts with names
+        ask = QHBoxLayout(self.ask_bar)
+        ask.setContentsMargins(0, 0, 0, 0)
+        q = QLabel("Are the names right?")
+        q.setStyleSheet("font-size: 15px; font-weight: bold; color: #f0e442;")
+        ask.addWidget(q)
+        for _k, answer, text in NAME_ANSWERS:
+            btn = QPushButton(text)
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.clicked.connect(lambda _=False, a=answer: self.answer_names(a))
+            ask.addWidget(btn)
+        ask.addStretch(1)
+        self.ask_bar.setVisible(False)
+        right.addWidget(self.ask_bar)
         self.view = _View(self.seek)
         self.view.setMinimumSize(VIEW, VIEW + BAR)
         self.view.setAlignment(Qt.AlignCenter)
@@ -433,7 +485,7 @@ class BehaviorReviewWindow(QWidget):
             "<span style='color:#56b4e9'>■ recipient</span> &nbsp; "
             "<span style='color:#969696'>■ others</span> &nbsp; · &nbsp; "
             "● nose &nbsp; ○ tail base &nbsp; — spine &nbsp; · &nbsp; "
-            "yellow border = the bout, grey = 0.5 s either side; timeline: the bout's parts")
+            f"yellow border = the bout, grey = {PAD_S:g} s either side; timeline: the bout's parts")
         legend.setStyleSheet("color: #a2a7ad; font-size: 11px;")
         legend.setWordWrap(True)
         right.addWidget(legend)
@@ -495,6 +547,8 @@ class BehaviorReviewWindow(QWidget):
             text += " (roles swapped)"
         if d.get("flipped") == "1":
             text += " (head/tail)"
+        if d.get("names_ok"):
+            text += f" · names: {d['names_ok']}"
         item.setText(text)
 
     # ---------------------------------------------------------------- playback
@@ -505,6 +559,38 @@ class BehaviorReviewWindow(QWidget):
         if p not in self._kp_cache:
             self._kp_cache[p] = _Keypoints(p)
         return self._kp_cache[p]
+
+    def _tag_fixes(self, b: Dict) -> Optional[_TagFixes]:
+        p = b.get("tags_csv") or ""
+        if not p or not os.path.exists(p):
+            return None
+        if p not in self._tag_cache:
+            self._tag_cache[p] = _TagFixes(p)
+        return self._tag_cache[p]
+
+    def _name(self, track, frame: Optional[int] = None) -> str:
+        """The animal's name on ``track`` at ``frame`` ("?" when the track has none there), from the
+        tracks file's ``name`` column; empty for bouts without names."""
+        kp = self._keypoints(self.bouts[self.idx])
+        if kp is None or not kp.named or track in (None, ""):
+            return ""
+        r = kp.get(frame, track)
+        return (r.get("name") if r else "") or "?"
+
+    def bout_names(self) -> str:
+        """The names shown on the bout's actor and recipient, as ``actor>recipient`` (empty without names).
+        A bout of several pairs has one entry each."""
+        b = self.bouts[self.idx]
+        kp = self._keypoints(b)
+        if kp is None or not kp.named:
+            return ""
+        out: List[str] = []
+        for f in range(int(b["frame0"]), int(b["frame1"]) + 1):
+            who = [self._name(t, f) if kp.get(f, t) else None for t in self._marked(f)]
+            text = ">".join(who) if None not in who else ""
+            if text and text not in out:
+                out.append(text)
+        return ";".join(out)
 
     def _track_store(self, b: Dict):
         p = b.get("tracks_h5") or ""
@@ -587,7 +673,7 @@ class BehaviorReviewWindow(QWidget):
                     cv2.circle(img, c, int(22 * scale), (20, 20, 20), lw + 2)
                     role = self._role_at(track, frame)
                     cv2.circle(img, c, int(22 * scale), ROLE_COLOURS[role], lw)
-                    tags.append((role, c[0], c[1] - 34 * scale))
+                    tags.append((role, c[0], c[1] - 34 * scale, self._name(track, frame)))
                 continue
             col = ROLE_COLOURS[self._role(track)]
             nose = (int(_num(r, "nose_x")), int(_num(r, "nose_y")))
@@ -598,6 +684,13 @@ class BehaviorReviewWindow(QWidget):
             cv2.circle(img, tb, int(7 * scale), col, lw)
             if store is None:
                 tags.append((self._role(track), nose[0], nose[1] - 28 * scale))
+        if kp is not None and kp.named and store is None:
+            for track in kp.tracks.get(frame, ()):              # the other animals: a thin ring and the name
+                r = kp.get(frame, track)
+                if self._role_at(track, frame) == "other" and r.get("name") and _num(r, "cx") is not None:
+                    c = (int(_num(r, "cx")), int(_num(r, "cy")))
+                    cv2.circle(img, c, int(20 * scale), ROLE_COLOURS["other"], max(1, lw // 2))
+                    tags.append(("other", c[0], c[1] - 32 * scale, r["name"]))
         return tags
 
     def _bout_fps(self, b: Dict) -> float:
@@ -642,6 +735,8 @@ class BehaviorReviewWindow(QWidget):
                     centre, side = np.array([w / 2, h / 2]), None
             scale = (side or max(h, w)) / VIEW          # drawing sizes in view pixels
             tags = self._draw_animals(img, f, kp, store, scale) if (kp or store is not None) else []
+            fixes = self._tag_fixes(b)
+            tags += [("fix", x, y, n, a) for n, x, y, a in fixes.recent(f)] if fixes else []
             x0 = y0 = 0
             if side:
                 x0 = int(np.clip(centre[0] - side / 2, 0, w - side))
@@ -649,7 +744,7 @@ class BehaviorReviewWindow(QWidget):
                 img = img[y0:y0 + side, x0:x0 + side]
             z = VIEW / max(img.shape[:2])
             img = cv2.resize(img, None, fx=z, fy=z, interpolation=cv2.INTER_AREA)
-            yield img, f, [(role, (x - x0) * z, (y - y0) * z) for role, x, y in tags]
+            yield img, f, [(t[0], (t[1] - x0) * z, (t[2] - y0) * z) + tuple(t[3:]) for t in tags]
         cap.release()
 
     def _start_loading(self, b: Dict, fps: float):
@@ -712,6 +807,7 @@ class BehaviorReviewWindow(QWidget):
         if not self.bouts:
             return
         self.idx = max(0, min(i, len(self.bouts) - 1))
+        self._ask(False)
         b = self.bouts[self.idx]
         f0, f1 = int(b["frame0"]), int(b["frame1"])
         saved = self.decisions.get(b["bout_id"])
@@ -812,13 +908,21 @@ class BehaviorReviewWindow(QWidget):
         cv2.rectangle(img, (0, 0), (img.shape[1] - 1, img.shape[0] - 1), (0, 200, 255) if inb else (90, 90, 90), 6)
         actor_label = self._seg_label(self.segments[self._seg_at(f)])
         rec_label = recipient_label(actor_label, self.recipient)
-        for role, x, y in self._tags[pos]:
-            text = actor_label if role == "actor" else rec_label
-            if not text:
+        if self.show_tags:
+            self._draw_fixes(img, [t for t in self._tags[pos] if t[0] == "fix"], f)
+        for role, x, y, *more in self._tags[pos]:
+            name = more[0] if more else ""
+            if role == "fix":
                 continue
-            if actor_label not in MUTUAL:
+            if role == "other":
+                draw_tag(img, name, (x, y), ROLE_COLOURS[role], 0.75)
+                continue
+            text = actor_label if role == "actor" else rec_label
+            if text and actor_label not in MUTUAL:
                 text = (text + " →") if (role == "actor" and rec_label) else ("← " + text if role == "recipient" else text)
-            draw_tag(img, text, (x, y), ROLE_COLOURS[role])
+            text = f"{name} {text}".strip()
+            if text:
+                draw_tag(img, text, (x, y), ROLE_COLOURS[role])
         if caption:
             cv2.putText(img, caption, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
             cv2.putText(img, caption, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
@@ -827,6 +931,24 @@ class BehaviorReviewWindow(QWidget):
         self._pos = keep
         strip = self._speed_strip(img.shape[1], f)
         return np.vstack([img] + ([strip] if strip is not None else []) + [bar])
+
+    def _draw_fixes(self, img, fixes: list, frame: int):
+        """The tags' own fixes: a small diamond each, fading over half a second, in the colour of the
+        animal the name is on (actor, recipient, anyone else), named at the newest one."""
+        if not fixes:
+            return
+        actor, recipient = (self._name(t, frame) for t in self._marked(frame))
+        newest = {n: a for _r, _x, _y, n, a in fixes}
+        for _r, x, y, name, age in fixes:
+            if not (-20 < x < img.shape[1] + 20 and -20 < y < img.shape[0] + 20):
+                continue
+            col = ROLE_COLOURS["actor" if name == actor else "recipient" if name == recipient else "other"]
+            col = tuple(int(c * (1 - 0.6 * age / _TagFixes.KEEP)) for c in col)
+            q = 5 if newest[name] == age else 3
+            cv2.polylines(img, [np.array([(x, y - q), (x + q, y), (x, y + q), (x - q, y)], np.int32)], True, col, 1, cv2.LINE_AA)
+            if newest[name] == age:
+                cv2.putText(img, name, (int(x) + 8, int(y) + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (0, 0, 0), 2, cv2.LINE_AA)
+                cv2.putText(img, name, (int(x) + 8, int(y) + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.36, col, 1, cv2.LINE_AA)
 
     def _speeds(self, b: Dict):
         """The actor's and the recipient's speed over the bout and its padding, when the
@@ -950,11 +1072,32 @@ class BehaviorReviewWindow(QWidget):
                              "label": lab, "actor": self.actor, "recipient": self.recipient,
                              "actor_label": lab, "recipient_label": recipient_label(lab, self.recipient),
                              "flipped": "1" if self.flipped else "0", "reviewed_at": now})
+        names = self.bout_names()
+        for r in rows:
+            r["names"] = names
         self._undo.append((self.idx, self.decisions.get(b["bout_id"])))
         self.decisions[b["bout_id"]] = rows
         save_review(self.out_path, self.decisions)
         self._show_decision(self.idx)
         self._update_progress()
+        if decision not in ("reject", "skip") and names.replace("?", "").strip(">;"):
+            self._ask(True)                      # what it is has been saved; now the names
+        else:
+            self.next_bout()
+
+    def _ask(self, on: bool):
+        self._asking = on
+        self.ask_bar.setVisible(on)
+
+    def answer_names(self, answer: str):
+        """The second question's answer (yes, swapped, wrong, unsure), saved with the bout."""
+        if not self._asking:
+            return
+        for r in self.decisions[self.bouts[self.idx]["bout_id"]]:
+            r["names_ok"] = answer
+        save_review(self.out_path, self.decisions)
+        self._show_decision(self.idx)
+        self._ask(False)
         self.next_bout()
 
     def undo(self):
@@ -985,6 +1128,12 @@ class BehaviorReviewWindow(QWidget):
         """Show or hide the two animals' speed against time under the clip (tracks with a
         ``speed`` column only)."""
         self.show_speed = not self.show_speed
+        if not self._playing:
+            self._tick()
+
+    def toggle_tags(self):
+        """Show or hide the tags' own fixes (bouts with a ``tags_csv``)."""
+        self.show_tags = not self.show_tags
         if not self._playing:
             self._tick()
 
@@ -1029,7 +1178,14 @@ class BehaviorReviewWindow(QWidget):
 
     def keyPressEvent(self, e):
         k = e.key()
-        actions = {Qt.Key_A: self.accept, Qt.Key_R: self.reject, Qt.Key_F: self.flip,
+        if self._asking:                         # the names question takes its four keys first
+            for key, answer, _text in NAME_ANSWERS:
+                if k == getattr(Qt, f"Key_{key}"):
+                    self.answer_names(answer)
+                    return
+            if k in _QT_KEYS or k in (Qt.Key_F, Qt.Key_V, Qt.Key_X, Qt.Key_M):
+                return                           # one answer to the first question is in already
+        actions = {Qt.Key_U: self.toggle_tags, Qt.Key_A: self.accept, Qt.Key_R: self.reject, Qt.Key_F: self.flip,
                    Qt.Key_W: self.swap_roles, Qt.Key_S: self.skip, Qt.Key_Space: self.toggle_play,
                    Qt.Key_X: self.split, Qt.Key_M: self.merge, Qt.Key_C: self.save_clip, Qt.Key_V: self.flag, Qt.Key_T: self.toggle_speed,
                    Qt.Key_Comma: lambda: self.step(-1), Qt.Key_Period: lambda: self.step(1),
@@ -1073,7 +1229,12 @@ def main(argv=None):
     p.add_argument("--view-size", type=int, default=VIEW, metavar="PX",
                    help="Side of the video view in screen pixels (default: %(default)s). Larger helps when a "
                         "bout shows a whole room and the animals are small. Reduced if the screen is too small.")
+    p.add_argument("--pad", type=float, default=PAD_S, metavar="S",
+                   help="Seconds shown before and after each bout (default: %(default)s).")
     args = p.parse_args(argv)
+    if not 0 <= args.pad <= 60:
+        p.error("--pad must be between 0 and 60")
+    globals()["PAD_S"] = args.pad
     if not 200 <= args.view_size <= 4000:
         p.error("--view-size must be between 200 and 4000")
     globals()["VIEW"] = args.view_size
