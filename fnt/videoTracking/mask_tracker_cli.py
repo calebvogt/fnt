@@ -535,6 +535,9 @@ def _parser():
     mc.add_argument("--threads", type=int, default=None,
                     help="Processor threads for the picture work (default: all). Give 1 when several runs share the "
                          "machine: the tracks are the same and each run costs about a third less processor time.")
+    mc.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto",
+                    help="Where the background picture is worked out: auto (default) uses an NVIDIA graphics card "
+                         "if there is one, cpu leaves the card to another job. The tracks are the same.")
     live_preview.add_argument(mc)
     rc = sub.add_parser("recount-chases",
                         help="Count a motion-chases folder again from its saved tracks, with the rules as they are "
@@ -877,9 +880,15 @@ def main(argv=None) -> int:
                 print(f"no ROI found in {args.roi}", file=sys.stderr)
                 return 1
         exclude = [[float(x) for x in e.split(",")] for e in args.exclude]
+        from . import motion_particles
+        if args.device == "cuda" and motion_particles._cuda() is None:
+            print("--device cuda: no graphics card that torch can use", file=sys.stderr)
+            return 1
+        motion_particles.DEVICE = args.device
         if args.threads:
             import cv2
             cv2.setNumThreads(max(1, args.threads))
+            motion_particles.READ_THREADS = max(1, args.threads)
         pv = live_preview.open(args.live_preview, "Motion chases")
         try:
             paths = trail_chase.run(windows, args.out, args.body_px, args.scene, roi, exclude, not args.no_tracks,

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Callable, Iterator, List, Optional, Sequence, Tuple
 
 import cv2
@@ -49,6 +50,14 @@ COLS = ["frame", "track", "x", "y", "area", "major", "minor", "angle", "moved", 
 WORK_BODY_PX = 75.0
 _K3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 _K5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+#: Where the background is worked out: "auto" (an NVIDIA graphics card if there is one),
+#: "cpu" or "cuda". The numbers are the same.
+DEVICE = "auto"
+#: Smaller stacks of pictures than this (pixels in all) are not worth sending to the card.
+GPU_FROM = 10_000_000
+#: Processor threads for reading video (None: the reader's own choice). One is best when
+#: several runs share the machine.
+READ_THREADS: Optional[int] = None
 
 
 @dataclass
@@ -85,7 +94,69 @@ class Params:
         self.bg_update = max(1, int(round(self.bg_update_s * self.fps)))
 
 
+# ---------------------------------------------------------------- the background
+@lru_cache(maxsize=None)
+def _cuda():
+    """torch if it has a CUDA card to work on, else None."""
+    try:
+        import torch
+        return torch if torch.cuda.is_available() else None
+    except Exception:                   # torch missing or broken: the processor does it
+        return None
+
+
+def median_image(stack: np.ndarray, device: Optional[str] = None) -> np.ndarray:
+    """The median of uint8 pictures (n, h, w), cut to whole grey levels: numpy's numbers, on
+    the graphics card when there is one (about 20 times faster for a 1080-line arena)."""
+    global DEVICE
+    device = device or DEVICE
+    torch = _cuda() if device != "cpu" and (device == "cuda" or stack.size >= GPU_FROM) else None
+    if torch is None and device == "cuda":
+        raise RuntimeError("no CUDA graphics card that torch can use")
+    if torch is not None:
+        try:
+            n = len(stack)
+            s = torch.from_numpy(stack).cuda().sort(dim=0).values
+            m = s[n // 2]
+            if n % 2 == 0:              # the mean of the middle two
+                m = ((s[n // 2 - 1].to(torch.int16) + m.to(torch.int16)) // 2).to(torch.uint8)
+            return m.cpu().numpy()
+        except RuntimeError as e:       # most likely another job has filled the card
+            if device == "cuda":
+                raise
+            print(f"graphics card not used for the background ({str(e).splitlines()[0][:120]})", flush=True)
+            DEVICE = "cpu"
+    return np.median(stack, axis=0).astype(np.uint8)
+
+
 # ---------------------------------------------------------------- one frame
+def _patches(fg: np.ndarray, amin: float, amax: float):
+    """The connected patches of a 0/1 picture with ``amin`` to ``amax`` pixels, in the order
+    ``cv2.connectedComponentsWithStats`` numbers them: (patch as a bool array the size of
+    its box, x0, y0, w, h, area, centre x, centre y). Labelling and measuring the whole
+    picture was the slowest step of a frame; patches are few, so outline them and label
+    only the boxes that could hold one of the right size."""
+    outlines, tree = cv2.findContours(fg, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    found = []
+    for k, line in enumerate(outlines):
+        if tree[0, k, 3] != -1:         # the edge of a hole, not of a patch
+            continue
+        x0, y0, w, h = cv2.boundingRect(line)
+        if w * h < amin:
+            continue
+        _, lab, st, cen = cv2.connectedComponentsWithStats(fg[y0:y0 + h, x0:x0 + w], connectivity=8)
+        i = lab[line[0, 0, 1] - y0, line[0, 0, 0] - x0]        # others may reach into the box
+        area = int(st[i, cv2.CC_STAT_AREA])
+        if not amin <= area <= amax:
+            continue
+        own = lab == i
+        first = int(np.argmax(own[:2 - y0 % 2].any(axis=0))) + x0     # OpenCV numbers by first 2 x 2 block
+        found.append(((y0 // 2, first // 2), own, x0, y0, w, h, area,
+                      (round(cen[i, 0] * area) + x0 * area) / area, (round(cen[i, 1] * area) + y0 * area) / area))
+    found.sort(key=lambda f: f[0])
+    return [f[1:] for f in found]
+
+
 def detect(grey: np.ndarray, before: np.ndarray, bg: np.ndarray, keep: Optional[np.ndarray],
            P: Params, masks: bool = False):
     """Particles of one working-size grey frame.
@@ -99,27 +170,21 @@ def detect(grey: np.ndarray, before: np.ndarray, bg: np.ndarray, keep: Optional[
     if keep is not None:
         fg = cv2.bitwise_and(fg, keep)
     fg = cv2.morphologyEx(cv2.morphologyEx(fg, cv2.MORPH_OPEN, _K3), cv2.MORPH_CLOSE, _K5)
-    n, lab, st, cen = cv2.connectedComponentsWithStats(fg, connectivity=8)
     rows, crops = [], []
-    if n > 1:
-        area = st[:, cv2.CC_STAT_AREA]
-        idx = np.where((area >= P.amin) & (area <= P.amax))[0]
-        for i in idx[idx > 0]:            # few patches are the right size: measure each in its own box
-            x0, y0, w, h = (int(v) for v in st[i, :4])
-            own = lab[y0:y0 + h, x0:x0 + w] == i
-            moved = float((cv2.absdiff(grey[y0:y0 + h, x0:x0 + w],
-                                       before[y0:y0 + h, x0:x0 + w])[own] > P.mot_thr).mean())
-            if moved < P.moved_share:
-                continue
-            m = cv2.moments(own.astype(np.uint8), binaryImage=True)
-            a, b, c = m["mu20"] / m["m00"], m["mu02"] / m["m00"], m["mu11"] / m["m00"]
-            t = np.sqrt(max((a - b) ** 2 / 4 + c * c, 0))
-            l1, l2 = (a + b) / 2 + t, max((a + b) / 2 - t, 0)
-            rows.append((cen[i, 0], cen[i, 1], area[i], 4 * np.sqrt(l1), 4 * np.sqrt(l2),
-                         0.5 * np.arctan2(2 * c, a - b), moved,
-                         float(d[y0:y0 + h, x0:x0 + w][own].mean()), x0, y0, w, h))
-            if masks:
-                crops.append(own)
+    for own, x0, y0, w, h, area, cx, cy in _patches(fg, P.amin, P.amax):
+        moved = float((cv2.absdiff(grey[y0:y0 + h, x0:x0 + w],
+                                   before[y0:y0 + h, x0:x0 + w])[own] > P.mot_thr).mean())
+        if moved < P.moved_share:
+            continue
+        m = cv2.moments(own.astype(np.uint8), binaryImage=True)
+        a, b, c = m["mu20"] / m["m00"], m["mu02"] / m["m00"], m["mu11"] / m["m00"]
+        t = np.sqrt(max((a - b) ** 2 / 4 + c * c, 0))
+        l1, l2 = (a + b) / 2 + t, max((a + b) / 2 - t, 0)
+        rows.append((cx, cy, area, 4 * np.sqrt(l1), 4 * np.sqrt(l2),
+                     0.5 * np.arctan2(2 * c, a - b), moved,
+                     float(d[y0:y0 + h, x0:x0 + w][own].mean()), x0, y0, w, h))
+        if masks:
+            crops.append(own)
     out = np.array(rows, np.float32).reshape(-1, 12)
     return (out, crops) if masks else out
 
@@ -242,7 +307,7 @@ class Engine:
 
     def _median(self):
         pool = self.pool[::max(1, len(self.pool) // 45)]
-        self.bg = np.median(np.stack(pool), axis=0).astype(np.uint8)
+        self.bg = median_image(np.stack(pool))
         self._since_bg = 0
 
     def prime(self, frames: Sequence[np.ndarray]):
@@ -301,8 +366,39 @@ class Engine:
         return m
 
 
-def _frames(video: str, start: int, n: int) -> Iterator[Tuple[int, np.ndarray]]:
-    cap = cv2.VideoCapture(video)
+def _open(video: str, grey: bool = False) -> cv2.VideoCapture:
+    cap = None
+    if READ_THREADS and hasattr(cv2, "CAP_PROP_N_THREADS"):
+        cap = cv2.VideoCapture(video, cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, int(READ_THREADS)])
+    if cap is None or not cap.isOpened():
+        cap = cv2.VideoCapture(video)
+    if grey:
+        cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
+    return cap
+
+
+@lru_cache(maxsize=256)
+def _is_grey(video: str) -> bool:
+    """Whether a video is stored in grey and reads the same without the usual turn to colour
+    and back (its first frame is compared)."""
+    cap = _open(video)
+    ok = int(cap.get(cv2.CAP_PROP_CODEC_PIXEL_FORMAT)) == cv2.VideoWriter_fourcc(*"Y800")
+    if ok:
+        ok, colour = cap.read()
+    cap.release()
+    if not ok:
+        return False
+    cap = _open(video, grey=True)
+    ok, grey = cap.read()
+    cap.release()
+    return bool(ok and grey.ndim == 2 and grey.shape == colour.shape[:2]
+                and np.array_equal(cv2.cvtColor(colour, cv2.COLOR_BGR2GRAY), grey))
+
+
+def _frames(video: str, start: int, n: int, colour: bool = False) -> Iterator[Tuple[int, np.ndarray]]:
+    """(frame number, picture) of ``n`` frames from ``start``: BGR, or grey where the video is
+    stored in grey (``colour``: always BGR)."""
+    cap = _open(video, grey=not colour and _is_grey(video))
     if start:
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(start))
     for i in range(int(n)):
@@ -340,7 +436,8 @@ def track_window(video: str, start_frame: int = 0, n_frames: Optional[int] = Non
     ``on_frame(frame number, image, rows, crops, engine, tracker)`` is called for every
     frame with its particles in working pixels and their patches -- for callers that want
     the masks. ``watch(frame number, image, rows, engine, tracker)`` is called for every frame
-    too, after the tracker's step and without the patches: for a live preview."""
+    too, after the tracker's step and without the patches: for a live preview. The image is
+    BGR for ``on_frame``; ``watch`` alone gets a grey one from a video stored in grey."""
     import pandas as pd
 
     P = P or Params(fps=video_fps(video))
@@ -353,7 +450,7 @@ def track_window(video: str, start_frame: int = 0, n_frames: Optional[int] = Non
     if prime:
         eng.prime(history(video, start_frame, P))
     read = 0
-    for fi, img in _frames(video, int(start_frame), int(n_frames)):
+    for fi, img in _frames(video, int(start_frame), int(n_frames), colour=on_frame is not None):
         if on_frame is None:
             det = eng.feed(img)
         else:

@@ -978,9 +978,17 @@ python -m fnt.videoTracking.mask_tracker_cli motion-chases --windows windows.csv
 changes every second.
 
 To count many hours, split the stretches over several runs, each with its own
-`--out` folder, and give every run `--threads 1`. The tracks are the same, and
-each run takes about a third less processor time than when it spreads its
-picture work over every core. A run that was stopped picks up where it left off.
+`--out` folder, and give every run `--threads 1` (picture work and video reading
+on one processor thread each). The tracks are the same, and each run takes about
+a third less processor time than when it spreads its picture work over every
+core.
+
+With an NVIDIA graphics card, the background picture is worked out on it, about
+20 times faster than on the processor for a 1080-line arena. The tracks are the
+same with and without one. Each run then takes about 200 MB of the card's memory
+and 400 MB more of the computer's; `--device cpu` leaves the card to another job,
+and a run that finds the card full carries on with the processor. Reading the
+video, now the longest step, is always done by the processor. A run that was stopped picks up where it left off.
 
 A chase is one animal's pursuit. Pieces of trail-following by the same chaser
 (the same track, or a track that picks up within three seconds near where it

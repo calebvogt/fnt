@@ -192,5 +192,71 @@ def test_a_long_stretch_is_tracked_in_pieces_without_counting_twice(clip, monkey
     assert sum(b - a + 1 for a, b in spans) <= N
 
 
+def labelled(fg, amin, amax):
+    """The patches the plain way: label and measure the whole picture."""
+    n, lab, st, cen = cv2.connectedComponentsWithStats(fg, connectivity=8)
+    return [(lab[y:y + h, x:x + w] == i, x, y, w, h, a, *cen[i])
+            for i, (x, y, w, h, a) in enumerate(st.tolist()) if i and amin <= a <= amax]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_patches_are_those_of_the_whole_labelled_picture(seed):
+    rng = np.random.default_rng(seed)
+    h, w = rng.integers(40, 140, 2)
+    noise = cv2.GaussianBlur(rng.random((h, w)).astype(np.float32), (0, 0), rng.uniform(0.6, 4))
+    fg = (noise > np.quantile(noise, rng.uniform(0.3, 0.95))).astype(np.uint8)     # specks to mazes, holes, islands in holes
+    fg = np.ascontiguousarray(fg)
+    want, got = labelled(fg, 5, 2000), mop._patches(fg, 5, 2000)
+    assert len(want) == len(got)
+    for a, b in zip(want, got):                                                     # in the same order too
+        assert np.array_equal(a[0], b[0]) and tuple(a[1:6]) == tuple(b[1:6])
+        assert np.float32(a[6]) == np.float32(b[6]) and np.float32(a[7]) == np.float32(b[7])
+
+
+@pytest.mark.parametrize("n", [1, 2, 44, 45])
+def test_the_background_is_the_same_on_the_graphics_card(n):
+    if mop._cuda() is None:
+        pytest.skip("no CUDA card here")
+    stack = np.random.default_rng(n).integers(0, 256, (n, 90, 120)).astype(np.uint8)
+    want = np.median(stack, axis=0).astype(np.uint8)
+    assert np.array_equal(mop.median_image(stack, "cuda"), want)
+    assert np.array_equal(mop.median_image(stack, "cpu"), want)
+
+
+def test_a_full_graphics_card_does_not_stop_a_run(monkeypatch):
+    class Full:
+        @staticmethod
+        def from_numpy(a):
+            raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(mop, "_cuda", lambda: Full)
+    monkeypatch.setattr(mop, "GPU_FROM", 0)
+    monkeypatch.setattr(mop, "DEVICE", "auto")
+    stack = np.random.default_rng(0).integers(0, 256, (5, 20, 30)).astype(np.uint8)
+    assert np.array_equal(mop.median_image(stack), np.median(stack, axis=0).astype(np.uint8))
+    assert mop.DEVICE == "cpu"                                                      # and it does not try again
+
+
+def test_video_stored_in_grey_is_read_as_grey(tmp_path, clip, monkeypatch):
+    path = str(tmp_path / "grey.avi")
+    w = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"FFV1"), FPS, (W, H), False)
+    for i in range(60):
+        w.write(draw(i))
+    w.release()
+    if not mop._is_grey(path):
+        pytest.skip("this OpenCV does not write or read grey video as grey")
+    assert not mop._is_grey(clip)                                                   # colour video is read as before
+    P = mop.Params(fps=FPS, body_px=BODY)
+    assert next(mop._frames(path, 0, 1))[1].ndim == 2
+    grey, _ = mop.track_window(path, 0, 60, P)
+    shapes = []
+    same, _ = mop.track_window(path, 0, 60, P, on_frame=lambda fi, img, *a: shapes.append(img.shape))
+    assert set(shapes) == {(H, W, 3)}                                               # callers that draw get BGR
+    monkeypatch.setattr(mop, "_is_grey", lambda v: False)
+    monkeypatch.setattr(mop, "READ_THREADS", 1)
+    colour, _ = mop.track_window(path, 0, 60, P)
+    assert len(grey) and grey.equals(colour) and same.equals(colour)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
