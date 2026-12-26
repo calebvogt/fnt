@@ -934,7 +934,8 @@ class BehaviorReviewWindow(QWidget):
 
     def _draw_fixes(self, img, fixes: list, frame: int):
         """The tags' own fixes: a small diamond each, fading over half a second, in the colour of the
-        animal the name is on (actor, recipient, anyone else), named at the newest one."""
+        animal the name is on (actor, recipient, anyone else). The newest one is larger, and named
+        unless its colour says whose it is."""
         if not fixes:
             return
         actor, recipient = (self._name(t, frame) for t in self._marked(frame))
@@ -944,9 +945,11 @@ class BehaviorReviewWindow(QWidget):
                 continue
             col = ROLE_COLOURS["actor" if name == actor else "recipient" if name == recipient else "other"]
             col = tuple(int(c * (1 - 0.6 * age / _TagFixes.KEEP)) for c in col)
-            q = 5 if newest[name] == age else 3
+            last = newest.get(name) == age
+            q = 5 if last else 3
             cv2.polylines(img, [np.array([(x, y - q), (x + q, y), (x, y + q), (x - q, y)], np.int32)], True, col, 1, cv2.LINE_AA)
-            if newest[name] == age:
+            if last and name not in (actor, recipient):
+                newest.pop(name)                                 # two fixes in one frame: one name
                 cv2.putText(img, name, (int(x) + 8, int(y) + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (0, 0, 0), 2, cv2.LINE_AA)
                 cv2.putText(img, name, (int(x) + 8, int(y) + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.36, col, 1, cv2.LINE_AA)
 
