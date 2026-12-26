@@ -984,8 +984,8 @@ a third less processor time than when it spreads its picture work over every
 core.
 
 With an NVIDIA graphics card, the background picture is worked out on it, about
-20 times faster than on the processor for a 1080-line arena. The tracks are the
-same with and without one. Each run then takes about 200 MB of the card's memory
+8 times faster than on the processor for a 1080-line arena. The tracks are the
+same with and without one. Each run then takes about 250 MB of the card's memory
 and 400 MB more of the computer's; `--device cpu` leaves the card to another job,
 and a run that finds the card full carries on with the processor. Reading the
 video, now the longest step, is always done by the processor. A run that was stopped picks up where it left off.

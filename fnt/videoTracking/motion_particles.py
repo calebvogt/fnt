@@ -55,6 +55,8 @@ _K5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
 DEVICE = "auto"
 #: Smaller stacks of pictures than this (pixels in all) are not worth sending to the card.
 GPU_FROM = 10_000_000
+#: ... and this many go to it at a time: several runs share a small card.
+GPU_AT_ONCE = 10_000_000
 #: Processor threads for reading video (None: the reader's own choice). One is best when
 #: several runs share the machine.
 READ_THREADS: Optional[int] = None
@@ -107,7 +109,7 @@ def _cuda():
 
 def median_image(stack: np.ndarray, device: Optional[str] = None) -> np.ndarray:
     """The median of uint8 pictures (n, h, w), cut to whole grey levels: numpy's numbers, on
-    the graphics card when there is one (about 20 times faster for a 1080-line arena)."""
+    the graphics card when there is one (about 8 times faster for a 1080-line arena)."""
     global DEVICE
     device = device or DEVICE
     torch = _cuda() if device != "cpu" and (device == "cuda" or stack.size >= GPU_FROM) else None
@@ -115,12 +117,15 @@ def median_image(stack: np.ndarray, device: Optional[str] = None) -> np.ndarray:
         raise RuntimeError("no CUDA graphics card that torch can use")
     if torch is not None:
         try:
-            n = len(stack)
-            s = torch.from_numpy(stack).cuda().sort(dim=0).values
-            m = s[n // 2]
-            if n % 2 == 0:              # the mean of the middle two
-                m = ((s[n // 2 - 1].to(torch.int16) + m.to(torch.int16)) // 2).to(torch.uint8)
-            return m.cpu().numpy()
+            n, out = len(stack), np.empty(stack.shape[1:], np.uint8)
+            rows = max(1, GPU_AT_ONCE // max(1, n * stack.shape[2]))   # sorting takes ten times a strip's own size
+            for y in range(0, stack.shape[1], rows):
+                s = torch.from_numpy(stack[:, y:y + rows]).cuda().sort(dim=0).values
+                m = s[n // 2]
+                if n % 2 == 0:          # the mean of the middle two
+                    m = ((s[n // 2 - 1].to(torch.int16) + m.to(torch.int16)) // 2).to(torch.uint8)
+                out[y:y + rows] = m.cpu().numpy()
+            return out
         except RuntimeError as e:       # most likely another job has filled the card
             if device == "cuda":
                 raise

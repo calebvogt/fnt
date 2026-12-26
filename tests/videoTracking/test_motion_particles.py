@@ -214,9 +214,10 @@ def test_patches_are_those_of_the_whole_labelled_picture(seed):
 
 
 @pytest.mark.parametrize("n", [1, 2, 44, 45])
-def test_the_background_is_the_same_on_the_graphics_card(n):
+def test_the_background_is_the_same_on_the_graphics_card(n, monkeypatch):
     if mop._cuda() is None:
         pytest.skip("no CUDA card here")
+    monkeypatch.setattr(mop, "GPU_AT_ONCE", 100_000)                                # in strips, the last one short
     stack = np.random.default_rng(n).integers(0, 256, (n, 90, 120)).astype(np.uint8)
     want = np.median(stack, axis=0).astype(np.uint8)
     assert np.array_equal(mop.median_image(stack, "cuda"), want)
