@@ -37,6 +37,7 @@ CORES_PER_WORKER = 3           # decode, Python, encode
 CORES_PER_CPU_WORKER = 6       # a worker running the model on the CPU as well
 MAX_WORKERS = 8
 
+GPU_TRIES = 3             # a video on which the GPU is lost this often is given up
 PREVIEW_WIDTH = 480            # px; the preview tiles are small
 PREVIEW_INTERVAL_S = 0.25      # at most four preview frames a second per video
 PROGRESS_INTERVAL_S = 0.5
@@ -436,6 +437,26 @@ class _QueueLog(io.TextIOBase):
         pass
 
 
+def gpu_lost() -> bool:
+    """Whether this process can no longer use its GPU.
+
+    Windows restarts the graphics driver when it stops answering. CUDA then
+    fails for the rest of the process, so every later video would fail too; a
+    new process works again. Running out of memory is not this: the small sum
+    below still works.
+    """
+    try:
+        import torch
+        if not (torch.cuda.is_available() and torch.cuda.is_initialized()):
+            return False
+    except Exception:
+        return False
+    try:
+        return (torch.ones(1, device="cuda") + 1).item() != 2
+    except Exception as e:
+        return "out of memory" not in str(e).lower()
+
+
 def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
                  config_dict: Dict, opts: Dict) -> None:
     """Take videos off ``jobs`` until it is empty or a stop is asked for.
@@ -443,8 +464,8 @@ def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
     Messages, all tuples starting with a kind and this worker's id:
     ("started", wid, idx, path), ("progress", wid, idx, frame, total, fps),
     ("frame", wid, idx, rgb, frame), ("finished", wid, idx, result),
-    ("stopped", wid, idx, path), ("error", wid, idx, text), ("log", wid, line),
-    ("exit", wid).
+    ("stopped", wid, idx, path), ("error", wid, idx, text), ("gpu_lost", wid, idx, text),
+    ("log", wid, line), ("exit", wid).
     """
     sys.stdout = sys.stderr = _QueueLog(msgs, wid)
     try:
@@ -526,7 +547,11 @@ def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
             )
         except Exception as e:
             traceback.print_exc()
-            msgs.put(("error", wid, idx, f"{os.path.basename(video)}: {e}"))
+            text = f"{os.path.basename(video)}: {e}"
+            if gpu_lost():
+                msgs.put(("gpu_lost", wid, idx, text))
+                break
+            msgs.put(("error", wid, idx, text))
             continue
         if result.get("stopped"):
             msgs.put(("stopped", wid, idx, video))
@@ -556,6 +581,8 @@ class ParallelInference:
         self._procs: List = []
         self._exited: set = set()
         self._current: Dict[int, int] = {}      # worker -> index of the video it is on
+        self._gpu_tries: Dict[int, int] = {}    # video index -> times the GPU was lost on it
+        self._renew: set = set()                # workers to start again once they have exited
 
     def start(self) -> None:
         ctx = mp.get_context("spawn")
@@ -566,19 +593,36 @@ class ParallelInference:
         self._stop = ctx.Event()
         self._pause = ctx.Event()
         for wid in range(self.n_workers):
-            p = ctx.Process(
-                target=_worker_main,
-                args=(wid, self._jobs, self._msgs, self._stop, self._pause,
-                      self.model_dir, self.config_dict, self.opts),
-                name=f"mtt-worker-{wid + 1}", daemon=True)
-            p.start()
-            self._procs.append(p)
+            self._procs.append(self._new_worker(wid))
+
+    def _new_worker(self, wid: int):
+        p = mp.get_context("spawn").Process(
+            target=_worker_main,
+            args=(wid, self._jobs, self._msgs, self._stop, self._pause,
+                  self.model_dir, self.config_dict, self.opts),
+            name=f"mtt-worker-{wid + 1}", daemon=True)
+        p.start()
+        return p
+
+    def _after_gpu_loss(self, wid: int, idx: int, text: str) -> tuple:
+        """Queue the video again and have the worker replaced; the message to
+        pass on (an error once the GPU was lost on it ``GPU_TRIES`` times)."""
+        self._gpu_tries[idx] = n = self._gpu_tries.get(idx, 0) + 1
+        if self._stop.is_set():
+            return ("error", wid, idx, f"{text} (the GPU stopped answering)")
+        self._renew.add(wid)
+        if n >= GPU_TRIES:
+            return ("error", wid, idx, f"{text} (the GPU stopped answering {n} times on this video)")
+        self._jobs.put((idx, self.video_paths[idx]))
+        return ("log", wid, f"[MTT Inference] The GPU stopped answering during "
+                            f"{os.path.basename(self.video_paths[idx])}; tracking it again in a new process")
 
     def messages(self, timeout: float = 0.1) -> List[tuple]:
         """Every message waiting (blocking up to ``timeout`` for the first).
 
         A worker that died without saying so (a native crash) is reported once
-        as an error on the video it had, then as exited.
+        as an error on the video it had, then as exited. A worker that lost
+        its GPU is replaced, and its video queued again.
         """
         out = []
         try:
@@ -587,14 +631,24 @@ class ParallelInference:
                 out.append(self._msgs.get_nowait())
         except queue.Empty:
             pass
-        for m in out:
+        got, out = out, []
+        for m in got:
+            if m[0] == "gpu_lost":
+                self._current.pop(m[1], None)
+                m = self._after_gpu_loss(*m[1:])
+            elif m[0] == "exit" and m[1] in self._renew:
+                self._renew.discard(m[1])
+                if not self._stop.is_set():
+                    self._procs[m[1]] = self._new_worker(m[1])
+                    continue
+            out.append(m)
             if m[0] == "started":
                 self._current[m[1]] = m[2]
             elif m[0] in ("finished", "stopped", "error"):
                 self._current.pop(m[1], None)
             elif m[0] == "exit":
                 self._exited.add(m[1])
-        if not out:
+        if not got:
             for wid, p in enumerate(self._procs):
                 if wid not in self._exited and not p.is_alive():
                     self._exited.add(wid)

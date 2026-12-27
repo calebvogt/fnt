@@ -132,6 +132,59 @@ def test_a_failed_video_does_not_end_the_worker(monkeypatch):
     assert [m[2] for m in got if m[0] == "finished"] == [1]
 
 
+def test_a_worker_that_lost_its_gpu_stops_taking_videos(monkeypatch):
+    def fake(video, *a, **kw):
+        raise RuntimeError("CUDA error: device not ready")
+    monkeypatch.setattr(P, "gpu_lost", lambda: True)
+    got = _run_worker(monkeypatch, ["a.mp4", "b.mp4"], fake)
+    assert [m[0] for m in got if m[0] not in ("log",)] == ["started", "gpu_lost", "exit"]
+
+
+class _Proc:
+    exitcode = 0
+
+    def is_alive(self):
+        return True
+
+
+def _runner(monkeypatch, videos):
+    r = P.ParallelInference(videos, "model", {}, 1)
+    r._jobs, r._msgs, r._stop = queue.Queue(), queue.Queue(), threading.Event()
+    made = []
+    monkeypatch.setattr(r, "_new_worker", lambda wid: made.append(wid) or _Proc())
+    r._procs = [_Proc()]
+    return r, made
+
+
+def _lose_gpu(r, idx=0):
+    for m in (("started", 0, idx, "a.mp4"), ("gpu_lost", 0, idx, "a.mp4: CUDA error"), ("exit", 0)):
+        r._msgs.put(m)
+    return r.messages(timeout=0.1)
+
+
+def test_a_worker_that_lost_its_gpu_is_replaced_and_its_video_tracked_again(monkeypatch):
+    r, made = _runner(monkeypatch, ["a.mp4", "b.mp4"])
+    got = _lose_gpu(r)
+    assert [m[0] for m in got] == ["started", "log"]      # no error, no exit: the run goes on
+    assert made == [0] and not r.done()
+    assert r._jobs.get_nowait() == (0, "a.mp4")
+
+
+def test_a_video_that_keeps_losing_the_gpu_is_given_up(monkeypatch):
+    r, made = _runner(monkeypatch, ["a.mp4", "b.mp4"])
+    kinds = [[m[0] for m in _lose_gpu(r)][1] for _ in range(P.GPU_TRIES)]
+    assert kinds == ["log"] * (P.GPU_TRIES - 1) + ["error"]
+    assert len(made) == P.GPU_TRIES and not r.done()     # the other videos still get a new worker
+    assert r._jobs.qsize() == P.GPU_TRIES - 1
+
+
+def test_no_new_worker_once_a_stop_is_asked_for(monkeypatch):
+    r, made = _runner(monkeypatch, ["a.mp4"])
+    r._stop.set()
+    assert [m[0] for m in _lose_gpu(r)] == ["started", "error", "exit"]
+    assert not made and r.done()
+
+
 # --- the shared per-video code ----------------------------------------------
 
 def test_a_stopped_video_loses_its_partial_output(monkeypatch, tmp_path):

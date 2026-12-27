@@ -358,6 +358,12 @@ Folders are searched recursively. The project is the one the model folder is in
 `--frame-step`, `--linker` and its settings, `--iou`, `--matching`, `--classifier`
 and its four settings); one not given keeps the tab's value.
 
+With several videos at once, a run outlasts a restart of the graphics driver
+(Windows does this when the GPU stops answering): the video being tracked is queued
+again in a new process, up to three times. Before December 2026 every video after
+the restart failed. Starting the same command again also carries on where a run
+stopped: videos that have a finished track are skipped.
+
 **Analyse every Nth frame** (`--frame-step N`, default 1) detects and tracks
 only every Nth frame: 3 on 30 fps video gives 10 positions per second at about a
 third of the model time (every frame is still decoded). Frame numbers and
