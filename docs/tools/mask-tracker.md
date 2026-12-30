@@ -1265,6 +1265,23 @@ a pursuit are not found: at these resolutions a fight is not told from other
 contact. Use the counts to compare groups and nights, not as a list of every
 event.
 
+### Two animals, or one counted twice
+
+Motion can take one animal for two: a big one whose body and tail move apart, or one that changes from dark on bright to
+bright on dark where it crosses a lit board. On such cameras let a mask model that knows them look at each chase:
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli confirm-chases --chases <motion-chases folder> --model <model folder>
+```
+
+It reads 14 frames around each chase (`--frames`) and keeps the chase when at least two of them (`--least`) show two
+animals. `chases.csv` stays as it is; `chases_confirmed.csv` has every chase with `two_seen` and `confirmed`, and
+`bouts_confirmed.csv` is the list for the review window. A tail on its own does not count as an animal.
+
+On eight test clips of the 2021 field boxes (30 fps, wood boards under one lamp) `motion-chases` counted seven chases;
+six were one mouse, and the check kept only the seventh. Look at a few of its answers on a new camera. It cannot help
+where the model misses the second animal.
+
 ### Moments that could be fights
 
 ```bash
