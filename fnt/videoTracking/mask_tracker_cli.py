@@ -571,6 +571,15 @@ def _parser():
                              "ledger (run location-ledger first).")
     so.add_argument("--config", required=True, metavar="JSON", help="The ledger.json that location-ledger ran on.")
     live_preview.add_argument(so)
+    fi = sub.add_parser("find-fights",
+                        help="List the moments in a motion-chases folder that could be fights (two animals locked together "
+                             "and moving hard), the most violent first, for checking by eye.")
+    fi.add_argument("--chases", required=True, metavar="FOLDER", help="A motion-chases output folder (tracked since 2026-12-30).")
+    fi.add_argument("--out", default=None, help="Output folder (default: the same folder).")
+    fi.add_argument("--from", dest="since", default=None, metavar="TIME", help="Only stretches that start from this camera clock time ...")
+    fi.add_argument("--to", dest="until", default=None, metavar="TIME", help="... to this one.")
+    fi.add_argument("--top", type=int, default=0, metavar="N", help="Put only the N best in the review list (default: all).")
+    live_preview.add_argument(fi)
     mb = sub.add_parser("motion-behaviors",
                         help="Basic behaviours from the tracks of a motion-chases folder: run, dart, walk, pause, "
                              "approach, leave, near, follow, chase. No model, no labels.")
@@ -973,6 +982,22 @@ def main(argv=None) -> int:
             pv.close()
         for k, v in paths.items():
             print(f"{k}: {v}")
+        return 0
+    if args.cmd == "find-fights":
+        from . import fight_finder
+        pv = live_preview.open(args.live_preview, "Looking for fights")
+        try:
+            paths = fight_finder.run(args.chases, args.out, args.since, args.until, args.top,
+                                     log=lambda m: print(m, flush=True), preview=pv)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr, flush=True)
+            return 2
+        finally:
+            pv.close()
+        for k, v in paths.items():
+            print(f"{k}: {v}")
+        print('review: python -m fnt.videoTracking.behavior_review --bouts "%s" --ethogram "fight,chase,contact,none"'
+              % paths["fight_bouts"])
         return 0
     if args.cmd == "recount-chases":
         from . import trail_chase

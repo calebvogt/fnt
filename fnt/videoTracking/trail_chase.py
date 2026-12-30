@@ -80,9 +80,14 @@ def _runs(c: np.ndarray, gap: int, minlen: int) -> List[Tuple[int, int]]:
 
 
 # ---------------------------------------------------------------- tracks
+#: The patch's shape, kept with the tracks (:mod:`fight_finder` reads it): its ellipse's long and short axis (px) and
+#: angle (radians), and the share of it that has just changed.
+SHAPE = ("major", "minor", "angle", "moved")
+
+
 def prepare(T, body_px: float, fps: float, rule: Rule = OPEN) -> Dict[int, Dict[str, np.ndarray]]:
-    """Track rows (``frame``, ``track``, ``x``, ``y``; optionally ``merged``, ``area``) ->
-    {track: arrays f, x, y, vx, vy, v (px per frame), merged, area}: gaps filled,
+    """Track rows (``frame``, ``track``, ``x``, ``y``; optionally ``merged``, ``area`` and the patch's
+    shape, :data:`SHAPE`) -> {track: arrays f, x, y, vx, vy, v (px per frame), merged, area, ...}: gaps filled,
     tracks that continue one another stitched (under the first one's id), positions
     smoothed, and tracks too short to be a moving animal dropped."""
     T = T.sort_values(["track", "frame"])
@@ -92,6 +97,10 @@ def prepare(T, body_px: float, fps: float, rule: Rule = OPEN) -> Dict[int, Dict[
         T = T.assign(area=0.0)
     dup = T.duplicated(["frame", "x", "y"], keep=False)        # two tracks on one particle: both merged
     T = T.assign(merged=np.where(dup, 1, T.merged))
+    shape = all(k in T for k in SHAPE)
+    if shape:                                               # an ellipse's angle is the same half a turn on: fill gaps in its double
+        T = T.assign(c2=np.cos(2 * T.angle), s2=np.sin(2 * T.angle))
+    keep = ("area",) + (("major", "minor", "moved", "c2", "s2") if shape else ())
     tr = {}
     for t, d in T.groupby("track"):
         f = d.frame.to_numpy()
@@ -100,7 +109,7 @@ def prepare(T, body_px: float, fps: float, rule: Rule = OPEN) -> Dict[int, Dict[
         ff = np.arange(f[0], f[-1] + 1)
         tr[t] = dict(f=ff, x=np.interp(ff, f, d.x.to_numpy(float)), y=np.interp(ff, f, d.y.to_numpy(float)),
                      merged=np.interp(ff, f, d.merged.to_numpy(float)) > 0,
-                     area=np.interp(ff, f, d.area.to_numpy(float)))
+                     **{k: np.interp(ff, f, d[k].to_numpy(float)) for k in keep})
     # Stitch: b starts within stitch_s of a's end, where a's last velocity would have put it.
     ids = sorted(tr, key=lambda t: tr[t]["f"][0])
     nxt, used = {}, set()
@@ -135,8 +144,10 @@ def prepare(T, body_px: float, fps: float, rule: Rule = OPEN) -> Dict[int, Dict[
         if len(ff) < 6:
             continue
         R = dict(f=ff)
-        for key in ("x", "y", "area"):
+        for key in ("x", "y") + keep:
             R[key] = np.interp(ff, f, np.concatenate([tr[c][key] for c in chain]))
+        if shape:
+            R["angle"] = np.arctan2(R.pop("s2"), R.pop("c2")) / 2
         R["merged"] = np.interp(ff, f, np.concatenate([tr[c]["merged"] for c in chain]).astype(float)) > 0.5
         ker = np.ones(win) / win
         xs = np.convolve(np.pad(R["x"], win // 2, mode="edge"), ker, "valid")
@@ -151,14 +162,16 @@ def prepare(T, body_px: float, fps: float, rule: Rule = OPEN) -> Dict[int, Dict[
 
 def tracks_table(tracks: Dict[int, Dict[str, np.ndarray]], fps: float, body_px: float):
     """Prepared tracks as rows (frame, track, cx, cy, speed in body lengths a second,
-    merged): what :mod:`behavior_review` reads to centre its view on a bout."""
+    merged, area and, when the tracks have it, the patch's :data:`SHAPE`): what
+    :mod:`behavior_review` reads to centre its view on a bout."""
     import pandas as pd
 
     parts = [pd.DataFrame({"frame": R["f"], "track": t, "cx": R["x"], "cy": R["y"],
-                           "speed": R["v"] * fps / body_px, "merged": R["merged"].astype(int)})
+                           "speed": R["v"] * fps / body_px, "merged": R["merged"].astype(int),
+                           "area": R["area"], **{k: R[k] for k in SHAPE if k in R}})
              for t, R in tracks.items()]
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(
-        columns=["frame", "track", "cx", "cy", "speed", "merged"])
+        columns=["frame", "track", "cx", "cy", "speed", "merged", "area", *SHAPE])
 
 
 # ---------------------------------------------------------------- trail following

@@ -426,9 +426,9 @@ def history(video: str, start_frame: int, P: Params) -> List[np.ndarray]:
 
 def video_fps(video: str, default: float = 15.0) -> float:
     cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or default
+    fps = cap.get(cv2.CAP_PROP_FPS)
     cap.release()
-    return float(fps)
+    return float(fps) if fps > 0 else float(default)         # a video that cannot be opened gives -1
 
 
 def track_window(video: str, start_frame: int = 0, n_frames: Optional[int] = None,
