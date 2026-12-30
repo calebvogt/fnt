@@ -756,6 +756,21 @@ def read_windows(path: str) -> List[Dict]:
         return [dict(r) for r in csv.DictReader(fh) if (r.get("video") or "").strip()]
 
 
+def _check_name_fits(out_dir: str, video_name: str) -> None:
+    """Stop before any video is read when the longest tracks file could not be written:
+    Windows refuses paths past 259 characters, and a run would find out only after
+    tracking its first window."""
+    path = os.path.join(os.path.abspath(out_dir), video_name + "_0000000_tracks.csv.tmp")
+    try:
+        with open(path, "w", encoding="utf-8"):
+            pass
+        os.remove(path)
+    except OSError as e:
+        raise RuntimeError(f"cannot write the tracks files in this output folder: the path is {len(path)} characters "
+                           f"and Windows allows 259. Give --out a shorter folder.\n  {path}" if len(path) > 259
+                           else f"cannot write in the output folder: {e}") from e
+
+
 def run(windows: List[Dict], out_dir: str, body_px: Optional[float] = None, scene: str = "open", roi=None,
         exclude=(), tracks: bool = True, log=print, preview=None) -> Dict[str, str]:
     """Count chases in every window (dicts with ``video``, ``start_s``, ``dur_s``) and
@@ -768,6 +783,8 @@ def run(windows: List[Dict], out_dir: str, body_px: Optional[float] = None, scen
     from . import motion_particles as mp
 
     os.makedirs(out_dir, exist_ok=True)
+    if tracks and windows:
+        _check_name_fits(out_dir, max((os.path.splitext(os.path.basename(w["video"].strip()))[0] for w in windows), key=len))
     paths = {k: os.path.join(out_dir, k + ".csv") for k in ("chases", "windows", "bouts")}
     extra = [k for k in (windows[0] if windows else {}) if k not in ("video", "start_s", "dur_s")]
 

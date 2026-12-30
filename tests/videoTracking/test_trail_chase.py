@@ -201,3 +201,19 @@ def test_a_chaser_turning_to_another_animal_without_stopping_is_one_chase():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_a_too_long_output_folder_is_refused_before_any_video_is_read(tmp_path, monkeypatch):
+    import builtins
+    real = builtins.open
+
+    def windows_open(path, *a, **k):                    # as Windows without long paths switched on
+        if len(str(path)) > 259:
+            raise FileNotFoundError(2, "No such file or directory", str(path))
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", windows_open)
+    with pytest.raises(RuntimeError, match="shorter folder"):
+        tc.run([dict(video="x" * 250 + ".mp4", start_s=0, dur_s=1)], str(tmp_path / "out"))
+    tc._check_name_fits(str(tmp_path), "short")
+    assert not list(tmp_path.glob("*.tmp"))
