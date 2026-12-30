@@ -33,6 +33,8 @@ from typing import Callable, List, Optional, Sequence
 import cv2
 import numpy as np
 
+from .yolo_inference import BOX_IOU_WITH_MASKS, distinct
+
 SIDECAR_SUFFIX = "_masks.h5"
 VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv")
 
@@ -103,15 +105,15 @@ def drop_fragments(mask: np.ndarray, min_frac: float = 0.03) -> np.ndarray:
 
 
 def one_per_animal(masks: List[np.ndarray], scores: np.ndarray, max_overlap: float = 0.5):
-    """Drop a mask lying mostly (> ``max_overlap`` of its area) inside a higher-scoring one."""
-    kept = []
-    for i in np.argsort(-scores):
-        m = masks[i]
-        area = int(m.sum())
-        if area and any(np.count_nonzero(m & masks[k]) > max_overlap * area for k in kept):
-            continue
-        kept.append(int(i))
-    return kept
+    """The masks to keep, best score first: one is dropped when it shares more than
+    ``max_overlap`` of the smaller mask with a better one (yolo_inference.distinct)."""
+    if not len(masks):
+        return []
+    scores = np.asarray(scores)
+    some = [i for i in range(len(masks)) if masks[i].any()]
+    if not some:
+        return []
+    return [some[k] for k in distinct(np.stack([masks[i][::4, ::4] for i in some]), scores[some], max_overlap)]
 
 
 def rle_runs(mask: np.ndarray) -> np.ndarray:
@@ -165,7 +167,7 @@ READ_AHEAD = 30
 
 
 def infer_video(model, video: str, name: str, step: int, conf: float, imgsz: int,
-                device: str = "", iou: float = 0.5,
+                device: str = "", iou: float = BOX_IOU_WITH_MASKS,
                 on_frame: Optional[Callable] = None,
                 should_stop: Optional[Callable[[], bool]] = None, roi=None, flat=None,
                 frames: Optional[Sequence[int]] = None, tiers: Optional[Sequence[int]] = None,

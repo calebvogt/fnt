@@ -84,6 +84,11 @@ YOLO_CHECKPOINTS = {
         "size_mb": 54,
         "description": "YOLOv11-large-seg (54 MB) - High accuracy, needs more data",
     },
+    "yolo26l-seg.pt": {
+        "url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26l-seg.pt",
+        "size_mb": 61,
+        "description": "YOLO26-large-seg (61 MB) - Newer, finer masks; needs Ultralytics 8.4",
+    },
 }
 
 # FNT repo root (go up from fnt/videoTracking/ to repo root)

@@ -217,11 +217,25 @@ the run fails, the window stays up with the error.
   top-down cameras, 15 for side views.
 - `--copy-paste`: animals pasted between training frames by their masks; strong
   with few labelled frames.
+- `--arch`: `yolo11n-seg` (fast) to `yolo11l-seg`, `yolo26l-seg` (the generation after;
+  needs Ultralytics 8.4) or `maskrcnn`.
+- `--touching 1`: adds, for every training frame with animals, one in which animals
+  cut from other frames are laid against its own, partly over or under them. For
+  animals that huddle: a model learns where one ends and the next begins only from
+  frames in which they touch.
+- `--val-split video` (the default): whole videos are held out for validation. With
+  `frame`, validation frames have neighbours in training and the score is too good.
+- `--no-overlap-mask`, `--mask-ratio`: YOLO's own mask settings.
 - `--post-infer`: when training ends, the model predicts the queue's frames that
   have no approved mask, for review.
 - `--train-only <list>`: train on a subset of the frames.
 - `--optimizer` and `--lr` combine: picking an optimizer resets the learning
   rate to its default (SGD 0.01, AdamW 0.002) only when `--lr` is not given.
+
+When the run ends, the best model is tried on the validation frames with touching
+animals counted apart: how many touching pairs got a mask each, and how many got one
+mask drawn over both. It is in the log and in `training_summary.json`
+(`validation`). Average precision (mAP) hardly shows this fault.
 
 The run's model, plots and summary go in the project's `models/` folder. The
 YOLO copy of the frames that training reads is built in a temporary folder on
@@ -307,6 +321,13 @@ the ROI Tool's drawings stay. A run that broke off (power cut, crash) is marked
 as not complete, and its video is tracked again next time. A video that cannot be
 tracked is listed as FAILED and the queue goes on. Closing the window during
 training or tracking asks first.
+
+Each animal keeps one mask. Of two masks that share more than half of the smaller
+one, the better-scored stays. Boxes are not used for this when there are masks: the
+boxes of two animals curled up together overlap as much as two boxes on one animal
+(until 2026-12-30 the boxes decided, and the second animal of a huddle was sometimes
+dropped). For huddles, a lower **confidence** (0.25) finds more of the animals
+than 0.5.
 
 ### Checking tracks
 
@@ -708,6 +729,27 @@ Otherwise they are **possible**, and their time is kept in a column of its own.
 
 Any bout list can show a group this way: give it `tracks_h5` and a `group` column, `frame:names@x,y;frame:names@x,y`
 (who is in the pile from that frame on, and where it lies).
+
+### Rest
+
+```
+python -m fnt.videoTracking.mask_tracker_cli rest-bouts <_MaskTracker folders, or folders of them>
+python -m fnt.videoTracking.mask_tracker_cli rest-bouts --config ledger.json
+```
+
+Finds when animals lie still, from the saved masks, without a behaviour model. Masks
+that touch are one group, so a pile needs no telling apart. A group is still when less
+than 5% of its outline changes in a second (`--still`; the middle value over 11
+seconds). Still for 10 s is `quiet`, for 40 s `rest`. Stirring for up to 3 s does not end
+a bout. In mice 40 s without movement agrees with sleep on EEG; in other species take
+it as rest.
+
+Each folder gets `rest_seconds.csv` (change and roundness by second: near 1 is curled
+up, low is stretched out) and `rest_bouts.csv`. With `--config` (after `location-ledger`)
+the ledger's folder gets `animal_rest_bouts.csv` and `animal_rest.csv`: each animal's
+bouts, the company it had, and the share of its time in filmed boxes spent at rest. An
+animal counts as resting when every group in its box is; seconds in which only some are
+stay out.
 
 ### Midline keypoints
 

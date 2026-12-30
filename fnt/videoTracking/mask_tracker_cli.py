@@ -571,6 +571,15 @@ def _parser():
                              "ledger (run location-ledger first).")
     so.add_argument("--config", required=True, metavar="JSON", help="The ledger.json that location-ledger ran on.")
     live_preview.add_argument(so)
+    rb = sub.add_parser("rest-bouts",
+                        help="When animals, alone or piled up, lie still, how long and how curled up, from the saved masks. "
+                             "With --config also by animal (run location-ledger first).")
+    rb.add_argument("folders", nargs="*", metavar="FOLDER", help="_MaskTracker folders (tracked with --save-masks), or folders of them.")
+    rb.add_argument("--config", default=None, metavar="JSON", help="The ledger.json that location-ledger ran on: does its cameras' "
+                                                                  "folders and gives each animal its rest.")
+    rb.add_argument("--still", type=float, default=None, metavar="SHARE",
+                    help="An outline that changes by less than this share in a second lies still (default 0.05).")
+    live_preview.add_argument(rb)
     fi = sub.add_parser("find-fights",
                         help="List the moments in a motion-chases folder that could be fights (two animals locked together "
                              "and moving hard), the most violent first, for checking by eye.")
@@ -975,6 +984,23 @@ def main(argv=None) -> int:
         try:
             paths = social_ledger.run(args.config, args.workers, log=say, preview=pv) if led else \
                 social_contacts.run(args.config, log=say, preview=pv)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr, flush=True)
+            return 2
+        finally:
+            pv.close()
+        for k, v in paths.items():
+            print(f"{k}: {v}")
+        return 0
+    if args.cmd == "rest-bouts":
+        from . import rest_bouts
+        if not args.folders and not args.config:
+            print("error: give _MaskTracker folders or --config", file=sys.stderr, flush=True)
+            return 2
+        pv = live_preview.open(args.live_preview, "Rest")
+        try:
+            paths = rest_bouts.run(args.folders, args.config, args.still or rest_bouts.STILL,
+                                   log=lambda m: print(m, flush=True), preview=pv)
         except ValueError as e:
             print(f"error: {e}", file=sys.stderr, flush=True)
             return 2

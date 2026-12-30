@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass, asdict
@@ -49,6 +50,19 @@ class YOLOTrainingConfig:
     # Copy-paste: animals cut from one training image pasted into another (by
     # their masks). Strong for instance segmentation with few labeled frames.
     aug_copy_paste: float = 0.3
+    # Extra training frames in which labelled animals are laid against each
+    # other (mtt_touching.huddle_frame), as a share of the training frames
+    # with animals: 1.0 makes one for each.
+    aug_touching: float = 0.0
+    # "video": frames of one video are all in training or all in validation;
+    # "frame": frames are drawn one by one, so validation frames have near
+    # twins in training and the score comes out too good.
+    val_split: str = "video"
+    # Ultralytics' mask settings: True trains touching masks as one picture in
+    # which each pixel has one owner; the ratio is how much coarser than the
+    # input the masks are.
+    overlap_mask: bool = True
+    mask_ratio: int = 4
     # The project's region of interest (mtt_roi.ROI.to_dict()): frames are cut
     # to its crop and its excluded areas filled grey. Saved with the model, so
     # every prediction prepares frames the same way.
@@ -79,6 +93,159 @@ def join_pieces(polys: List[List[float]]) -> List[float]:
     return out.reshape(-1).tolist()
 
 
+def yolo_label_line(cls_idx: int, polys: List[List[float]], w: int, h: int) -> str:
+    """One animal's outline(s) (x, y, x, y ... in pixels) as a YOLO label line;
+    empty when there is nothing to write."""
+    polys = [p for p in polys if len(p) >= 6]
+    if len(polys) > 1:
+        # Specks (< 3% of the mask) are dropped, not bridged to the
+        # body: a stray sliver joined by a long thin line is no mouse.
+        areas = [cv2.contourArea(np.asarray(p, np.float32).reshape(-1, 2)) for p in polys]
+        polys = [p for p, a in zip(polys, areas) if a >= 0.03 * sum(areas)] or polys[:1]
+    if len(polys) > 1:
+        # One mask in pieces (a tail cut off by erasing, a tail loop)
+        # is still one animal, but YOLO reads every line as its own
+        # instance: tail fragments trained as extra mice. Join the
+        # pieces into one outline with zero-width bridges, as
+        # Ultralytics does for multi-polygon COCO instances.
+        polys = [join_pieces(polys)]
+    if not polys:
+        return ""
+    xy = np.asarray(polys[0], float).reshape(-1, 2) / (w, h)
+    return f"{cls_idx} " + " ".join(f"{v:.6f}" for v in xy.reshape(-1))
+
+
+def video_of_frame(name: str) -> str:
+    """The video a training frame came from (``{video}_frame_{n}.png``)."""
+    return re.sub(r"_frame_\d+$", "", Path(name).stem)
+
+
+def validation_ids(images: List[dict], val_fraction: float, split: str = "video") -> set:
+    """Ids of the validation frames: the same ones every time for the same frames.
+
+    ``split`` "video" holds out whole videos, so no validation frame has a
+    neighbour from the same minutes in training. With fewer than five videos
+    that would leave one or two scenes to judge by, so frames are drawn one by
+    one, as with "frame".
+    """
+    ids = sorted(im["id"] for im in images)
+    want = max(1, int(len(ids) * val_fraction))
+    rng = np.random.RandomState(42)
+    by_video: Dict[str, list] = {}
+    for im in sorted(images, key=lambda im: im["id"]):
+        by_video.setdefault(video_of_frame(im["file_name"]), []).append(im["id"])
+    if split != "video" or len(by_video) < 5:
+        rng.shuffle(ids)
+        return set(ids[:want])
+    names = sorted(by_video)
+    rng.shuffle(names)
+    out: set = set()
+    for name in names:
+        if len(out) >= want:
+            break
+        if not out or len(out) + len(by_video[name]) <= want * 1.25:
+            out.update(by_video[name])
+    return out
+
+
+def add_touching_frames(yolo_dir: str, share: float, seed: int = 42,
+                        progress: Optional[Callable] = None) -> int:
+    """Add ``share`` x (training frames with animals) composite frames of
+    touching animals to the training part of a converted dataset. Validation
+    frames are never used, as frames or as sources of animals. Returns how
+    many were written."""
+    from .mtt_touching import Cutout, huddle_frame
+    img_dir, lbl_dir = (os.path.join(yolo_dir, d, "train") for d in ("images", "labels"))
+    rng = np.random.default_rng(seed)
+
+    def read(name):
+        bgr = cv2.imdecode(np.fromfile(os.path.join(img_dir, name), np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return None
+        h, w = bgr.shape[:2]
+        masks, classes = [], []
+        with open(os.path.join(lbl_dir, Path(name).stem + ".txt")) as f:
+            for ln in f.read().splitlines():
+                v = ln.split()
+                if len(v) < 7:
+                    continue
+                m = np.zeros((h, w), np.uint8)
+                cv2.fillPoly(m, [np.round(np.array(v[1:], float).reshape(-1, 2) * (w, h)).astype(np.int32)], 1)
+                if m.any():
+                    masks.append(m > 0)
+                    classes.append(int(v[0]))
+        return bgr, masks, classes
+
+    names, cutouts = [], {}
+    for name in sorted(os.listdir(img_dir)):
+        got = read(name)
+        if got is None or not got[1]:
+            continue
+        names.append(name)
+        bgr, masks, classes = got
+        if len(set(classes)) > 1:
+            continue
+        for k, m in enumerate(masks):
+            if Cutout.usable(m, masks[:k] + masks[k + 1:]):
+                cutouts.setdefault(classes[k], []).append(Cutout(bgr, m, camera_of_frame(name)))
+    want, made = int(round(share * len(names))), 0
+    order = [names[i] for _ in range(int(np.ceil(share)) + 1) for i in rng.permutation(len(names))]
+    for name in order:
+        if made >= want:
+            break
+        bgr, masks, classes = read(name)
+        if len(set(classes)) > 1 or not cutouts.get(classes[0]):
+            continue
+        got = huddle_frame(bgr, masks, cutouts[classes[0]], rng, camera_of_frame(name))
+        if got is None:
+            continue
+        frame, out = got
+        h, w = frame.shape[:2]
+        lines = [ln for ln in (yolo_label_line(classes[0], mask_to_coco_polygons(m), w, h) for m in out) if ln]
+        stem = f"touching_{made:05d}"
+        cv2.imencode(".png", frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1].tofile(os.path.join(img_dir, stem + ".png"))
+        with open(os.path.join(lbl_dir, stem + ".txt"), "w") as f:
+            f.write("\n".join(lines))
+        made += 1
+    print(f"[YOLO Convert] {made} frames of touching animals added "
+          f"({sum(map(len, cutouts.values()))} animals to place)")
+    return made
+
+
+def camera_of_frame(name: str) -> str:
+    """A name shared by the frames of one camera: the video's name up to its
+    first bracket, date or long number."""
+    return re.split(r"[_\-]?[\{\(]|[_\-]?\d{6,}", video_of_frame(name))[0]
+
+
+def score_touching(weights: str, yolo_dir: str, imgsz: int, device: str, conf: float = 0.25) -> Dict:
+    """How the model does on the validation frames, touching animals counted
+    apart (mtt_touching.summary)."""
+    from collections import Counter
+    from ultralytics import YOLO
+    from .mtt_touching import score_frame, summary
+    from .yolo_inference import BOX_IOU_WITH_MASKS, distinct
+    model, total = YOLO(str(weights)), Counter()
+    img_dir, lbl_dir = (os.path.join(yolo_dir, d, "val") for d in ("images", "labels"))
+    for name in sorted(os.listdir(img_dir)):
+        bgr = cv2.imdecode(np.fromfile(os.path.join(img_dir, name), np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            continue
+        h, w = bgr.shape[:2]
+        truth = []
+        with open(os.path.join(lbl_dir, Path(name).stem + ".txt")) as f:
+            for ln in f.read().splitlines():
+                m = np.zeros((h, w), np.uint8)
+                cv2.fillPoly(m, [np.round(np.array(ln.split()[1:], float).reshape(-1, 2) * (w, h)).astype(np.int32)], 1)
+                truth.append(m > 0)
+        r = model.predict(bgr, imgsz=imgsz, conf=conf, iou=BOX_IOU_WITH_MASKS, device=device, retina_masks=True, verbose=False)[0]
+        found = [] if r.masks is None else r.masks.data.bool().cpu().numpy()
+        if len(found):
+            found = [found[k] for k in distinct(found[:, ::4, ::4], r.boxes.conf.cpu().numpy())]
+        total += score_frame(truth, found)
+    return summary(total)
+
+
 def convert_coco_to_yolo(
     coco_json: str,
     images_dir: str,
@@ -86,6 +253,7 @@ def convert_coco_to_yolo(
     val_fraction: float = 0.2,
     roi: Optional[Dict] = None,
     flatfield: Optional[Dict] = None,
+    val_split: str = "video",
 ) -> str:
     """Convert COCO JSON annotations to YOLO segmentation format.
 
@@ -94,6 +262,8 @@ def convert_coco_to_yolo(
             images/train/  images/val/
             labels/train/  labels/val/
             data.yaml
+
+    ``val_split`` is how the validation frames are drawn (``validation_ids``).
 
     With a ``roi`` (mtt_roi.ROI.to_dict()), frames are written cut to its
     crop with its excluded areas grey, and labels are cut to match: a label
@@ -128,11 +298,8 @@ def convert_coco_to_yolo(
         anns_by_image.setdefault(ann["image_id"], []).append(ann)
 
     image_ids = sorted(img_lookup.keys())
-    n_val = max(1, int(len(image_ids) * val_fraction))
-    rng = np.random.RandomState(42)
-    rng.shuffle(image_ids)
-    val_ids = set(image_ids[:n_val])
-    train_ids = set(image_ids[n_val:])
+    val_ids = validation_ids(coco["images"], val_fraction, val_split)
+    train_ids = set(image_ids) - val_ids
 
     for split in ("train", "val"):
         os.makedirs(os.path.join(output_dir, "images", split), exist_ok=True)
@@ -188,28 +355,9 @@ def convert_coco_to_yolo(
                 # throwaway training copy is polygonised.
                 polys = [p for p in segmentation_to_polygons(ann["segmentation"], h, w)
                          if len(p) >= 6]
-            if not polys:
-                continue
-            if len(polys) > 1:
-                # Specks (< 3% of the mask) are dropped, not bridged to the
-                # body: a stray sliver joined by a long thin line is no mouse.
-                areas = [cv2.contourArea(np.asarray(p, np.float32).reshape(-1, 2)) for p in polys]
-                polys = [p for p, a in zip(polys, areas) if a >= 0.03 * sum(areas)] or polys[:1]
-            if len(polys) > 1:
-                # One mask in pieces (a tail cut off by erasing, a tail loop)
-                # is still one animal, but YOLO reads every line as its own
-                # instance: tail fragments trained as extra mice. Join the
-                # pieces into one outline with zero-width bridges, as
-                # Ultralytics does for multi-polygon COCO instances.
-                polys = [join_pieces(polys)]
-            for seg in polys:
-                coords = []
-                for j in range(0, len(seg), 2):
-                    nx = seg[j] / out_w
-                    ny = seg[j + 1] / out_h
-                    coords.append(f"{nx:.6f}")
-                    coords.append(f"{ny:.6f}")
-                lines.append(f"{cls_idx} " + " ".join(coords))
+            line = yolo_label_line(cls_idx, polys, out_w, out_h)
+            if line:
+                lines.append(line)
 
         with open(label_path, "w") as f:
             f.write("\n".join(lines))
@@ -415,8 +563,10 @@ def train_yolo_seg(
     yolo_data_dir = tempfile.mkdtemp(prefix="fnt_yolo_")
     data_yaml = convert_coco_to_yolo(
         cfg.coco_json_path, cfg.images_dir, yolo_data_dir, cfg.val_fraction, roi=cfg.roi,
-        flatfield=cfg.flatfield,
+        flatfield=cfg.flatfield, val_split=cfg.val_split,
     )
+    if cfg.aug_touching > 0:
+        add_touching_frames(yolo_data_dir, cfg.aug_touching)
     too_long = _paths_past_max_path(yolo_data_dir)
     if too_long:
         shutil.rmtree(yolo_data_dir, ignore_errors=True)
@@ -580,6 +730,7 @@ def train_yolo_seg(
         print("[YOLO Train] Augmentation: disabled")
 
     t0 = _time.time()
+    touching = None
     try:
         model.train(
             data=data_yaml,
@@ -590,6 +741,7 @@ def train_yolo_seg(
             patience=cfg.early_stop_patience,
             device=device,
             workers=0,
+            cache="ram",       # decoded once, not every epoch (Ultralytics skips it when memory is short)
             project=run_dir,
             name="train",
             exist_ok=True,
@@ -607,7 +759,16 @@ def train_yolo_seg(
             hsv_s=cfg.aug_hsv_s,
             mosaic=cfg.aug_mosaic,
             copy_paste=cfg.aug_copy_paste,
+            overlap_mask=cfg.overlap_mask,
+            mask_ratio=cfg.mask_ratio,
         )
+        try:
+            from .mtt_touching import describe
+            touching = score_touching(os.path.join(run_dir, "train", "weights", "best.pt"),
+                                      yolo_data_dir, cfg.imgsz, device)
+            print(f"\n[YOLO Train] Validation frames, touching animals apart: {describe(touching)}")
+        except Exception as exc:        # a score; never fail a finished run
+            print(f"\n[YOLO Train] touching-animal score skipped: {exc}")
     finally:
         # Remove the temporary YOLO dataset conversion directory
         shutil.rmtree(yolo_data_dir, ignore_errors=True)
@@ -675,6 +836,7 @@ def train_yolo_seg(
         "device_description": device,
         "backbone": cfg.model_variant,
         "early_stopped": early_stopped,
+        "validation": touching,
     }
     with open(os.path.join(run_dir, "training_summary.json"), "w") as f:
         json.dump(summary, f, indent=2)

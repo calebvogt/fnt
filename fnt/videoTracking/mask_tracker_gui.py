@@ -3809,6 +3809,7 @@ class MaskTrackerWindow(QMainWindow):
         self._imgsz_override: Optional[int] = None
         self._mosaic_override: Optional[float] = None
         self._copy_paste_override: Optional[float] = None
+        self._yolo_extra: Dict = {}      # YOLOTrainingConfig fields without a control here (command line)
 
         self._segmenter = None
         self._sam2_worker: Optional[SAM2LoadWorker] = None
@@ -4701,6 +4702,8 @@ class MaskTrackerWindow(QMainWindow):
             "  larger datasets or complex scenes.\n\n"
             "YOLOv11-large-seg: high accuracy (27M params, ~54 MB).\n"
             "  Best results with large datasets. Slower training.\n\n"
+            "YOLO26-large-seg: the generation after (31M params, ~61 MB).\n"
+            "  Needs Ultralytics 8.4.\n\n"
             "Mask R-CNN (MobileNetV3): two-stage detector. Accurate\n"
             "  with small datasets but slower (~3-10 fps on CPU).\n"
             "  Use as fallback if YOLO doesn't train well."
@@ -4715,6 +4718,7 @@ class MaskTrackerWindow(QMainWindow):
             "YOLOv11-small-seg",
             "YOLOv11-medium-seg",
             "YOLOv11-large-seg",
+            "YOLO26-large-seg",
             "Mask R-CNN",
         ])
         self.combo_architecture.setToolTip(tip_arch)
@@ -10138,7 +10142,9 @@ class MaskTrackerWindow(QMainWindow):
 
         if is_yolo:
             arch_lower = arch_text.lower()
-            if "large" in arch_lower:
+            if "yolo26" in arch_lower:
+                model_variant = "yolo26l-seg"
+            elif "large" in arch_lower:
                 model_variant = "yolo11l-seg"
             elif "medium" in arch_lower:
                 model_variant = "yolo11m-seg"
@@ -10196,6 +10202,7 @@ class MaskTrackerWindow(QMainWindow):
                                else self._mosaic_override),
                 "aug_copy_paste": (0.3 if self._copy_paste_override is None
                                    else self._copy_paste_override),
+                **self._yolo_extra,
                 "early_stop_patience": self.spin_patience.value(),
                 "freeze_backbone": self.chk_freeze_backbone.isChecked(),
                 "optimizer": optimizer,
@@ -14321,6 +14328,7 @@ ARCH_CHOICES = {
     "yolo11s-seg": "YOLOv11-small-seg",
     "yolo11m-seg": "YOLOv11-medium-seg",
     "yolo11l-seg": "YOLOv11-large-seg",
+    "yolo26l-seg": "YOLO26-large-seg",
     "maskrcnn": "Mask R-CNN",
 }
 #: --device value -> Device combo text.
@@ -14434,6 +14442,12 @@ def apply_training_args(win: "MaskTrackerWindow", args) -> List[str]:
     if getattr(args, "copy_paste", None) is not None:
         win._copy_paste_override = float(args.copy_paste)
         applied.append(f"copy_paste={args.copy_paste}")
+    for flag, key in (("touching", "aug_touching"), ("val_split", "val_split"),
+                      ("overlap_mask", "overlap_mask"), ("mask_ratio", "mask_ratio")):
+        value = getattr(args, flag, None)
+        if value is not None:
+            win._yolo_extra[key] = value
+            applied.append(f"{flag}={value}")
     if getattr(args, "imgsz", None):
         win._imgsz_override = int(args.imgsz)
         applied.append(f"imgsz={args.imgsz}")
@@ -14492,6 +14506,18 @@ def _launch_parser():
     g.add_argument("--copy-paste", dest="copy_paste", type=float,
                    help="YOLO copy-paste augmentation probability (0-1; default 0.3): "
                         "animals pasted between training images by their masks.")
+    g.add_argument("--touching", type=float, metavar="SHARE",
+                   help="Add YOLO training frames in which labelled animals are laid against "
+                        "each other, to teach the model where one ends and the next begins: "
+                        "this many per training frame with animals (e.g. 1; default 0).")
+    g.add_argument("--val-split", dest="val_split", choices=["video", "frame"],
+                   help="Hold out whole videos for validation (default) or single frames, "
+                        "whose neighbours are then in training.")
+    g.add_argument("--no-overlap-mask", dest="overlap_mask", action="store_false", default=None,
+                   help="YOLO: train every animal's mask by itself, not as one picture "
+                        "in which each pixel belongs to one animal.")
+    g.add_argument("--mask-ratio", dest="mask_ratio", type=int, choices=[1, 2, 4],
+                   help="YOLO: how much coarser than the input the training masks are (default 4).")
     g.add_argument("--optimizer", choices=["AdamW", "SGD"],
                    help="Optimizer (AdamW wants a learning rate near 0.001-0.002; "
                         "SGD near 0.01).")

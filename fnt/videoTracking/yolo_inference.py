@@ -9,10 +9,42 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Dict
+from typing import Dict, List
 
 import cv2
 import numpy as np
+
+
+#: Two masks are one animal when they share more than this much of the smaller.
+SAME_ANIMAL = 0.5
+#: Boxes handed on for the masks to judge (Ultralytics' own duplicate removal).
+BOX_IOU_WITH_MASKS = 0.9
+#: ... and without masks, where the boxes decide.
+BOX_IOU = 0.5
+
+
+def distinct(masks, scores: np.ndarray, same: float = SAME_ANIMAL) -> List[int]:
+    """Which of the masks (torch or numpy, bool, n x h x w) to keep, best score
+    first: one is dropped as a duplicate when it shares more than ``same`` of
+    the smaller mask with a better one. Boxes cannot tell: those of two animals
+    curled up together overlap as much as two boxes on one animal do."""
+    n = len(scores)
+    order = [int(i) for i in np.argsort(-np.asarray(scores), kind="stable")]
+    if n < 2:
+        return order
+    flat = masks.reshape(n, -1)
+    if isinstance(flat, np.ndarray):
+        flat = flat.astype(np.float32)
+        shared = flat @ flat.T
+    else:
+        flat = flat.float()
+        shared = (flat @ flat.T).cpu().numpy()
+    area = np.maximum(np.diag(shared), 1)
+    keep: List[int] = []
+    for i in order:
+        if all(shared[i, k] <= same * min(area[i], area[k]) for k in keep):
+            keep.append(i)
+    return keep
 
 
 class YOLOInference:
@@ -127,7 +159,8 @@ class YOLOInference:
             device=self.device,
             verbose=False,
             retina_masks=True,
-            iou=0.5,       # NMS: one box per animal (Ultralytics' 0.7 kept stacked duplicates)
+            # One detection per animal: by the masks below, or by the boxes when there are none.
+            iou=BOX_IOU_WITH_MASKS if self._use_masks else BOX_IOU,
         )
 
         if not results or len(results) == 0:
@@ -139,6 +172,9 @@ class YOLOInference:
             }
 
         r = results[0]
+        if self._use_masks and r.masks is not None and len(r.masks) > 1:
+            # Judged on every 4th pixel each way: animals are far larger.
+            r = r[distinct(r.masks.data[:, ::4, ::4] > 0.5, r.boxes.conf.cpu().numpy())]
         boxes = r.boxes.xyxy.cpu().numpy().astype(np.float32)
         scores = r.boxes.conf.cpu().numpy().astype(np.float32)
         raw_cls = r.boxes.cls.cpu().numpy().astype(int)
