@@ -1158,6 +1158,53 @@ a pursuit are not found: at these resolutions a fight is not told from other
 contact. Use the counts to compare groups and nights, not as a list of every
 event.
 
+### Names for the chases (UWB)
+
+`motion-chases` counts chases without knowing the animals. When every animal wears a UWB tag, `name-chases` says who
+they were:
+
+```
+python -m fnt.videoTracking.mask_tracker_cli name-chases --config chase_names.json
+```
+
+```json
+{"chases": "MotionChases/trial1",
+ "uwb": "UltraWideBand/trial1_smoothed.csv",
+ "start_points": {"px": [[697, 853], [680, 213], [1370, 158], [1413, 812]],
+                  "m": [[0.718, 0.714], [0.718, 2.305], [2.494, 2.305], [2.494, 0.718]]},
+ "out": "MotionChases/trial1/names",
+ "gone": {"F9476": "2026-02-16 10:32"},
+ "leave_out": "MotionChases/trial1/people_in_view.csv"}
+```
+
+- `chases`: the `motion-chases` folder. Its `windows.csv` needs a `file_clock` column, the camera's clock at the start
+  of each stretch (give it to `motion-chases --windows`; other columns are carried through).
+- `uwb`: FNT's UWB export. The raw positions in it are used (`location_x`, `location_y`), not the smoothed ones, which
+  lag behind a running animal.
+- `start_points`: four or more places whose position is known in the picture and on the floor. Rough is enough.
+- Optional: `gone` (animals that left early, and when), `leave_out` (clock times with people in view, columns `from`
+  and `to`), `fps` (30), `frame_size` ([1920, 1080]), `offset_range_s` ([-30, 200], where to look for the camera
+  clock minus the UWB clock).
+
+**First the clocks and the floor.** Animals running alone settle both: each lone track is given the tag whose pings
+lie closest along it, if the next best is far worse. From these come the picture-to-floor map and the clock offset,
+one for each video file. They are kept in `calibration.json` and used again; `--recalibrate` fits them anew and
+`--calibrate-only` stops there. Check `held_out_m` in it, the distance between pings and tracks that were not used in
+the fit: 0.15 to 0.25 m is usual.
+
+**Then the names.** Every tag's pings are scored along the whole tracks around a chase, 20 to 80 seconds before and
+after it, and all tracks are named at once, so that no animal is in two places. `chases_named.csv` is `chases.csv` with
+`leader_name`, `follower_name` and a margin for each: how much worse the best answer without that name would be. A
+chase is `named` when both margins are 6 or more (`--sure`). In tests about 1% of such names were wrong. Below 6, treat
+a name as a guess.
+
+How many chases get names depends on how often the tags are heard, which differs between tags and trials: in ten vole
+trials 23 to 80%. **Before you compare animals or groups, count how long each tag was heard**: an animal whose tag was
+silent is missing from the names, not from the chases.
+
+`--shift 420` is a chance check: with the UWB clock moved by seven minutes hardly any chase should be named.
+`--parts` also writes the names given by the pings before, after and during the chase alone, which should agree.
+
 ### With the mask model
 
 Against 363 hand-drawn masks on the 2021_8x8 overhead camera, 82% of moving mice

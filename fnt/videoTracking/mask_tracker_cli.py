@@ -544,6 +544,22 @@ def _parser():
                              "now (no video is read): for trying a change of rule on stretches already tracked.")
     rc.add_argument("--chases", required=True, help="The motion-chases output folder.")
     rc.add_argument("--out", required=True, help="Folder for the new chases.csv, windows.csv, bouts.csv.")
+    nc = sub.add_parser("name-chases",
+                        help="Name the animals in a motion-chases folder's chases from their UWB tags (see "
+                             "chase_names.json in the Mask Tracker docs).")
+    nc.add_argument("--config", required=True, metavar="JSON", help="chase_names.json: the chases, the UWB file, start points.")
+    nc.add_argument("--sure", type=float, default=6.0, metavar="NATS",
+                    help="Margin both names need for a chase to count as named (default 6).")
+    nc.add_argument("--calibrate-only", dest="calibrate_only", action="store_true",
+                    help="Fit the clocks and the floor map, then stop.")
+    nc.add_argument("--recalibrate", action="store_true", help="Fit them again, even if calibration.json is there.")
+    nc.add_argument("--sample", type=int, default=0, metavar="N", help="Name only N chases, drawn at random.")
+    nc.add_argument("--shift", type=float, default=0.0, metavar="S",
+                    help="A chance check: move the UWB clock by S seconds (420, say). Hardly any chase should be named then.")
+    nc.add_argument("--parts", action="store_true",
+                    help="Also write the names given by the pings before, after and during each chase alone.")
+    nc.add_argument("--workers", type=int, default=None, help="Processes (default: half the cores, at most 6).")
+    live_preview.add_argument(nc)
     mb = sub.add_parser("motion-behaviors",
                         help="Basic behaviours from the tracks of a motion-chases folder: run, dart, walk, pause, "
                              "approach, leave, near, follow, chase. No model, no labels.")
@@ -916,6 +932,20 @@ def main(argv=None) -> int:
         if "behavior_bouts" in paths:
             print('review: python -m fnt.videoTracking.behavior_review --bouts "%s" --ethogram "%s"'
                   % (paths["behavior_bouts"], ",".join(motion_behaviors.ETHOGRAM)))
+        return 0
+    if args.cmd == "name-chases":
+        from . import uwb_names
+        pv = live_preview.open(args.live_preview, "Names for chases")
+        try:
+            paths = uwb_names.run(args.config, args.sure, args.shift, args.sample, args.workers, args.recalibrate,
+                                  args.calibrate_only, args.parts, log=lambda m: print(m, flush=True), preview=pv)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr, flush=True)
+            return 2
+        finally:
+            pv.close()
+        for k, v in paths.items():
+            print(f"{k}: {v}")
         return 0
     if args.cmd == "recount-chases":
         from . import trail_chase
