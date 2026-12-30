@@ -258,6 +258,31 @@ def test_long_bouts_are_shown_every_kth_frame():
         br.MAX_FRAMES = old
 
 
+def test_down_plays_slower_and_the_picture_says_so():
+    from PyQt5.QtTest import QTest
+    with tempfile.TemporaryDirectory() as tmp:
+        win = br.BehaviorReviewWindow(make_session(tmp, n_bouts=2))
+        real = win._timer.interval()
+        win._playing = False
+        win._tick()
+        plain = win.view.pixmap().toImage()
+        QTest.keyClick(win, br.Qt.Key_Up)                                 # never faster than real time
+        assert win.slow == 1 and win._timer.interval() == real and not win.btn_faster.isEnabled()
+        at = win._pos
+        QTest.keyClick(win, br.Qt.Key_Down)
+        assert win._timer.interval() == int(2000 / win._fps) and win._pos == at and not win._playing
+        assert win.view.pixmap().toImage() != plain                       # "1/2 SPEED"
+        for _ in range(5):
+            QTest.keyClick(win, br.Qt.Key_Down)
+        assert win.slow == 8 and not win.btn_slower.isEnabled()
+        QTest.keyClick(win, br.Qt.Key_A)
+        assert win.idx == 1 and win.slow == 8 and win._timer.interval() == int(8000 / win._fps)      # it stays for the next bout
+        for _ in range(3):
+            win.btn_faster.click()
+        assert win.slow == 1 and win._timer.interval() == real
+        win.close()
+
+
 def test_clicking_the_timeline_seeks():
     with tempfile.TemporaryDirectory() as tmp:
         win = br.BehaviorReviewWindow(make_session(tmp, n_bouts=1))

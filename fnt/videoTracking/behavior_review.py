@@ -54,7 +54,8 @@ Keys: A accept (every segment, with its label), R reject the bout, S skip, 1-9 /
 from the ethogram (a single-segment bout: relabel and move on; several segments: label
 the one under the playhead), X split at the playhead, M merge the segment under the
 playhead into the one before, W swap actor and recipient, F head and tail are swapped on
-the actor (accept and note it), Z undo the last decision, Space play/pause, comma / period step a frame, N / Right
+the actor (accept and note it), Z undo the last decision, Space play/pause, Down / Up slower and faster
+(real time at most; it stays for the next bouts and the picture says so), comma / period step a frame, N / Right
 next bout, B / Left back.
 """
 from __future__ import annotations
@@ -123,6 +124,7 @@ LABEL_COLOURS = [(0, 159, 230), (233, 180, 86), (115, 158, 0), (66, 228, 240), (
                  (0, 94, 213), (167, 121, 204), (60, 60, 200), (40, 40, 140), (200, 200, 90),
                  (90, 60, 160), (120, 200, 200), (60, 130, 60), (140, 140, 140)]
 SPEED_BAR = 110        # height of the speed trace under the clip (tracks with a speed column)
+SLOWER = (1, 2, 4, 8)    # Down / Up: real time, then a half, a quarter, an eighth of it
 PAD_S = 0.5            # context shown before and after each bout
 VIEW = 640             # side of the square view, px (--view-size)
 BAR = 34               # timeline height, px
@@ -447,6 +449,7 @@ class BehaviorReviewWindow(QWidget):
         self._loader = None
         self._loading = False
         self._step_k = 1
+        self.slow = 1                  # one of SLOWER; never faster than real time
         self.show_speed = False        # the speed trace under the clip (T)
         self.show_tags = True          # the tags' own fixes (U), for bouts with a tags_csv
         self._tag_cache: Dict[str, _TagFixes] = {}
@@ -513,7 +516,15 @@ class BehaviorReviewWindow(QWidget):
         right = QVBoxLayout()
         self.lbl_info = QLabel("")
         self.lbl_info.setStyleSheet("font-size: 14px; font-weight: bold;")
-        right.addWidget(self.lbl_info)
+        top = QHBoxLayout()
+        top.addWidget(self.lbl_info, 1)
+        self.btn_slower, self.btn_faster = QPushButton("Slower (↓)"), QPushButton("Faster (↑)")
+        for btn, by in ((self.btn_slower, 1), (self.btn_faster, -1)):
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.clicked.connect(lambda _=False, by=by: self.change_speed(by))
+            top.addWidget(btn)
+        self.btn_faster.setEnabled(False)        # real time is the fastest
+        right.addLayout(top)
         self.ask_bar = QWidget()                 # the second question, for bouts with names
         ask = QHBoxLayout(self.ask_bar)
         ask.setContentsMargins(0, 0, 0, 0)
@@ -930,7 +941,7 @@ class BehaviorReviewWindow(QWidget):
         self._pos = 0
         self._playing = True
         self._start_loading(b, fps)
-        self._timer.start(int(1000 * self._step_k / fps))      # real time, also when frames are left out
+        self._set_pace()
         self.table.selectRow(self.idx)
         self._update_info()
         self._update_progress()
@@ -995,6 +1006,8 @@ class BehaviorReviewWindow(QWidget):
             return
         self._pos = min(self._pos, len(self._frames) - 1)
         img = self._compose(self._pos)
+        if self.slow > 1:                                    # always said in the picture: speed decides what looks like a chase
+            draw_tag(img, f"1/{self.slow} SPEED", (70, 34), (0, 200, 255))
         rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         qimg = QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1], QImage.Format_RGB888)
         self.view.setPixmap(QPixmap.fromImage(qimg.copy()))
@@ -1119,6 +1132,23 @@ class BehaviorReviewWindow(QWidget):
 
     def toggle_play(self):
         self._playing = not self._playing
+
+    def _set_pace(self):
+        """Real time (also when frames are left out), or as much slower as was asked for."""
+        self._timer.start(int(1000 * self._step_k * self.slow / self._fps))
+
+    def change_speed(self, by: int):
+        """Slower (1) or faster (-1), between real time and the slowest."""
+        k = min(max(SLOWER.index(self.slow) + by, 0), len(SLOWER) - 1)
+        if SLOWER[k] == self.slow:
+            return
+        self.slow = SLOWER[k]
+        self.btn_faster.setEnabled(k > 0)
+        self.btn_slower.setEnabled(k < len(SLOWER) - 1)
+        self._set_pace()
+        playing, self._playing = self._playing, False        # (the note in the picture, without moving on)
+        self._tick()
+        self._playing = playing
 
     def step(self, n: int):
         self._playing = False
@@ -1301,6 +1331,7 @@ class BehaviorReviewWindow(QWidget):
                    Qt.Key_X: self.split, Qt.Key_M: self.merge, Qt.Key_C: self.save_clip, Qt.Key_V: self.flag, Qt.Key_T: self.toggle_speed,
                    Qt.Key_Comma: lambda: self.step(-1), Qt.Key_Period: lambda: self.step(1),
                    Qt.Key_Z: self.undo,
+                   Qt.Key_Down: lambda: self.change_speed(1), Qt.Key_Up: lambda: self.change_speed(-1),
                    Qt.Key_N: self.next_bout, Qt.Key_Right: self.next_bout,
                    Qt.Key_B: self.prev_bout, Qt.Key_Left: self.prev_bout}
         if k in actions:
