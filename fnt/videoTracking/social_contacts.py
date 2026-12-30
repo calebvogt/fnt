@@ -7,7 +7,9 @@ the location ledger (``social_ledger``): the animals that are in that box at tha
 For each second and box:
 
 - a **huddle** is a contact group of two or more animals whose centre has moved less than ``STILL`` of a body length
-  over the last ten seconds; brief stirring (``BRIDGE_S``) does not end it, and it counts from ``MIN_S`` on;
+  over the last ten seconds. Two animals must be **seen** in it (two masks, or the area of more than one): the count
+  also gives a group the animals it knows to be in the box and cannot see, and one vole asleep beside a hidden one is
+  no huddle. Brief stirring (``BRIDGE_S``) does not end it, and it counts from ``MIN_S`` on;
 - its members are **sure** when the group is the only one in the box, holds as many animals as the ledger has there, and
   the ledger is sure of each of them. Otherwise (another vole beside the pile, one behind the hide, a doubtful tag)
   the animals in the box are **possible** members and are written as that, never as sure.
@@ -20,6 +22,7 @@ Writes into the ledger's folder:
     huddle_pairs.csv    one row per pair of animals and huddle: seconds sure, seconds possible
     pair_totals.csv     one row per pair: hours sure, hours possible, hours in one box, hours both tags were heard, and
                         the share of heard time huddled (sure)
+    huddle_bouts.csv    the huddles as a :mod:`behavior_review` session: the pile outlined, its members' names above it
 """
 from __future__ import annotations
 
@@ -36,6 +39,8 @@ from .uwb_names import SURE
 STILL = 0.5                # body lengths moved in STILL_S: less is resting
 STILL_S = 10
 BRIDGE_S = 5               # stirring, or a group lost for this long, does not end a huddle
+TWO = 1.25                 # a group is seen to hold two: two masks, or one of at least this many animals' area ...
+TWO_S = 15                 # ... for half the time within this many seconds either way
 MIN_S = 30                 # a huddle lasts at least this long
 HEARD_S = 60               # a tag counts as heard within this long of a ping
 
@@ -53,7 +58,8 @@ def _runs(m: np.ndarray, bridge: int, least: int) -> List[tuple]:
 
 
 def box_groups(folders: Sequence[str], starts: Dict[str, float], t0: float, n: int) -> pd.DataFrame:
-    """The box's contact groups by second: t (second of the stretch), key, animals, still, x, y, groups (in the box then)."""
+    """The box's contact groups by second: t (second of the stretch), segment, animals (counted), still, two (at least two
+    are seen), x, y, video, groups (in the box then)."""
     rows = []
     for d in folders:
         g_csv = os.path.join(d, "group_seconds.csv")
@@ -77,9 +83,12 @@ def box_groups(folders: Sequence[str], starts: Dict[str, float], t0: float, n: i
             was = [xy[u] for u in (t - STILL_S, t + STILL_S) if u in xy]
             still[i] = any(np.hypot(w[:, 0] - x, w[:, 1] - y).min() < STILL * body for w in was)
         g["still"] = still
-        rows.append(g[["t", "segment", "animals", "still", "x", "y"]].assign(video=d))
+        two = ((g.masks >= 2) | (g.area_animals >= TWO)).astype(float).groupby(g.t).max()
+        two = two.reindex(range(int(g.t.min()), int(g.t.max()) + 1)).rolling(2 * TWO_S + 1, 1, center=True).mean()
+        g["two"] = g.t.map(two).to_numpy() >= .5
+        rows.append(g[["t", "segment", "animals", "still", "two", "x", "y"]].assign(video=d))
     if not rows:
-        return pd.DataFrame(columns=["t", "segment", "animals", "still", "x", "y", "video", "groups"])
+        return pd.DataFrame(columns=["t", "segment", "animals", "still", "two", "x", "y", "video", "groups"])
     G = pd.concat(rows, ignore_index=True)
     G["groups"] = G.groupby("t").segment.transform("size")
     return G
@@ -87,7 +96,7 @@ def box_groups(folders: Sequence[str], starts: Dict[str, float], t0: float, n: i
 
 def huddles(G: pd.DataFrame, place: np.ndarray, margin: np.ndarray, z: int, n: int, names: Sequence[str]) -> List[Dict]:
     """The huddles of box ``z`` (its number in the ledger). Each: a, b (seconds), size, and per animal the seconds sure and possible."""
-    big = G[(G.animals >= 2) & G.still]
+    big = G[(G.animals >= 2) & G.still & G.two]
     # the largest still group at each second; a second pile in one half-metre box is rare and is left to "possible"
     top = big.sort_values("animals").groupby("t").last()
     has = np.zeros(n, bool)
@@ -113,6 +122,39 @@ def huddles(G: pd.DataFrame, place: np.ndarray, margin: np.ndarray, z: int, n: i
     return out
 
 
+def group_text(G: pd.DataFrame, h: Dict, place: np.ndarray, k: int, names: Sequence[str], frame: Callable) -> str:
+    """Who is in huddle ``h`` and where it lies, for :mod:`behavior_review`: ``frame:names@x,y;...``, one entry per change
+    of its members that lasts, and one whenever the pile has shifted. "?": only possible. ``frame``: second -> video frame."""
+    T = np.arange(h["a"], h["b"])
+    top = G[(G.animals >= 2) & G.still & G.two & G.t.isin(T)].sort_values("animals").groupby("t").last()
+    if not len(top):
+        return ""
+    who = []
+    for t in top.index:
+        j = t - h["a"]
+        q = "" if h["sure_mask"][j] else "?"
+        who.append(" + ".join(n + q for i, n in enumerate(names) if place[i, t] == k))
+    out, last, at = [], None, None
+    for i, (t, w) in enumerate(zip(top.index, who)):
+        xy = (float(top.x.iloc[i]), float(top.y.iloc[i]))
+        lasts = i == 0 or all(v == w for v in who[i:i + BRIDGE_S])
+        if (w != last and lasts) or np.hypot(xy[0] - at[0], xy[1] - at[1]) > 40:
+            if w != last and lasts:
+                last = w
+            at = xy
+            out.append(f"{frame(t)}:{last}@{xy[0]:.0f},{xy[1]:.0f}")
+    return ";".join(out)
+
+
+def _video_of(folder: str) -> Dict:
+    """The tracked video of a _MaskTracker folder: its path, frames a second, frames, and the mask file."""
+    with open(os.path.join(folder, "run_settings.json"), encoding="utf-8") as fh:
+        rs = json.load(fh)
+    h5 = [f for f in os.listdir(folder) if f.endswith("_tracks.h5")]
+    return dict(video=rs["video"], fps=float(rs.get("fps") or 30), frames=int(rs.get("frames") or 0),
+                h5=os.path.join(folder, h5[0]) if h5 else "")
+
+
 def run(config, log: Callable = print, preview=None) -> Dict[str, str]:
     from .. import live_preview
     from .social_ledger import read_config, video_offsets
@@ -130,7 +172,7 @@ def run(config, log: Callable = print, preview=None) -> Dict[str, str]:
     t0 = (start - day0).total_seconds()
     starts = video_offsets(cfg, day0)
     at = lambda s: start + pd.Timedelta(seconds=int(s))      # noqa: E731
-    H, P = [], []
+    H, P, B, films = [], [], [], {}
     sure_s = np.zeros((len(names),) * 2)
     poss_s = np.zeros_like(sure_s)
     filmed = [k for k in places[1:] if cfg["cameras"].get(k)]
@@ -144,6 +186,20 @@ def run(config, log: Callable = print, preview=None) -> Dict[str, str]:
             H.append(dict(huddle=num, box=box, start=at(h["a"]), stop=at(h["b"]), seconds=h["seconds"], size=h["size"],
                           sure_share=round(h["sure_s"] / h["seconds"], 3), members=" ".join(sure),
                           possible=" ".join(m for m in h["members"] if m not in sure)))
+            # one review entry per video the huddle is in; a few seconds before and after show who comes and goes
+            for d in dict.fromkeys(G[(G.t >= h["a"]) & (G.t < h["b"])].video):
+                if d not in films:
+                    films[d] = _video_of(d) if os.path.exists(os.path.join(d, "run_settings.json")) else None
+                v = films[d]
+                if not v:
+                    continue
+                last = v["frames"] - 1 if v["frames"] else 10 ** 9
+                frame = lambda t: int(np.clip(round((t + t0 - starts[d]) * v["fps"]), 0, last))      # noqa: E731,B023
+                text = group_text(G[G.video == d], h, place, k, names, frame)
+                if text:
+                    f0, f1 = frame(h["a"] - 5), frame(h["b"] + 5)
+                    B.append(dict(bout_id=f"{num}_{len(B)}", kind="huddle", focal="", other="", frame0=f0, frame1=f1, dur_s=round((f1 - f0) / v["fps"], 1),
+                                  video=v["video"], tracks_csv="", tracks_h5=v["h5"], group=text, huddle=num, box=box))
             for i, j in itertools.combinations([names.index(m) for m in h["members"]], 2):
                 both = (place[i, h["a"]:h["b"]] == k) & (place[j, h["a"]:h["b"]] == k)
                 s, p = int((both & h["sure_mask"]).sum()), int((both & h["possible_mask"]).sum())
@@ -161,10 +217,12 @@ def run(config, log: Callable = print, preview=None) -> Dict[str, str]:
         T.append(dict(animal_1=names[i], animal_2=names[j], hours_huddled_sure=sure_s[i, j] / 3600, hours_huddled_possible=poss_s[i, j] / 3600,
                       hours_in_one_box=float(((place[i] == place[j]) & (place[i] > 0)).sum()) / 3600, hours_both_heard=heard / 3600,
                       share_of_heard=sure_s[i, j] / heard if heard else np.nan))
-    paths = {k: os.path.join(cfg["out"], k + ".csv") for k in ("huddles", "huddle_pairs", "pair_totals")}
+    paths = {k: os.path.join(cfg["out"], k + ".csv") for k in ("huddles", "huddle_pairs", "pair_totals", "huddle_bouts")}
     pd.DataFrame(H, columns=["huddle", "box", "start", "stop", "seconds", "size", "sure_share", "members", "possible"]).to_csv(paths["huddles"], index=False)
     pd.DataFrame(P, columns=["huddle", "box", "animal_1", "animal_2", "start", "seconds_sure", "seconds_possible"]).to_csv(paths["huddle_pairs"], index=False)
     pd.DataFrame(T).round(4).to_csv(paths["pair_totals"], index=False)
+    pd.DataFrame(B, columns=["bout_id", "kind", "focal", "other", "frame0", "frame1", "dur_s", "video", "tracks_csv", "tracks_h5", "group",
+                             "huddle", "box"]).to_csv(paths["huddle_bouts"], index=False)
     tot = sum(h["seconds"] for h in H)
     log(f"{len(H)} huddles, {tot / 3600:.2f} h; members sure for {100 * sum(h['seconds'] * h['sure_share'] for h in H) / max(tot, 1):.0f}% of that time")
     return paths

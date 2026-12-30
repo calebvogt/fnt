@@ -471,5 +471,76 @@ def test_unsure_names_are_not_asked_about():
         win.close()
 
 
+def _group_session(tmp):
+    """Two animals that touch, and a third one apart, as one group whose members change at frame 40."""
+    from fnt.videoTracking.track_store import TrackMaskWriter
+    video, store, bouts = (os.path.join(tmp, f) for f in ("pile.avi", "pile_tracks.h5", "huddle_bouts.csv"))
+    w = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), 15, (W, H))
+    tw = TrackMaskWriter(store, video_path=video, fps=15, frame_count=90, width=W, height=H)
+    for i in range(90):
+        w.write(np.full((H, W, 3), 200, np.uint8))
+        if i % 3:                                # tracked every third frame
+            continue
+        got = {}
+        for k, (x, y) in {1: (100, 100), 2: (118, 100), 3: (250, 180)}.items():
+            m = np.zeros((H, W), np.uint8)
+            cv2.circle(m, (x, y), 10, 1, -1)
+            got[k] = {"mask": m.astype(bool), "bbox": [x - 10, y - 10, x + 10, y + 10], "centroid": (x, y), "score": .9, "area": int(m.sum())}
+        tw.add_frame(i, got)
+    w.release()
+    tw.close()
+    with open(bouts, "w", newline="") as fh:
+        wr = csv.writer(fh)
+        wr.writerow(["video", "frame0", "frame1", "kind", "tracks_h5", "group"])
+        for _ in range(2):
+            wr.writerow([video, 20, 60, "huddle", store, "20:F1 + M1@109,100;40:F1 + M1 + M2?@109,100"])
+    return bouts
+
+
+def test_a_group_gets_one_outline_and_its_members_names():
+    with tempfile.TemporaryDirectory() as tmp:
+        win = br.BehaviorReviewWindow(_group_session(tmp))
+        at = {f: tags for f, tags in zip(win._frame_ids, win._tags)}
+        assert at[31][0][0] == "group" and at[31][0][3] == "F1 + M1" and at[50][0][3] == "F1 + M1 + M2?"      # 31, 50: no masks of their own
+        img = win._frames[win._frame_ids.index(31)]
+        z = img.shape[1] / W
+        px = lambda x, y: img[int(y * z), int(x * z)].astype(int)       # noqa: E731
+        assert np.abs(px(109, 100) - 200).max() < 12 and np.abs(px(100, 100) - 200).max() < 12                    # no fill, no line between the two
+        assert (np.abs(img.astype(int) - br.ROLE_COLOURS["actor"]).max(2) < 60)[int(85 * z):int(115 * z), int(85 * z):int(95 * z)].any()
+        assert not (np.abs(img.astype(int) - br.ROLE_COLOURS["actor"]).max(2) < 60)[:, int(200 * z):].any()       # the third is not in it
+        press(win, Qt.Key_A)
+        assert win._asking and "members" in win.ask_label.text() and win.swap_btn.isHidden()
+        press(win, Qt.Key_W)                     # nobody to swap
+        assert win._asking
+        press(win, Qt.Key_A)
+        with open(win.out_path, newline="") as fh:
+            row = next(csv.DictReader(fh))
+        assert (row["label"], row["names"], row["names_ok"]) == ("huddle", "F1 + M1;F1 + M1 + M2?", "yes")
+        win.close()
+
+
+def test_closing_waits_for_every_loader(monkeypatch):
+    monkeypatch.setattr(br, "BACKGROUND", True)
+    with tempfile.TemporaryDirectory() as tmp:
+        win = br.BehaviorReviewWindow(_group_session(tmp))
+        draw = win._draw_group
+        monkeypatch.setattr(win, "_draw_group", lambda *a: (br.time.sleep(.3), draw(*a))[1])      # a slow drive
+        win.show_bout(1)
+        win.show_bout(0)                         # the first bout's loader is still at work
+        loaders = [win._loader, *win._old_loaders]
+        assert len(loaders) >= 2 and any(x.isRunning() for x in loaders)
+        win.close()
+        assert not any(x.isRunning() for x in loaders)
+
+
+def test_a_long_bout_is_shown_as_a_time_lapse(monkeypatch):
+    monkeypatch.setattr(br, "MAX_FRAMES", 6)
+    monkeypatch.setattr(br, "SEEK_FROM", 5)
+    with tempfile.TemporaryDirectory() as tmp:
+        win = br.BehaviorReviewWindow(_group_session(tmp))
+        assert win._step_k >= 5 and set(np.diff(win._frame_ids)) == {win._step_k} and win._frame_ids[-1] > 50
+        win.close()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

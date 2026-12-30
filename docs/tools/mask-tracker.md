@@ -688,7 +688,8 @@ python -m fnt.videoTracking.mask_tracker_cli social-contacts --config ledger.jso
 ```
 
 A huddle is a group of touching animals in a box that stays put for 30 s or more. No behaviour model is needed: the
-masks give the group, `mtt_counts` its size, and the ledger its members. Members are **sure** when that group is the
+masks give the group, `mtt_counts` its size, and the ledger its members. Two animals must be seen in it (two masks, or the
+area of more than one): one vole asleep in view while another is hidden in the box is no huddle. Members are **sure** when that group is the
 only one in the box, is as large as the number of animals the ledger has there, and the ledger is sure of each.
 Otherwise they are **possible**, and their time is kept in a column of its own.
 
@@ -696,6 +697,17 @@ Otherwise they are **possible**, and their time is kept in a column of its own.
 - `huddle_pairs.csv`: the seconds each pair spent in each huddle, sure and possible.
 - `pair_totals.csv`: hours per pair, beside the hours both tags were heard. Compare pairs by `share_of_heard`: a tag
   that was silent for a day cannot huddle.
+- `huddle_bouts.csv`: the huddles as a review session. The window draws **one outline round the whole pile**, no fill,
+  with its members' names above it ("?" after a name that is only possible); other animals get a thin grey outline. A
+  long huddle plays as a time lapse, from just before it forms to just after it ends. After the first answer it asks
+  whether the members are right.
+
+  ```bash
+  python -m fnt.videoTracking.behavior_review --bouts <out>/huddle_bouts.csv --ethogram "huddle,contact,none"
+  ```
+
+Any bout list can show a group this way: give it `tracks_h5` and a `group` column, `frame:names@x,y;frame:names@x,y`
+(who is in the pile from that frame on, and where it lies).
 
 ### Midline keypoints
 
@@ -1079,7 +1091,7 @@ The output folder gets:
 | `chases.csv` | One row per chase: video, frames, seconds, trail followed (body lengths), the follower's speed, the two tracks, where |
 | `windows.csv` | One row per stretch with its number of chases |
 | `bouts.csv` | The chases as a behaviour review session |
-| `<video>_<frame>_tracks.csv` | Each stretch's tracks (`--no-tracks` leaves them out) |
+| `<video>_<frame>_tracks.csv` | Each stretch's tracks: place, speed, merged or not, and the patch's area, axes, angle and changing share (`--no-tracks` leaves them out) |
 
 **Live preview.** While it counts, a window shows the video being worked on with what
 the tracking sees drawn on it: each moving animal's patch and the trail of its last two
@@ -1093,7 +1105,7 @@ it ends. The window only watches: closing it turns the preview off and the count
 carries on. `--live-preview off` runs without it.
 Drawing takes about a twentieth of the run's time at most: on a busy machine
 the picture simply changes less often. `extract-frames`, `predict-frames`,
-`flatfield-build`, `behavior-window`, `motion-behaviors` and `chase-clips` have the
+`flatfield-build`, `behavior-window`, `motion-behaviors`, `find-fights` and `chase-clips` have the
 same window and switch; the environment variable `FNT_LIVE_PREVIEW=off` turns it off
 for a whole session.
 
@@ -1210,6 +1222,28 @@ those she did not score that were looked at were clear pursuits. Fights without
 a pursuit are not found: at these resolutions a fight is not told from other
 contact. Use the counts to compare groups and nights, not as a list of every
 event.
+
+### Moments that could be fights
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli find-fights --chases <motion-chases folder> \
+    [--from "2026-05-21 18:00" --to "2026-05-22 11:45"] [--top 50]
+```
+
+Fights are rare and short, and they matter, so this lists every moment that could be one, the most violent first, **for
+checking by eye**. It is not a count of fights. It looks for two animals that are one patch for 0.4 s or more, whose centre
+stays about where it is while much of the patch changes: it turns, or swells and shrinks. A runaway at the end, several
+rounds within seconds and longer contact move a candidate up. Two running together, two circling a dish, and a huddle
+in which somebody stirs are left out.
+
+- `fights.csv`: one row per candidate with its score and what the score is made of (`contact_s`, `moved`, `turn_dps`,
+  `swell`, `path_bls`, `bolt_bls`).
+- `fight_bouts.csv`: the same list as a review session.
+
+The tracks need the patches' shape, which `motion-chases` saves since 2026-12-30; track older stretches again. In the
+two 10-minute stretches it was first tried on (VoleCosm overhead camera) it listed 28 candidates. Of those looked at
+most were pairs meeting in a tunnel doorway or at the water dish. How many real fights it finds or misses has not been
+measured. `--from` and `--to` use the `file_clock` column of `windows.csv`: start with the hours before a wound was seen.
 
 ### Names for the chases (UWB)
 

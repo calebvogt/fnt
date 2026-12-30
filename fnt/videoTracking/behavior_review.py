@@ -36,6 +36,13 @@ diamonds, so the reviewer sees what a name rests on (U hides them). For such bou
 question follows the first one, "Are the names right?": A yes, W swapped, R wrong, S can't
 tell; the answer is saved as ``names_ok``, with the names shown in ``names`` (actor>recipient).
 
+Groups (a huddle: ``social-contacts`` writes ``huddle_bouts.csv``): a ``group`` column,
+``frame:names@x,y;frame:names@x,y``, says who is in the pile from that frame on and where it lies. The
+whole pile gets one outline (no fill, from the masks in ``tracks_h5``) with its members' names above it
+("M9384 + F9402"; "?" after a name that is only possible); every other animal gets a thin grey outline. A
+long huddle is shown as a time lapse, from before it forms to after it ends. The second question is then
+whether the members are right.
+
 File paths may be relative to the bouts CSV, so a folder holding the list and its clips can
 be copied to another computer and reviewed there.
 
@@ -106,6 +113,9 @@ KIND_TO_LABEL = {
 }
 BACKGROUND = True      # load a bout's frames in a worker thread (tests load in line)
 MAX_FRAMES = 240       # longer bouts are shown every k-th frame (faster than real time)
+SEEK_FROM = 60         # shown every this many frames or more: jump from one to the next
+LAPSE_FRAMES = 80      # ... and show fewer of them: each jump takes a while on a network drive
+GROUP_HOLD_S = 60      # a pile's last masks stand for this long (the activity gate skips still stretches)
 # Okabe-Ito, as BGR: actor orange, recipient sky blue, anyone else grey.
 ROLE_COLOURS = {"actor": (0, 159, 230), "recipient": (233, 180, 86), "other": (150, 150, 150)}
 # Timeline colours per ethogram entry (BGR).
@@ -155,6 +165,48 @@ def parse_segments(text: str, frame0: int, frame1: int) -> List[Dict]:
         if end >= f:
             segs.append({"start": f, "end": end, "label": k, "proposed": k})
     return segs
+
+
+def parse_group(text: str) -> List[Tuple[int, str, Optional[Tuple[float, float]]]]:
+    """``"frame:names@x,y;..."`` -> [(first frame, names, where the pile lies or None)], in time order."""
+    out = []
+    for part in (text or "").split(";"):
+        f, _, rest = part.partition(":")
+        names, _, at = rest.partition("@")
+        try:
+            xy = tuple(float(v) for v in at.split(",")) if at else None
+            out.append((int(float(f)), names.strip(), xy if xy is None or len(xy) == 2 else None))
+        except ValueError:
+            continue
+    return sorted(out, key=lambda e: e[0])
+
+
+def pile_outline(masks: List[np.ndarray], at: Optional[Tuple[float, float]]):
+    """The outline of the pile nearest ``at`` (the largest one without it), and which of ``masks`` are in it.
+    Masks that touch, or nearly (a tenth of an animal's length), are one pile. (contours, member numbers)"""
+    masks = [m.astype(np.uint8) for m in masks]
+    if not masks:
+        return [], []
+    gap = max(3, int(round(0.15 * np.sqrt(np.median([m.sum() for m in masks]))))) | 1
+    on = np.any(masks, axis=0)
+    ys, xs = np.flatnonzero(on.any(1)), np.flatnonzero(on.any(0))
+    if not len(ys):
+        return [], []
+    y0, x0 = max(0, ys[0] - gap), max(0, xs[0] - gap)
+    win = np.s_[y0:ys[-1] + gap + 1, x0:xs[-1] + gap + 1]
+    joined = cv2.morphologyEx(np.pad(on[win].astype(np.uint8), gap), cv2.MORPH_CLOSE,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (gap, gap)))[gap:-gap, gap:-gap]
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(joined)
+    if at is None:
+        k = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    else:                                        # the pile the point is on, else the nearest one
+        best = []
+        for i in range(1, n):
+            yy, xx = np.nonzero(lab == i)
+            best.append(float(np.hypot(xx + x0 - at[0], yy + y0 - at[1]).min()))
+        k = 1 + int(np.argmin(best))
+    cnts, _ = cv2.findContours((lab == k).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return [q + np.array([[x0, y0]]) for q in cnts], [i for i, m in enumerate(masks) if (lab[m[win] > 0] == k).any()]
 
 
 def load_bouts(path: str) -> List[Dict]:
@@ -359,6 +411,7 @@ class _Loader(QThread):
             if self._stop:
                 break
             self.frame.emit(self.gen, item)
+        self._it.close()                         # stopped half way: lets go of the video
         self.done.emit(self.gen)
 
 
@@ -464,7 +517,7 @@ class BehaviorReviewWindow(QWidget):
         self.ask_bar = QWidget()                 # the second question, for bouts with names
         ask = QHBoxLayout(self.ask_bar)
         ask.setContentsMargins(0, 0, 0, 0)
-        q = QLabel("Are the names right?")
+        q = self.ask_label = QLabel("Are the names right?")
         q.setStyleSheet("font-size: 15px; font-weight: bold; color: #f0e442;")
         ask.addWidget(q)
         for _k, answer, text in NAME_ANSWERS:
@@ -472,6 +525,8 @@ class BehaviorReviewWindow(QWidget):
             btn.setFocusPolicy(Qt.NoFocus)
             btn.clicked.connect(lambda _=False, a=answer: self.answer_names(a))
             ask.addWidget(btn)
+            if answer == "swapped":
+                self.swap_btn = btn
         ask.addStretch(1)
         self.ask_bar.setVisible(False)
         right.addWidget(self.ask_bar)
@@ -579,8 +634,10 @@ class BehaviorReviewWindow(QWidget):
 
     def bout_names(self) -> str:
         """The names shown on the bout's actor and recipient, as ``actor>recipient`` (empty without names).
-        A bout of several pairs has one entry each."""
+        A bout of several pairs has one entry each, a group one for each change of its members."""
         b = self.bouts[self.idx]
+        if b.get("group"):
+            return ";".join(dict.fromkeys(names for _, names, _ in parse_group(b["group"]) if names))
         kp = self._keypoints(b)
         if kp is None or not kp.named:
             return ""
@@ -593,11 +650,11 @@ class BehaviorReviewWindow(QWidget):
         return ";".join(out)
 
     def _track_store(self, b: Dict):
+        from .track_store import TrackMaskReader, store_exists
         p = b.get("tracks_h5") or ""
-        if not p or not os.path.exists(p):
+        if not p or not store_exists(p):         # finds paths too long for Windows, which os.path.exists does not
             return None
         if p not in self._h5_cache:
-            from .track_store import TrackMaskReader
             self._h5_cache[p] = TrackMaskReader(p)
         return self._h5_cache[p]
 
@@ -640,6 +697,8 @@ class BehaviorReviewWindow(QWidget):
         labels go (role, x, y in frame pixels); they are drawn at playback, so a relabelled
         segment shows its new label at once."""
         from .mask_pose import mask_geometry
+        if self.bouts[self.idx].get("group"):
+            return self._draw_group(img, frame, store, scale)
         dets = store.detections_for_frame(frame) if store is not None else []
         overlay = img.copy()
         for d in dets:
@@ -693,6 +752,39 @@ class BehaviorReviewWindow(QWidget):
                     tags.append(("other", c[0], c[1] - 32 * scale, r["name"]))
         return tags
 
+    def _group_at(self, frame: int):
+        """(names, where) of the bout's group at ``frame``: its last entry so far, the first one before it forms."""
+        g = parse_group(self.bouts[self.idx].get("group") or "")
+        if not g:
+            return "", None
+        return max((e for e in g if e[0] <= frame), key=lambda e: e[0], default=g[0])[1:]
+
+    def _draw_group(self, img, frame: int, store, scale: float) -> list:
+        """The pile's outline and its members' names; a thin grey outline on everyone else. Outlines only: what
+        shows who somebody is (a head cap, a shaved patch) stays readable."""
+        names, at = self._group_at(frame)
+        if store is None:
+            return [("group", at[0], at[1] - 60 * scale, names)] if at and names else []
+        rows = store.rows_for_frame(frame)
+        if not rows:                             # tracked every few frames, or held while nothing moved: the last masks
+            seen = store.frames_present()
+            i = int(np.searchsorted(seen, frame, side="right")) - 1
+            if i < 0 or frame - seen[i] > GROUP_HOLD_S * store.fps:
+                return []
+            frame = seen[i]
+        masks = [d["mask"] for d in store.detections_for_frame(frame) if d["mask"] is not None and d["mask"].any()]
+        cnts, inside = pile_outline(masks, at)
+        for i, m in enumerate(masks):
+            if i not in inside:
+                other, _ = cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                cv2.drawContours(img, other, -1, ROLE_COLOURS["other"], max(1, int(round(1.5 * scale))), cv2.LINE_AA)
+        if not cnts:
+            return []
+        cv2.drawContours(img, cnts, -1, (20, 20, 20), max(2, int(round(6 * scale))), cv2.LINE_AA)
+        cv2.drawContours(img, cnts, -1, ROLE_COLOURS["actor"], max(1, int(round(4 * scale))), cv2.LINE_AA)
+        p = np.concatenate(cnts)[:, 0]
+        return [("group", float(p[:, 0].min() + p[:, 0].max()) / 2, float(p[:, 1].min()) - 10 * scale, names)] if names else []
+
     def _bout_fps(self, b: Dict) -> float:
         cap = cv2.VideoCapture(b["video"])
         fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
@@ -703,6 +795,12 @@ class BehaviorReviewWindow(QWidget):
         """Yield (frame image, video frame number, label anchors) for the bout and its
         padding, every k-th frame."""
         cap = cv2.VideoCapture(b["video"])
+        try:
+            yield from self._read(cap, b, fps, k)
+        finally:
+            cap.release()
+
+    def _read(self, cap, b: Dict, fps: float, k: int):
         f0, f1 = int(b["frame0"]), int(b["frame1"])
         pad = int(round(PAD_S * fps))
         start = max(0, f0 - pad)
@@ -719,16 +817,22 @@ class BehaviorReviewWindow(QWidget):
         cap.set(cv2.CAP_PROP_POS_FRAMES, start)
         centre, side = None, None
         for f in range(start, f1 + pad + 1):
+            if (f - start) % k:
+                if k < SEEK_FROM and not cap.grab():
+                    break
+                continue
+            if k >= SEEK_FROM:                   # a long bout: jumping is quicker than reading what is not shown
+                cap.set(cv2.CAP_PROP_POS_FRAMES, f)
             ok, img = cap.read()
             if not ok:
                 break
-            if (f - start) % k:
-                continue
             h, w = img.shape[:2]
             if centre is None:
                 if pts:
                     centre = np.mean(pts, axis=0)
                     side = int(min(h, w, max(360, 2.6 * np.ptp(np.array(pts), axis=0).max() + 300)))
+                elif b.get("group"):                       # who comes and goes matters: the whole picture
+                    centre, side = np.array([w / 2, h / 2]), None
                 elif b.get("cx"):
                     centre, side = np.array([float(b["cx"]), float(b["cy"])]), min(h, w, 720)
                 else:
@@ -745,7 +849,6 @@ class BehaviorReviewWindow(QWidget):
             z = VIEW / max(img.shape[:2])
             img = cv2.resize(img, None, fx=z, fy=z, interpolation=cv2.INTER_AREA)
             yield img, f, [(t[0], (t[1] - x0) * z, (t[2] - y0) * z) + tuple(t[3:]) for t in tags]
-        cap.release()
 
     def _start_loading(self, b: Dict, fps: float):
         if self._loader is not None:
@@ -758,6 +861,8 @@ class BehaviorReviewWindow(QWidget):
         self._gen += 1
         n = int(b["frame1"]) - int(b["frame0"]) + 1 + 2 * int(round(PAD_S * fps))
         self._step_k = max(1, -(-n // MAX_FRAMES))
+        if self._step_k >= SEEK_FROM:
+            self._step_k = max(self._step_k, -(-n // LAPSE_FRAMES))
         self._frames, self._frame_ids, self._tags = [], [], []
         it = self._render(b, fps, self._step_k)
         if not BACKGROUND:
@@ -835,7 +940,7 @@ class BehaviorReviewWindow(QWidget):
         b = self.bouts[self.idx]
         dur = (int(b["frame1"]) - int(b["frame0"]) + 1) / getattr(self, "_fps", 15.0)
         parts = " → ".join(self._seg_label(s) for s in self.segments)
-        who = f"  actor: track {self.actor}"
+        who = f"  actor: track {self.actor}" if not b.get("group") else "  one group"
         if self.recipient:
             who += f" → recipient: track {self.recipient}"
         speed = f"  (shown at {self._step_k}x)" if self._step_k > 1 else ""
@@ -914,8 +1019,8 @@ class BehaviorReviewWindow(QWidget):
             name = more[0] if more else ""
             if role == "fix":
                 continue
-            if role == "other":
-                draw_tag(img, name, (x, y), ROLE_COLOURS[role], 0.75)
+            if role in ("other", "group"):
+                draw_tag(img, name, (x, y), ROLE_COLOURS["actor" if role == "group" else role], 0.75)
                 continue
             text = actor_label if role == "actor" else rec_label
             if text and actor_label not in MUTUAL:
@@ -1090,11 +1195,14 @@ class BehaviorReviewWindow(QWidget):
 
     def _ask(self, on: bool):
         self._asking = on
+        group = bool(self.bouts and self.bouts[self.idx].get("group"))
+        self.ask_label.setText("Are the group's members right?" if group else "Are the names right?")
+        self.swap_btn.setVisible(not group)      # nobody to swap in a group
         self.ask_bar.setVisible(on)
 
     def answer_names(self, answer: str):
         """The second question's answer (yes, swapped, wrong, unsure), saved with the bout."""
-        if not self._asking:
+        if not self._asking or (answer == "swapped" and self.bouts[self.idx].get("group")):
             return
         for r in self.decisions[self.bouts[self.idx]["bout_id"]]:
             r["names_ok"] = answer
@@ -1204,10 +1312,14 @@ class BehaviorReviewWindow(QWidget):
 
     def closeEvent(self, e):
         self._timer.stop()
-        if self._loader is not None:
-            self._loader.stop()
-            self._loader.wait(3000)
-        for store in self._h5_cache.values():
+        # every loader still at work, the ones of bouts already left too: a mask file closed under one of them, or a
+        # running thread thrown away, takes the program down. One jump on a network drive can take several seconds.
+        busy = [x for x in [self._loader, *getattr(self, "_old_loaders", [])] if x is not None]
+        for x in busy:
+            x.stop()
+        for x in busy:
+            x.wait(30000)
+        for store in self._h5_cache.values() if not any(x.isRunning() for x in busy) else ():
             try:
                 store.close()
             except Exception:

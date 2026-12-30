@@ -70,7 +70,7 @@ def film(folder, z, still=True):
     pd.DataFrame(ev).to_csv(folder / "count_events.csv", index=False)
     pd.concat(gs).to_csv(folder / "group_seconds.csv", index=False)
     pd.DataFrame(dict(time_s=np.arange(N), in_space=c)).to_csv(folder / "counts.csv", index=False)
-    (folder / "run_settings.json").write_text(json.dumps(dict(frames=N * 30, fps=30.0)))
+    (folder / "run_settings.json").write_text(json.dumps(dict(video=str(folder.name) + ".mp4", frames=N * 30, fps=30.0)))
     (folder / "counts_settings.json").write_text(json.dumps(dict(single_area_used=10000.0)))
 
 
@@ -142,6 +142,13 @@ def test_huddles_have_the_right_members_and_hours(trial, solved):
     assert len(h) == 1 and h.box[0] == "Z1" and set(h.members[0].split()) == set(NAMES)
     assert abs(h.seconds[0] - 900) < 25
     T = t.hours_huddled_sure * 3600
+    # the review list: one outline, who is in it from which frame on
+    b = pd.read_csv(paths["huddle_bouts"])
+    assert len(b) == 1 and b.kind[0] == "huddle" and abs(b.frame0[0] - (h.seconds[0] * 0 + 295) * 30) < 15 * 30
+    from fnt.videoTracking.behavior_review import parse_group
+    g = parse_group(b.group[0])
+    who = {t: max((e for e in g if e[0] <= t * 30), key=lambda e: e[0])[1] for t in (500, 800, 1100)}
+    assert who == {500: "F1 + M1", 800: "F1 + M1 + M2", 1100: "F1 + M1"} and g[0][2] == (500.0, 400.0)
     assert abs(T["F1", "M1"] - 900) < 60 and abs(T["F1", "M2"] - 200) < 30 and abs(T["M1", "M2"] - 200) < 30
 
 
@@ -152,8 +159,21 @@ def test_a_group_on_the_move_is_no_huddle(tmp_path):
     assert len(G) and not sc.huddles(G, TRUTH, np.full(TRUTH.shape, 20.0), 1, N, NAMES)
 
 
+def test_one_vole_beside_a_hidden_one_is_no_huddle(tmp_path):
+    """The count puts the animal it cannot see into the one group in view: its area still says one vole."""
+    film(tmp_path / "a_MaskTracker", 1)
+    d = str(tmp_path / "a_MaskTracker")
+    p = tmp_path / "a_MaskTracker" / "group_seconds.csv"
+    g = pd.read_csv(p)
+    g.assign(area_animals=1.02, masks=1).to_csv(p, index=False)
+    assert not sc.huddles(sc.box_groups([d], {d: 0.0}, 0.0, N), TRUTH, np.full(TRUTH.shape, 20.0), 1, N, NAMES)
+    dip = g.second % 50 < 12                                 # one mask lost now and then does not end a huddle
+    g.assign(area_animals=np.where(dip, 1.1, 1.5), masks=np.where(dip, 1, 2)).to_csv(p, index=False)
+    assert len(sc.huddles(sc.box_groups([d], {d: 0.0}, 0.0, N), TRUTH, np.full(TRUTH.shape, 20.0), 1, N, NAMES)) == 1
+
+
 def test_a_doubtful_member_is_only_possible():
-    G = pd.DataFrame(dict(t=np.arange(300, 700), segment=0, animals=2, still=True, x=0, y=0, groups=1))
+    G = pd.DataFrame(dict(t=np.arange(300, 700), segment=0, animals=2, still=True, two=True, x=0, y=0, groups=1))
     g = np.full(TRUTH.shape, 20.0)
     g[1] = 1.0
     h = sc.huddles(G, TRUTH, g, 1, N, NAMES)
