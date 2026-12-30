@@ -112,7 +112,7 @@ KIND_TO_LABEL = {
     "locomotion": "locomotion", "contact": "social contact",
 }
 BACKGROUND = True      # load a bout's frames in a worker thread (tests load in line)
-MAX_FRAMES = 240       # longer bouts are shown every k-th frame (faster than real time)
+MAX_FRAMES = 240       # longer bouts show every k-th frame, each k times as long: always real time
 SEEK_FROM = 60         # shown every this many frames or more: jump from one to the next
 LAPSE_FRAMES = 80      # ... and show fewer of them: each jump takes a while on a network drive
 GROUP_HOLD_S = 60      # a pile's last masks stand for this long (the activity gate skips still stretches)
@@ -930,7 +930,7 @@ class BehaviorReviewWindow(QWidget):
         self._pos = 0
         self._playing = True
         self._start_loading(b, fps)
-        self._timer.start(int(1000 / fps))
+        self._timer.start(int(1000 * self._step_k / fps))      # real time, also when frames are left out
         self.table.selectRow(self.idx)
         self._update_info()
         self._update_progress()
@@ -943,7 +943,7 @@ class BehaviorReviewWindow(QWidget):
         who = f"  actor: track {self.actor}" if not b.get("group") else "  one group"
         if self.recipient:
             who += f" → recipient: track {self.recipient}"
-        speed = f"  (shown at {self._step_k}x)" if self._step_k > 1 else ""
+        speed = f"  (real time, 1 frame in {self._step_k})" if self._step_k > 1 else ""
         loading = "  loading..." if self._loading else ""
         self.lbl_info.setText(f"#{b['bout_id']}  {parts}  {dur:.1f} s{speed}{who}   "
                               f"{os.path.basename(b['video'])} frames {b['frame0']}-{b['frame1']}{loading}")

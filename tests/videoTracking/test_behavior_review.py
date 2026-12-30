@@ -251,7 +251,8 @@ def test_long_bouts_are_shown_every_kth_frame():
         with tempfile.TemporaryDirectory() as tmp:
             win = br.BehaviorReviewWindow(make_session(tmp, n_bouts=1))
             assert win._step_k == 3 and len(win._frames) == 9          # 27 frames, every 3rd
-            assert "3x" in win.lbl_info.text()
+            assert "real time, 1 frame in 3" in win.lbl_info.text()
+            assert win._timer.interval() == int(3000 / win._fps)       # each one three times as long: a sped-up follow looks like a chase
             win.close()
     finally:
         br.MAX_FRAMES = old
