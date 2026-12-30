@@ -4702,7 +4702,8 @@ class MaskTrackerWindow(QMainWindow):
             "  larger datasets or complex scenes.\n\n"
             "YOLOv11-large-seg: high accuracy (27M params, ~54 MB).\n"
             "  Best results with large datasets. Slower training.\n\n"
-            "YOLO26-large-seg: the generation after (31M params, ~61 MB).\n"
+            "YOLO26-nano-seg, -small-seg, -large-seg: the generation\n"
+            "  after (3.1M, 11.5M and 31M params; ~6, 22 and 61 MB).\n"
             "  Needs Ultralytics 8.4.\n\n"
             "Mask R-CNN (MobileNetV3): two-stage detector. Accurate\n"
             "  with small datasets but slower (~3-10 fps on CPU).\n"
@@ -4718,6 +4719,8 @@ class MaskTrackerWindow(QMainWindow):
             "YOLOv11-small-seg",
             "YOLOv11-medium-seg",
             "YOLOv11-large-seg",
+            "YOLO26-nano-seg",
+            "YOLO26-small-seg",
             "YOLO26-large-seg",
             "Mask R-CNN",
         ])
@@ -10141,17 +10144,7 @@ class MaskTrackerWindow(QMainWindow):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
         if is_yolo:
-            arch_lower = arch_text.lower()
-            if "yolo26" in arch_lower:
-                model_variant = "yolo26l-seg"
-            elif "large" in arch_lower:
-                model_variant = "yolo11l-seg"
-            elif "medium" in arch_lower:
-                model_variant = "yolo11m-seg"
-            elif "small" in arch_lower:
-                model_variant = "yolo11s-seg"
-            else:
-                model_variant = "yolo11n-seg"
+            model_variant = next(k for k, text in ARCH_CHOICES.items() if text == arch_text)
             optimizer = self.combo_optimizer.currentText()
             run_name = f"{timestamp}_{model_variant}_n={n_train_images}"
 
@@ -14328,6 +14321,8 @@ ARCH_CHOICES = {
     "yolo11s-seg": "YOLOv11-small-seg",
     "yolo11m-seg": "YOLOv11-medium-seg",
     "yolo11l-seg": "YOLOv11-large-seg",
+    "yolo26n-seg": "YOLO26-nano-seg",
+    "yolo26s-seg": "YOLO26-small-seg",
     "yolo26l-seg": "YOLO26-large-seg",
     "maskrcnn": "Mask R-CNN",
 }

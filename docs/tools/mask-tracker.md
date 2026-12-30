@@ -217,8 +217,8 @@ the run fails, the window stays up with the error.
   top-down cameras, 15 for side views.
 - `--copy-paste`: animals pasted between training frames by their masks; strong
   with few labelled frames.
-- `--arch`: `yolo11n-seg` (fast) to `yolo11l-seg`, `yolo26l-seg` (the generation after;
-  needs Ultralytics 8.4) or `maskrcnn`.
+- `--arch`: `yolo11n-seg` (fast) to `yolo11l-seg`; `yolo26n-seg`, `yolo26s-seg` or
+  `yolo26l-seg` (the generation after; needs Ultralytics 8.4); or `maskrcnn`.
 - `--touching 1`: adds, for every training frame with animals, one in which animals
   cut from other frames are laid against its own, partly over or under them. For
   animals that huddle: a model learns where one ends and the next begins only from

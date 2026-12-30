@@ -226,6 +226,39 @@ def test_augment_turns_the_transforms_on():
     w.close()
 
 
+def test_every_architecture_trains_the_model_it_names(monkeypatch):
+    from fnt.videoTracking.sam2_checkpoint_manager import YOLO_CHECKPOINTS
+    w = window()
+    menu = [w.combo_architecture.itemText(i) for i in range(w.combo_architecture.count())]
+    assert sorted(menu) == sorted(G.ARCH_CHOICES.values())
+    captured = []
+
+    class FakeWorker:
+        class _Sig:
+            def connect(self, *_):
+                pass
+
+        def __init__(self, cfg):
+            captured.append(cfg)
+            self.progress = self.finished = self.error = self._Sig()
+
+        def start(self):
+            pass
+
+        def isRunning(self):
+            return False
+    monkeypatch.setattr(G, "TrainWorker", FakeWorker)
+    w._project_dir = tempfile.mkdtemp(prefix="mtt_train_")
+    for variant, text in G.ARCH_CHOICES.items():
+        if not variant.startswith("yolo"):
+            continue
+        assert variant + ".pt" in YOLO_CHECKPOINTS
+        w.combo_architecture.setCurrentText(text)
+        w._launch_training("ann.json", "frames", 3)
+        assert captured[-1]["model_variant"] == variant
+    w.close()
+
+
 def test_training_flags_fill_the_panel_and_leave_the_rest(monkeypatch):
     w = window()
     lr_before = w.spin_lr.value()

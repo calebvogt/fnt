@@ -84,6 +84,16 @@ YOLO_CHECKPOINTS = {
         "size_mb": 54,
         "description": "YOLOv11-large-seg (54 MB) - High accuracy, needs more data",
     },
+    "yolo26n-seg.pt": {
+        "url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-seg.pt",
+        "size_mb": 6,
+        "description": "YOLO26-nano-seg (6 MB) - Newer, fast; needs Ultralytics 8.4",
+    },
+    "yolo26s-seg.pt": {
+        "url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-seg.pt",
+        "size_mb": 22,
+        "description": "YOLO26-small-seg (22 MB) - Newer, more capacity; needs Ultralytics 8.4",
+    },
     "yolo26l-seg.pt": {
         "url": "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26l-seg.pt",
         "size_mb": 61,
