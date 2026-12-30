@@ -560,6 +560,17 @@ def _parser():
                     help="Also write the names given by the pings before, after and during each chase alone.")
     nc.add_argument("--workers", type=int, default=None, help="Processes (default: half the cores, at most 6).")
     live_preview.add_argument(nc)
+    ll = sub.add_parser("location-ledger",
+                        help="Which animal is in which box, second by second, from UWB tags and the boxes' counted "
+                             "videos together (see ledger.json in the Mask Tracker docs).")
+    ll.add_argument("--config", required=True, metavar="JSON", help="ledger.json: the UWB file, the boxes, their videos.")
+    ll.add_argument("--workers", type=int, default=None, help="Processes (default: half the cores, at most 4).")
+    live_preview.add_argument(ll)
+    so = sub.add_parser("social-contacts",
+                        help="Who huddles with whom and for how long, from the boxes' contact groups and the location "
+                             "ledger (run location-ledger first).")
+    so.add_argument("--config", required=True, metavar="JSON", help="The ledger.json that location-ledger ran on.")
+    live_preview.add_argument(so)
     mb = sub.add_parser("motion-behaviors",
                         help="Basic behaviours from the tracks of a motion-chases folder: run, dart, walk, pause, "
                              "approach, leave, near, follow, chase. No model, no labels.")
@@ -939,6 +950,22 @@ def main(argv=None) -> int:
         try:
             paths = uwb_names.run(args.config, args.sure, args.shift, args.sample, args.workers, args.recalibrate,
                                   args.calibrate_only, args.parts, log=lambda m: print(m, flush=True), preview=pv)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr, flush=True)
+            return 2
+        finally:
+            pv.close()
+        for k, v in paths.items():
+            print(f"{k}: {v}")
+        return 0
+    if args.cmd in ("location-ledger", "social-contacts"):
+        from . import social_contacts, social_ledger
+        led = args.cmd == "location-ledger"
+        pv = live_preview.open(args.live_preview, "Location ledger" if led else "Huddles")
+        say = lambda m: print(m, flush=True)  # noqa: E731
+        try:
+            paths = social_ledger.run(args.config, args.workers, log=say, preview=pv) if led else \
+                social_contacts.run(args.config, log=say, preview=pv)
         except ValueError as e:
             print(f"error: {e}", file=sys.stderr, flush=True)
             return 2

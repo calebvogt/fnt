@@ -35,6 +35,7 @@ Writes, next to the trajectories (``<video>_MaskTracker/``):
     counts.csv      per analysed frame: animals in view, hiding, in the
                     camera's space (both), groups, masks
     segments.csv    per segment: frames, place, masks, area, solved count
+    group_seconds.csv  per segment and second: the group's centre, area, masks
     count_events.csv  animals arriving and leaving at the exits, and going into
                     and coming out of hiding (where, how many)
 
@@ -238,6 +239,7 @@ class Segment:
     n_masks: List[int] = field(default_factory=list)
     area: List[float] = field(default_factory=list)
     own: List[Tuple[float, ...]] = field(default_factory=list)   # each mask's area not under a bigger one
+    path: List[Tuple[int, float, float]] = field(default_factory=list)      # frame, group centre x, y
     xy0: Tuple[float, float] = (0.0, 0.0)
     xy1: Tuple[float, float] = (0.0, 0.0)
     preds: List[int] = field(default_factory=list)
@@ -339,6 +341,7 @@ def build_segments(det: Detections, cfg: CountSettings, log=print) -> List[Segme
             s.n_masks.append(len(rs))
             s.area.append(area)
             s.own.append(own)
+            s.path.append((int(fr), *c))
             cur_ids[g] = s.id
         prev_lab, prev_ids, prev_frame = lab, cur_ids, int(fr)
         if log and k and k % 20000 == 0:
@@ -647,10 +650,15 @@ def write_outputs(out_dir: str, det: Detections, segs: List[Segment], sol: Dict,
                                     "segment"]).sort_values("frame")
     presence_note = sol.get("presence_note", "")
     paths = {k: os.path.join(out_dir, f) for k, f in
-             (("counts", "counts.csv"), ("segments", "segments.csv"), ("events", "count_events.csv"))}
+             (("counts", "counts.csv"), ("segments", "segments.csv"), ("events", "count_events.csv"),
+              ("group_seconds", "group_seconds.csv"))}
     cdf.to_csv(paths["counts"], index=False)
     sdf.to_csv(paths["segments"], index=False)
     edf.to_csv(paths["events"], index=False)
+    # where each group is, second by second (still or on the move: ``social_contacts``)
+    P = [(s.id, f // fps, x, y, a / sol["single_area"], k) for s in segs for (f, x, y), a, k in zip(s.path, s.area, s.n_masks)]
+    g = pd.DataFrame(P, columns=["segment", "second", "x", "y", "area_animals", "masks"]).groupby(["segment", "second"], as_index=False).median()
+    g.astype({"second": int}).round({"x": 1, "y": 1, "area_animals": 2}).to_csv(paths["group_seconds"], index=False)
     with open(os.path.join(out_dir, "counts_settings.json"), "w", encoding="utf-8") as fh:
         json.dump(dict(asdict(cfg), single_area_used=sol["single_area"], source=det.source,
                        segments=len(segs), objective=sol["objective"],

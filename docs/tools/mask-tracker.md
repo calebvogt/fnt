@@ -606,6 +606,7 @@ departure and nothing hides. In the `_MaskTracker` folder:
 
 - `counts.csv`: per analysed frame, animals in view, hiding, and both (`in_space`),
   with the groups and masks seen;
+- `group_seconds.csv`: where each group is, second by second.
 - `segments.csv`: each segment's frames, place, masks, area (in animals), whole
   masks, the least it can hold, and solved count;
 - `count_events.csv`: arrivals and departures at the exits, and animals going
@@ -643,6 +644,58 @@ The video clock comes from the NVR segment names. `--uwb-offset` is UWB's clock
 minus the camera's: −9 s on VC-T015, from correlating counts.
 
 On VC-T015 11/18 the four cameras' counts now match UWB on 77–99% of seconds.
+
+### Who is in which box (location ledger)
+
+A camera on a box counts well but cannot name; a UWB tag names but is not sure which side of a wall it is on. About a
+third of the pings of a vole asleep in a half-metre box fall outside it, and the error can last a minute, so UWB alone
+shows visits that never happened. `location-ledger` reads the two together and gives every animal one place, the
+floor or a box, at each second:
+
+```
+python -m fnt.videoTracking.mask_tracker_cli location-ledger --config ledger.json
+```
+
+```json
+{"uwb": "UltraWideBand/trial1_smoothed.csv",
+ "zones": "UltraWideBand/zone_definitions.csv",
+ "cameras": {"Z1": ["RZ1_Cam1/video1_MaskTracker"], "Z2": ["RZ2_Cam2/video1_MaskTracker"]},
+ "offset_s": 120.1,
+ "out": "ledger",
+ "gone": {"F9476": "2026-02-16 10:32"}}
+```
+
+Track the boxes' videos with **Save masks** on, draw or confirm the exits, and run `mtt_counts` on them first. Then:
+
+- a change of place is cheap when the box's camera saw an animal come or go at that moment, dear when it was
+  recording and saw nothing, and in between when it was not recording;
+- a box holds at least the animals its camera shows;
+- pings are weighed for how long their errors last, so an hour of rest does not outvote a door;
+- all animals are placed together, so one animal's place can follow from the others'.
+
+`offset_s` is the camera clock minus the UWB clock; instead, `calibration` can name the `calibration.json` that
+`name-chases` wrote. Optional: `start` and `stop` (camera clock), `arena` (x0, x1, y0, y1 in metres), `video_starts`
+(when the file names do not tell the time). Boxes without a camera are placed by UWB alone.
+
+`ledger.csv` has one row per stay with its `margin`: how much worse the best history is that puts the animal somewhere
+else. A second is *sure* at 6 or more. `ledger_seconds.npz` has the place and margin of every second. The solution is
+exact and its size grows quickly with the group: up to 7 animals with 4 boxes.
+
+### Who huddles with whom
+
+```
+python -m fnt.videoTracking.mask_tracker_cli social-contacts --config ledger.json
+```
+
+A huddle is a group of touching animals in a box that stays put for 30 s or more. No behaviour model is needed: the
+masks give the group, `mtt_counts` its size, and the ledger its members. Members are **sure** when that group is the
+only one in the box, is as large as the number of animals the ledger has there, and the ledger is sure of each.
+Otherwise they are **possible**, and their time is kept in a column of its own.
+
+- `huddles.csv`: each huddle's box, start, stop, size and members.
+- `huddle_pairs.csv`: the seconds each pair spent in each huddle, sure and possible.
+- `pair_totals.csv`: hours per pair, beside the hours both tags were heard. Compare pairs by `share_of_heard`: a tag
+  that was silent for a day cannot huddle.
 
 ### Midline keypoints
 
