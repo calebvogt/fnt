@@ -580,6 +580,19 @@ def _parser():
     rb.add_argument("--still", type=float, default=None, metavar="SHARE",
                     help="An outline that changes by less than this share in a second lies still (default 0.05).")
     live_preview.add_argument(rb)
+    lc = sub.add_parser("learn-caps",
+                        help="Teach a small network to tell the animals by the mark they wear (an ID on a head cap, a bleached "
+                             "pattern), from moments when the UWB tags put one animal alone in a box. No hand labels.")
+    lc.add_argument("--config", required=True, metavar="JSON", help="caps.json: the UWB file, the boxes, their videos, a "
+                                                                    "Mask Tracker model (see the Mask Tracker docs).")
+    lc.add_argument("--device", choices=["auto", "cpu", "cuda", "mps"], default="auto")
+    live_preview.add_argument(lc)
+    rd = sub.add_parser("read-caps", help="Read the marks of tracked animals with a reader made by learn-caps.")
+    rd.add_argument("folders", nargs="+", metavar="FOLDER", help="_MaskTracker folders (tracked with --save-masks), or folders of them.")
+    rd.add_argument("--reader", required=True, metavar="FOLDER", help="The out folder of learn-caps.")
+    rd.add_argument("--every", type=float, default=2.0, metavar="S", help="Read each animal every S seconds (default 2).")
+    rd.add_argument("--device", choices=["auto", "cpu", "cuda", "mps"], default="auto")
+    live_preview.add_argument(rd)
     cf = sub.add_parser("confirm-chases",
                         help="Look at each chase of a motion-chases folder with a mask model and keep those with two animals "
                              "in the picture (motion alone can take one animal for two).")
@@ -1017,6 +1030,21 @@ def main(argv=None) -> int:
             pv.close()
         for k, v in paths.items():
             print(f"{k}: {v}")
+        return 0
+    if args.cmd in ("learn-caps", "read-caps"):
+        from . import cap_reader
+        say = lambda m: print(m, flush=True)                 # noqa: E731
+        pv = live_preview.open(args.live_preview, "Head caps")
+        try:
+            if args.cmd == "learn-caps":
+                cap_reader.learn(args.config, args.device, log=say, preview=pv)
+            else:
+                cap_reader.read(args.folders, args.reader, args.every, args.device, log=say, preview=pv)
+        except (ValueError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr, flush=True)
+            return 2
+        finally:
+            pv.close()
         return 0
     if args.cmd == "confirm-chases":
         from . import chase_confirm

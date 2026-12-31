@@ -702,6 +702,49 @@ Track the boxes' videos with **Save masks** on, draw or confirm the exits, and r
 else. A second is *sure* at 6 or more. `ledger_seconds.npz` has the place and margin of every second. The solution is
 exact and its size grows quickly with the group: up to 7 animals with 4 boxes.
 
+### Reading head caps (or other marks)
+
+When every animal wears a mark that a camera can see from above, such as an ID written on a white head cap or a pattern
+bleached into its back, FNT can learn to read it. **Nobody labels anything**: at many moments the UWB tags put exactly one
+animal in a box and all the others well away, and the camera's picture at such a moment shows a known animal.
+
+```bash
+python -m fnt.videoTracking.mask_tracker_cli learn-caps --config caps.json
+python -m fnt.videoTracking.mask_tracker_cli read-caps --reader <out folder> <_MaskTracker folders, or folders of them>
+```
+
+`caps.json` is a `ledger.json` with a `model` (a Mask Tracker model that finds the animals). The videos need not be
+tracked; name them under `videos`:
+
+```json
+{"uwb": "<FNT UWB CSV>", "zones": "zone_definitions.csv",
+ "videos": {"Z1": ["RZ1_Cam1/*_processed.mp4"], "Z2": ["RZ2_Cam2/*_processed.mp4"]},
+ "model": "<model folder>", "out": "caps", "offset_s": 121,
+ "gone": {"F9476": "2026-02-16 10:32"}}
+```
+
+`offset_s` is the camera clock minus the UWB clock. The run first looks at 120 of the moments: if the camera does not
+mostly show exactly one animal, the clocks (or zones, or model) do not fit and it stops, before anything wrong is learned.
+Give an animal whose tag stopped under `gone`, or no moment after that counts.
+
+`learn-caps` learns from the first days, tests itself on the later ones, then learns again from all of them. In `out`:
+
+- `reader.pt` and `reader.json`: the reader, with the test's result.
+- `test.csv`: every picture of the later days with the tag's name, the name read and its chance.
+- `check_these.jpg`: pictures where the reader is sure of another name than the tag's. Look at these: it is either a
+  wrong reading or two tags mixed up.
+- `pictures/` and `pictures.csv`: what it learned from. They are used again; move `pictures.csv` away to collect new ones.
+
+`read-caps` writes into each `_MaskTracker` folder `cap_reads.csv` (one row per picture, every 2 s) and
+`cap_evidence.csv`: one row per stretch of a track in which the animal touched no other, with the best `animal`, its
+`margin` over the next in nats (3 is about 20 to 1, 6 about 400 to 1), the evidence for every name (`ev_<name>`) and, when
+names start with M or F, the `sex` with its own `sex_margin`: the letter is often legible when the number is not. A
+picture is left out when another animal reaches into it.
+
+The evidence is meant to be weighed **together with** the tags and the tracks, not to replace them. An unreadable cap says
+nothing, and many pictures of one resting animal count for little more than one. `mtt_identity`, `location-ledger` and
+`name-chases` do not use it yet.
+
 ### Who huddles with whom
 
 ```
