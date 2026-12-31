@@ -522,6 +522,20 @@ class MaskRCNNInference:
 SINGLETON_ID0 = 1_000_001
 
 
+def mask_pixels(mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """``np.nonzero(mask)``, looking only at the box the mask fills: an animal
+    is a small part of the frame."""
+    rows = np.flatnonzero(mask.any(axis=1))
+    if not len(rows):
+        return rows, rows
+    y0 = rows[0]
+    part = mask[y0:rows[-1] + 1]
+    cols = np.flatnonzero(part.any(axis=0))
+    x0 = cols[0]
+    ys, xs = np.nonzero(part[:, x0:cols[-1] + 1])
+    return ys + y0, xs + x0
+
+
 def mask_crop(mask: np.ndarray, ys: Optional[np.ndarray] = None,
               xs: Optional[np.ndarray] = None) -> Optional[Tuple[int, int, np.ndarray]]:
     """(x0, y0, the mask cropped to its own box), or None for an empty mask."""
@@ -707,7 +721,7 @@ class MultiObjectTracker:
             crop = None
             if has_masks:
                 mask = masks[i]
-                ys, xs = np.where(mask)
+                ys, xs = mask_pixels(mask)
                 if len(xs) == 0:
                     cx = float((box[0] + box[2]) / 2)
                     cy = float((box[1] + box[3]) / 2)
@@ -715,7 +729,7 @@ class MultiObjectTracker:
                     cx, cy = float(xs.mean()), float(ys.mean())
                     if want_crop:
                         crop = mask_crop(mask, ys, xs)
-                area = int(mask.sum())
+                area = len(xs)
                 # Reuses the nonzero indices already computed above, so the
                 # shape descriptors cost one small crop rather than a second
                 # pass over the full frame.
@@ -1169,6 +1183,11 @@ def activity_plan(video_path: str, n_frames: int, fps: float, step: int,
     return fresh, g
 
 
+#: Frames a GPU detects in one pass, and the most read ahead to collect them.
+DETECT_BATCH = 4
+READ_AHEAD = 240
+
+
 def run_inference_on_video(
     video_path: str,
     model_dir: str,
@@ -1194,6 +1213,8 @@ def run_inference_on_video(
         should_stop: Callable returning True to abort.
         frame_callback: Optional ``frame_callback(frame_rgb, frame_idx)``
             called periodically with the annotated frame (RGB numpy array).
+            If it has a ``due()`` saying whether it wants one now, frames
+            nobody will see are not drawn.
 
     Returns:
         Dict with 'output_dir', 'csv_path', 'num_tracks', 'total_frames'.
@@ -1316,104 +1337,143 @@ def run_inference_on_video(
         t_accum = {"read": 0.0, "model": 0.0, "track": 0.0, "draw": 0.0, "write": 0.0}
         t_accum_n = 0
 
-        while True:
+        n_read = 0                  # frames read from the file so far
+        preview_waiting = False     # a preview frame is read but not shown yet
+
+        def analysed_frames():
+            """Read ahead: (frame number, frame or None, held?, preview it?)."""
+            nonlocal n_read, preview_waiting
+            while not (should_stop and should_stop()):
+                k = n_read
+                if step > 1 and k % step:
+                    # Between analysed frames: decoded (the codec needs it) but
+                    # not converted, detected or drawn.
+                    if not cap.grab():
+                        return
+                    n_read += 1
+                    continue
+                hold = fresh is not None and k > 0 and k not in fresh
+                show = bool(frame_callback) and (k // step) % 3 == 0 and not preview_waiting and preview_due()
+                frame = None
+                if hold and not (writer or show):
+                    # A still second: nothing to draw, so the frame need not be converted.
+                    if not cap.grab():
+                        return
+                else:
+                    ret, frame = cap.read()
+                    if not ret:
+                        return
+                preview_waiting = preview_waiting or show
+                n_read += 1
+                yield k, frame, hold, show
+
+        # A callback that shows fewer frames than it is offered says when the
+        # next one is due, so the others are not drawn for nothing.
+        preview_due = getattr(frame_callback, "due", None) or (lambda: True)
+        batch = DETECT_BATCH if hasattr(inference, "predict_many") and inference.device == "cuda" else 1
+        source = analysed_frames()
+        ended = False
+        while not ended:
+            t0 = time.time()
+            ahead, to_detect = [], []
+            while len(to_detect) < batch and len(ahead) < READ_AHEAD:
+                item = next(source, None)
+                if item is None:
+                    ended = True
+                    break
+                if not item[2]:
+                    to_detect.append(len(ahead))
+                ahead.append(item)
+            t1 = time.time()
+            rgb = [cv2.cvtColor(ahead[i][1], cv2.COLOR_BGR2RGB) for i in to_detect]
+            if len(rgb) > 1:
+                found = inference.predict_many(rgb, config.confidence_threshold, config.max_detections)
+            else:
+                found = [inference.predict(f, config.confidence_threshold, config.max_detections) for f in rgb]
+            found = dict(zip(to_detect, found))
+            t_accum["read"] += t1 - t0
+            t_accum["model"] += time.time() - t1
+
+            for i, (frame_idx, frame, hold, show) in enumerate(ahead):
+                if should_stop and should_stop():
+                    break
+                t1 = time.time()
+                if hold:
+                    detections, prepared = last_det
+                    prepared = [dict(d) for d in prepared]       # the tracker keeps the dicts it is given
+                    held_frames.append(frame_idx)
+                else:
+                    detections = found.pop(i)
+                    prepared = tracker.prepare_dets(detections)
+                    if fresh is not None:
+                        last_det = (detections, prepared)
+                t2 = time.time()
+                if len(detections["scores"]) == 0:
+                    n_no_det += 1
+
+                matched = tracker.update_dets(prepared, frame_idx, fps, (h, w))
+                if mask_writer is not None and matched:
+                    mask_writer.add_frame(frame_idx, matched)
+                t3 = time.time()
+
+                behavior_labels = None
+                if track_callback:
+                    behavior_labels = track_callback(matched, frame_idx, fps)
+
+                if writer or show:
+                    annotated = _draw_annotations(
+                        frame, matched, inference.categories,
+                        behavior_labels=behavior_labels,
+                    )
+                t4 = time.time()
+
+                if writer:
+                    writer.write(annotated)
+                t5 = time.time()
+
+                if show:
+                    frame_callback(cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB), frame_idx)
+                    preview_waiting = False
+
+                t_accum["model"] += t2 - t1
+                t_accum["track"] += t3 - t2
+                t_accum["draw"] += t4 - t3
+                t_accum["write"] += t5 - t4
+                t_accum_n += 1
+
+                frame_idx += 1
+                if progress:
+                    progress(frame_idx, total_frames)
+
+                now = time.time()
+                if now - t_last_log >= 5.0 or frame_idx == 1:
+                    elapsed = now - t_start
+                    fps_actual = frame_idx / elapsed if elapsed > 0 else 0
+                    n_det = len(detections["scores"])
+                    n_tracks = len(tracker.active_tracks)
+                    if t_accum_n > 0:
+                        avg = {k: (v / t_accum_n) * 1000 for k, v in t_accum.items()}
+                        print(f"[MTT Inference]   frame {frame_idx}/{total_frames} "
+                              f"({fps_actual:.1f} fps) — {n_det} det, {n_tracks} tracks | "
+                              f"read={avg['read']:.0f}ms model={avg['model']:.0f}ms "
+                              f"track={avg['track']:.0f}ms draw={avg['draw']:.0f}ms "
+                              f"write={avg['write']:.0f}ms")
+                    else:
+                        print(f"[MTT Inference]   frame {frame_idx}/{total_frames} "
+                              f"({fps_actual:.1f} fps) — {n_det} det, {n_tracks} tracks")
+                    t_accum = {"read": 0.0, "model": 0.0, "track": 0.0, "draw": 0.0, "write": 0.0}
+                    t_accum_n = 0
+                    t_last_log = now
+
             if should_stop and should_stop():
                 print(f"[MTT Inference] Stopped by user at frame {frame_idx}/{total_frames}")
                 stopped = True
                 break
 
-            t0 = time.time()
-            if step > 1 and frame_idx % step:
-                # Between analysed frames: decoded (the codec needs it) but
-                # not converted, detected or drawn.
-                if not cap.grab():
-                    break
-                frame_idx += 1
-                if progress:
-                    progress(frame_idx, total_frames)
-                continue
-            hold = fresh is not None and last_det is not None and frame_idx not in fresh
-            if hold and not (writer or frame_callback):
-                # A still second: nothing to draw, so the frame need not be converted.
-                if not cap.grab():
-                    break
-                frame = None
-            else:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-            t1 = time.time()
-
-            if hold:
-                detections, prepared = last_det
-                prepared = [dict(d) for d in prepared]       # the tracker keeps the dicts it is given
-                held_frames.append(frame_idx)
-            else:
-                frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                detections = inference.predict(
-                    frame_rgb, config.confidence_threshold, config.max_detections,
-                )
-                prepared = tracker.prepare_dets(detections)
-                if fresh is not None:
-                    last_det = (detections, prepared)
-            t2 = time.time()
-            if len(detections["scores"]) == 0:
-                n_no_det += 1
-
-            matched = tracker.update_dets(prepared, frame_idx, fps, (h, w))
-            if mask_writer is not None and matched:
-                mask_writer.add_frame(frame_idx, matched)
-            t3 = time.time()
-
-            behavior_labels = None
-            if track_callback:
-                behavior_labels = track_callback(matched, frame_idx, fps)
-
-            if writer or frame_callback:
-                annotated = _draw_annotations(
-                    frame, matched, inference.categories,
-                    behavior_labels=behavior_labels,
-                )
-            t4 = time.time()
-
-            if writer:
-                writer.write(annotated)
-            t5 = time.time()
-
-            if frame_callback and ((frame_idx // step) % 3 == 0 or frame_idx == 0):
-                annotated_rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
-                frame_callback(annotated_rgb, frame_idx)
-
-            t_accum["read"] += t1 - t0
-            t_accum["model"] += t2 - t1
-            t_accum["track"] += t3 - t2
-            t_accum["draw"] += t4 - t3
-            t_accum["write"] += t5 - t4
-            t_accum_n += 1
-
-            frame_idx += 1
+        if not stopped:
+            frame_idx = n_read              # with the frames after the last analysed one
             if progress:
                 progress(frame_idx, total_frames)
-
-            now = time.time()
-            if now - t_last_log >= 5.0 or frame_idx == 1:
-                elapsed = now - t_start
-                fps_actual = frame_idx / elapsed if elapsed > 0 else 0
-                n_det = len(detections["scores"])
-                n_tracks = len(tracker.active_tracks)
-                if t_accum_n > 0:
-                    avg = {k: (v / t_accum_n) * 1000 for k, v in t_accum.items()}
-                    print(f"[MTT Inference]   frame {frame_idx}/{total_frames} "
-                          f"({fps_actual:.1f} fps) — {n_det} det, {n_tracks} tracks | "
-                          f"read={avg['read']:.0f}ms model={avg['model']:.0f}ms "
-                          f"track={avg['track']:.0f}ms draw={avg['draw']:.0f}ms "
-                          f"write={avg['write']:.0f}ms")
-                else:
-                    print(f"[MTT Inference]   frame {frame_idx}/{total_frames} "
-                          f"({fps_actual:.1f} fps) — {n_det} det, {n_tracks} tracks")
-                t_accum = {"read": 0.0, "model": 0.0, "track": 0.0, "draw": 0.0, "write": 0.0}
-                t_accum_n = 0
-                t_last_log = now
 
         cap.release()
         if writer:

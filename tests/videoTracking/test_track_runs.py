@@ -326,3 +326,64 @@ def test_redo_moves_files_aside_past_the_windows_path_limit(tmp_path):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_frames_detected_together_give_the_same_track(monkeypatch, tmp_path):
+    # On a GPU several analysed frames go to the model in one pass.
+    import pandas as pd
+    sizes = []
+
+    class Batched(_FakeModel):
+        def load_model(self):
+            super().load_model()
+            self.device = "cuda"
+
+        def predict_many(self, frames, conf, max_det):
+            sizes.append(len(frames))
+            return [self.predict(f, conf, max_det) for f in frames]
+
+    monkeypatch.setattr(MI, "_detect_architecture", lambda d: "maskrcnn")
+    monkeypatch.setattr(MI, "DETECT_BATCH", 4)
+    out = []
+    for name, model in (("one", _FakeModel), ("four", Batched)):
+        monkeypatch.setattr(MI, "MaskRCNNInference", model)
+        (tmp_path / name).mkdir()
+        video = str(tmp_path / name / "cam1.avi")
+        make_video(video)
+        cfg = MI.MaskInferenceConfig(confidence_threshold=0.4, max_detections=1, use_masks=True, save_masks=False)
+        out.append(MI.run_inference_on_video(video, str(tmp_path / "model"), cfg, create_tracked_video=False))
+    a, b = (pd.read_csv(r["csv_path"]) for r in out)
+    assert max(sizes) == 4 and a.equals(b)
+    assert [R.read_run_settings(r["output_dir"])["frames_processed"] for r in out] == [N_FRAMES, N_FRAMES]
+
+
+def test_only_preview_frames_that_are_due_are_drawn(monkeypatch, tmp_path):
+    monkeypatch.setattr(MI, "MaskRCNNInference", _FakeModel)
+    monkeypatch.setattr(MI, "_detect_architecture", lambda d: "maskrcnn")
+    drawn, shown = [], []
+    orig = MI._draw_annotations
+    monkeypatch.setattr(MI, "_draw_annotations", lambda *a, **k: drawn.append(1) or orig(*a, **k))
+
+    def preview(rgb, frame):
+        shown.append(frame)
+    preview.due = lambda: not shown                  # wants one frame, then no more
+    video = str(tmp_path / "cam1.avi")
+    make_video(video)
+    cfg = MI.MaskInferenceConfig(confidence_threshold=0.4, max_detections=1, use_masks=True, save_masks=False)
+    MI.run_inference_on_video(video, str(tmp_path / "model"), cfg, frame_callback=preview, create_tracked_video=False)
+    assert shown == [0] and len(drawn) == 1
+
+
+def test_mask_pixels_and_runs_match_a_scan_of_the_whole_frame():
+    from fnt.videoTracking.mask_tracker_annotator import mask_to_rle
+    rng = np.random.default_rng(0)
+    for k in range(400):
+        h, w = rng.integers(1, 12, 2)
+        m = rng.random((h, w)) < rng.choice([0, 0.05, 0.4, 1])
+        m[:rng.integers(0, h)] = False
+        m[:, :rng.integers(0, w)] = False
+        assert all(np.array_equal(x, y) for x, y in zip(MI.mask_pixels(m), np.nonzero(m)))
+        flat = m.ravel(order="F")
+        runs = np.diff(np.concatenate(([0], np.flatnonzero(flat[1:] != flat[:-1]) + 1, [flat.size]))).tolist()
+        assert mask_to_rle(m) == {"counts": ([0] if flat[0] else []) + runs, "size": [h, w]}
+        assert mask_to_rle(m.astype(np.uint8)) == mask_to_rle(m)

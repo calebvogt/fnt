@@ -168,19 +168,33 @@ def mask_to_rle(mask: np.ndarray) -> Dict:
     Run boundaries come from an elementwise ``!=`` rather than ``np.diff``:
     it is about twice as fast on a 1080p mask (this runs once per detection
     per frame during inference) and does not depend on uint8 subtraction
-    wrapping around to signal a 1→0 transition.
+    wrapping around to signal a 1→0 transition. Only the columns the mask is
+    in are scanned; those on either side are background.
     """
-    m = np.asarray(mask, dtype=np.uint8)
+    m = np.asarray(mask)
+    if m.dtype != bool:
+        m = m.astype(np.uint8)
     h, w = m.shape[:2]
-    flat = m.ravel(order="F")
-    if flat.size == 0:
+    if m.size == 0:
         return {"counts": [], "size": [int(h), int(w)]}
+    cols = np.flatnonzero(m[np.flatnonzero(m.any(axis=1))].any(axis=0))
+    if not len(cols):
+        return {"counts": [int(h) * int(w)], "size": [int(h), int(w)]}
+    x0, x1 = int(cols[0]), int(cols[-1])
+    flat = m[:, x0:x1 + 1].ravel(order="F")
 
     change_idx = np.flatnonzero(flat[1:] != flat[:-1]) + 1
     bounds = np.concatenate(([0], change_idx, [flat.size]))
     counts = np.diff(bounds)
     if flat[0]:
         counts = np.concatenate(([0], counts))
+    counts[0] += x0 * h
+    after = (w - 1 - x1) * h
+    if flat[-1]:
+        if after:
+            counts = np.concatenate((counts, [after]))
+    else:
+        counts[-1] += after
     return {"counts": counts.astype(np.int64).tolist(),
             "size": [int(h), int(w)]}
 

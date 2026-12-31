@@ -392,6 +392,11 @@ third of the model time (every frame is still decoded). Frame numbers and
 analysed frames, and the tracked video shows the analysed frames at fps / N, so it
 keeps the source's length. **Max disappear** then counts analysed frames.
 
+**Speed.** On an NVIDIA GPU a YOLO model detects four frames in one pass. That
+changes confidences and mask edges by rounding only: on a two-minute shelter
+clip with 5,607 detections, 7 differed from the one-at-a-time run. The preview draws only the
+frames it shows, so leaving it on costs little.
+
 **Activity gate** (`--activity-gate`, command line only) runs the model only
 where the video moves, for long recordings from fixed cameras. How much each
 second moves is read from the MP4's own index of frame sizes, without decoding

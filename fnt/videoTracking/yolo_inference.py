@@ -134,36 +134,54 @@ class YOLOInference:
         Returns dict with keys: boxes, masks, scores, labels (numpy arrays).
         Same format as MaskRCNNInference.predict().
         """
+        return self.predict_many([frame_rgb], confidence_threshold, max_detections)[0]
+
+    def predict_many(
+        self,
+        frames_rgb: List[np.ndarray],
+        confidence_threshold: float = 0.5,
+        max_detections: int = 0,
+    ) -> List[Dict]:
+        """``predict`` on several frames of one video in one pass, which is
+        faster on a GPU than one after another."""
         if self.model is None:
             raise RuntimeError("Model not loaded. Call load_model() first.")
+        if not frames_rgb:
+            return []
 
-        orig_h, orig_w = frame_rgb.shape[:2]
-        origin = (0, 0)
-        if getattr(self, "flat", None) is not None:     # its camera's lighting evened out, as trained
-            frame_rgb = self.flat.apply(frame_rgb)
-        if self.roi is not None:        # the frame as the model was trained on it
-            frame_rgb, origin = self.roi.apply(frame_rgb)
-        img_h, img_w = frame_rgb.shape[:2]
-        imgsz = self._inference_size if self._inference_size > 0 else 640
-        max_det = max_detections if max_detections > 0 else 300
-
-        # Ultralytics expects BGR numpy arrays (OpenCV convention).
-        # The pipeline passes RGB, so we flip channels before predict.
-        frame_bgr = frame_rgb[:, :, ::-1]
+        prepared, origins = [], []
+        for frame_rgb in frames_rgb:
+            origin = (0, 0)
+            if getattr(self, "flat", None) is not None:     # its camera's lighting evened out, as trained
+                frame_rgb = self.flat.apply(frame_rgb)
+            if self.roi is not None:        # the frame as the model was trained on it
+                frame_rgb, origin = self.roi.apply(frame_rgb)
+            # Ultralytics expects BGR numpy arrays (OpenCV convention).
+            # The pipeline passes RGB, so we flip channels before predict.
+            prepared.append(cv2.cvtColor(np.ascontiguousarray(frame_rgb), cv2.COLOR_RGB2BGR))
+            origins.append(origin)
 
         results = self.model.predict(
-            frame_bgr,
+            prepared if len(prepared) > 1 else prepared[0],
             conf=confidence_threshold,
-            max_det=max_det,
-            imgsz=imgsz,
+            max_det=max_detections if max_detections > 0 else 300,
+            imgsz=self._inference_size if self._inference_size > 0 else 640,
             device=self.device,
             verbose=False,
             retina_masks=True,
             # One detection per animal: by the masks below, or by the boxes when there are none.
             iou=BOX_IOU_WITH_MASKS if self._use_masks else BOX_IOU,
         )
+        results = list(results or [])
+        return [self._read(results[i] if i < len(results) else None, f.shape[:2], p.shape[:2], o,
+                           confidence_threshold)
+                for i, (f, p, o) in enumerate(zip(frames_rgb, prepared, origins))]
 
-        if not results or len(results) == 0:
+    def _read(self, r, orig_hw, img_hw, origin, confidence_threshold: float) -> Dict:
+        """One frame's Ultralytics result as ``predict`` returns it."""
+        orig_h, orig_w = orig_hw
+        img_h, img_w = img_hw
+        if r is None:
             return {
                 "boxes": np.zeros((0, 4), dtype=np.float32),
                 "masks": None,
@@ -171,7 +189,6 @@ class YOLOInference:
                 "labels": np.zeros(0, dtype=np.int32),
             }
 
-        r = results[0]
         if self._use_masks and r.masks is not None and len(r.masks) > 1:
             # Judged on every 4th pixel each way: animals are far larger.
             r = r[distinct(r.masks.data[:, ::4, ::4] > 0.5, r.boxes.conf.cpu().numpy())]
@@ -188,7 +205,7 @@ class YOLOInference:
             self._empty_count += 1
             if self._empty_count == 1:
                 print(f"[YOLO Inference] WARNING: 0 detections on frame {self._frame_count} "
-                      f"(conf>={confidence_threshold}, imgsz={imgsz})")
+                      f"(conf>={confidence_threshold}, imgsz={self._inference_size or 640})")
             elif self._empty_count == 10:
                 print(f"[YOLO Inference] WARNING: 0 detections on 10 of first "
                       f"{self._frame_count} frames — check confidence threshold "
@@ -213,7 +230,7 @@ class YOLOInference:
                     ).astype(bool)
                 masks = full_masks
             else:
-                masks = mask_data.astype(bool)
+                masks = mask_data
 
         if self.roi is not None:
             # Back on the full frame; detections centred outside the ROI dropped.

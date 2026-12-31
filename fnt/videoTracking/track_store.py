@@ -218,7 +218,7 @@ class TrackMaskWriter:
             counts = det.get("_rle")        # encoded before: a held frame (activity gate) repeats it
             if counts is None and mask is not None:
                 counts = np.asarray(
-                    mask_to_rle(np.asarray(mask).astype(bool))["counts"],
+                    mask_to_rle(np.asarray(mask).astype(bool, copy=False))["counts"],
                     dtype=np.int32,
                 )
                 det["_rle"] = counts

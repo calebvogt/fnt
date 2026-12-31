@@ -529,6 +529,8 @@ def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
             st["prev"] = now
             msgs.put(("frame", wid, idx, shrink_frame(rgb, preview_width), f))
 
+        on_frame.due = lambda st=st: time.time() - st["prev"] >= preview_interval
+
         try:
             result = infer_one_video(
                 video, model_dir, config, cls_info,
