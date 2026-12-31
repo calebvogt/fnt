@@ -52,13 +52,28 @@ def test_one_animal_is_not_a_chase_and_two_are(tmp_path):
     assert bouts.video.tolist() == [two] and bouts.focal.tolist() == [1]
 
 
+def test_running_past_a_sitting_animal_is_not_a_chase(tmp_path):
+    sits = film(tmp_path / "sits.avi", lambda i: [(5 + 5 * i, 60, 30), (200, 160, 30)])
+    missed_at_times = film(tmp_path / "blinks.avi", lambda i: [(5 + 5 * i, 60, 30)] + ([(200, 160, 30)] if i % 9 < 5 else []))
+    out = cc.confirm(folder(tmp_path, [sits, missed_at_times]), "", infer=StandIn(), log=lambda m: None)
+    assert (out.two_seen >= cc.LEAST).all() and out.confirmed.tolist() == [0, 0]
+
+
+def test_the_body_length_comes_from_the_count(tmp_path):
+    v = film(tmp_path / "two.avi", lambda i: [(20 + 3 * i, 100, 30), (100 + 3 * i, 100, 30)])
+    f = folder(tmp_path, [v])
+    pd.read_csv(tmp_path / "chases.csv").assign(window="a").to_csv(tmp_path / "chases.csv", index=False)
+    pd.DataFrame([dict(window="a", body_px=400.)]).to_csv(tmp_path / "windows.csv", index=False)
+    assert cc.confirm(f, "", infer=StandIn(), log=lambda m: None).confirmed.tolist() == [0]     # too slow for so long a body
+
+
 def test_a_tail_on_its_own_is_not_a_second_animal(tmp_path):
     v = film(tmp_path / "tail.avi", lambda i: [(20 + 3 * i, 100, 40), (80 + 3 * i, 100, 10)])
     assert cc.confirm(folder(tmp_path, [v]), "", infer=StandIn(), log=lambda m: None).confirmed.tolist() == [0]
 
 
 def test_two_in_a_single_frame_are_not_enough(tmp_path):
-    v = film(tmp_path / "flash.avi", lambda i: [(20, 100, 30)] + ([(200, 100, 30)] if i < 2 else []))
+    v = film(tmp_path / "flash.avi", lambda i: [(20, 100, 30)] + ([(200, 100, 30)] if i < 12 else []))
     out = cc.confirm(folder(tmp_path, [v]), "", infer=StandIn(), log=lambda m: None)
     assert out.two_seen.tolist() == [1] and out.confirmed.tolist() == [0]
 

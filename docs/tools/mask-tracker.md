@@ -1274,13 +1274,16 @@ bright on dark where it crosses a lit board. On such cameras let a mask model th
 python -m fnt.videoTracking.mask_tracker_cli confirm-chases --chases <motion-chases folder> --model <model folder>
 ```
 
-It reads 14 frames around each chase (`--frames`) and keeps the chase when at least two of them (`--least`) show two
-animals. `chases.csv` stays as it is; `chases_confirmed.csv` has every chase with `two_seen` and `confirmed`, and
+It reads ten frames a second around each chase (at most 45, `--frames`) and keeps the chase when at least two of them
+(`--least`) show two animals that both move; one animal running past another that sits still is not a chase.
+`chases.csv` stays as it is; `chases_confirmed.csv` has every chase with `two_seen`, `two_moving` and `confirmed`, and
 `bouts_confirmed.csv` is the list for the review window. A tail on its own does not count as an animal.
 
-On eight test clips of the 2021 field boxes (30 fps, wood boards under one lamp) `motion-chases` counted seven chases;
-six were one mouse, and the check kept only the seventh. Look at a few of its answers on a new camera. It cannot help
-where the model misses the second animal.
+On the 2021 field boxes (30 fps, wood boards under one lamp) `motion-chases` counted 614 chases in 9.4 hours with two
+animals about. Of 80 looked at by eye, most of them with two animals in the picture, 35 were clear, 14 doubtful and 31 one
+animal running alone or past a sitting one. The check kept 31, 11 and 6 of these. It was set on these same 80, so
+expect somewhat less elsewhere, and look at some of its answers on a new camera. It cannot help where the model misses the
+second animal.
 
 ### Moments that could be fights
 

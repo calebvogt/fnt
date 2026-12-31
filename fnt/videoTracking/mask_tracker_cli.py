@@ -581,14 +581,14 @@ def _parser():
                     help="An outline that changes by less than this share in a second lies still (default 0.05).")
     live_preview.add_argument(rb)
     cf = sub.add_parser("confirm-chases",
-                        help="Look at each chase of a motion-chases folder with a mask model and keep those with two animals "
-                             "in the picture (motion alone can take one animal for two).")
+                        help="Look at each chase of a motion-chases folder with a mask model and keep those in which "
+                             "two animals move (motion alone can take one animal for two).")
     cf.add_argument("--chases", required=True, metavar="FOLDER", help="A motion-chases output folder.")
     cf.add_argument("--model", required=True, metavar="FOLDER", help="A Mask Tracker model trained on these cameras.")
     cf.add_argument("--device", choices=["auto", "cpu", "cuda", "mps"], default="auto")
     cf.add_argument("--conf", type=float, default=0.25, help="Confidence from which an outline counts (default 0.25).")
-    cf.add_argument("--frames", type=int, default=14, help="Frames looked at around each chase (default 14).")
-    cf.add_argument("--least", type=int, default=2, help="Frames that must show two animals (default 2).")
+    cf.add_argument("--frames", type=int, default=45, help="Most frames looked at around a chase, ten a second (default 45).")
+    cf.add_argument("--least", type=int, default=2, help="Frames that must show two moving animals (default 2).")
     fi = sub.add_parser("find-fights",
                         help="List the moments in a motion-chases folder that could be fights (two animals locked together "
                              "and moving hard), the most violent first, for checking by eye.")
