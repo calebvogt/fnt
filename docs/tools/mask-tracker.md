@@ -741,6 +741,14 @@ Give an animal whose tag stopped under `gone`, or no moment after that counts.
 names start with M or F, the `sex` with its own `sex_margin`: the letter is often legible when the number is not. A
 picture is left out when another animal reaches into it.
 
+**How well it works** (one VoleCosm trial, six voles with IDs written on white caps, infrared shelter cameras, 2026-12-31):
+
+- One picture, on later days the reader never saw: 91% right (chance 17%). Where it is sure (78% of pictures) 98.6%. Sex alone: 93%.
+- A night the reader never saw, against the location ledger: two voles seen apart at the same moment got exactly the two
+  right names in 97% of 720 moments (chance 7%; five pairs, 19 ten-minute blocks).
+- An animal with few pictures to learn from is read worst (79%, but only 24 test pictures).
+- Marks change: a reader should learn from days spread over the whole trial, and each trial needs its own.
+
 The evidence is meant to be weighed **together with** the tags and the tracks, not to replace them. An unreadable cap says
 nothing, and many pictures of one resting animal count for little more than one. `mtt_identity`, `location-ledger` and
 `name-chases` do not use it yet.
