@@ -245,8 +245,20 @@ def animal_bouts(place: np.ndarray, margin: np.ndarray, state: Dict[int, np.ndar
                                        "share_at_rest"]).round(4))
 
 
+def _done(folder: str) -> Dict[str, str]:
+    """The folder's rest tables when they are newer than its track, else {}."""
+    paths = {k: os.path.join(folder, k + ".csv") for k in ("rest_seconds", "rest_bouts")}
+    try:
+        made = min(os.path.getmtime(p) for p in paths.values())
+        return paths if made >= max(os.path.getmtime(os.path.join(folder, f)) for f in os.listdir(folder)
+                                    if f.endswith("_tracks.h5")) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def run(items: Sequence[str] = (), config: Optional[str] = None, still: float = STILL, log: Callable = print,
-        preview=None) -> Dict[str, str]:
+        preview=None, reuse: bool = False) -> Dict[str, str]:
+    """``reuse``: keep the tables of a video made since it was tracked (with whatever ``still`` they were made)."""
     from .. import live_preview
     pv = preview or live_preview.NoPreview()
     cfg = None
@@ -265,7 +277,7 @@ def run(items: Sequence[str] = (), config: Optional[str] = None, still: float = 
     for k, d in enumerate(folders):
         pv.status("Rest", [os.path.basename(d)[-60:]])
         try:
-            p = video_rest(d, still)
+            p = (reuse and _done(d)) or video_rest(d, still)
         except OSError as e:                  # no track store, or one a broken-off run left half-written
             if cfg is not None or len(folders) == 1:
                 raise                         # the ledger needs every video it names

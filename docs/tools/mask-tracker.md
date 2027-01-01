@@ -803,7 +803,7 @@ seconds). Still for 10 s is `quiet`, for 40 s `rest`. Stirring for up to 3 s doe
 a bout. In mice 40 s without movement agrees with sleep on EEG; in other species take
 it as rest.
 
-Folders without a readable track (not tracked yet, or a run that broke off) are named and left out. Each folder gets `rest_seconds.csv` (change and roundness by second: near 1 is curled
+`--reuse` keeps the tables of videos already done since they were tracked. Folders without a readable track (not tracked yet, or a run that broke off) are named and left out. Each folder gets `rest_seconds.csv` (change and roundness by second: near 1 is curled
 up, low is stretched out) and `rest_bouts.csv`. With `--config` (after `location-ledger`)
 the ledger's folder gets `animal_rest_bouts.csv` and `animal_rest.csv`: each animal's
 bouts, the company it had, and the share of its time in filmed boxes spent at rest. An

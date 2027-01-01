@@ -579,6 +579,8 @@ def _parser():
                                                                   "folders and gives each animal its rest.")
     rb.add_argument("--still", type=float, default=None, metavar="SHARE",
                     help="An outline that changes by less than this share in a second lies still (default 0.05).")
+    rb.add_argument("--reuse", action="store_true", help="Keep the tables of videos done since they were tracked (made with "
+                                                         "the --still of that run): quick with --config after a run on the folders.")
     live_preview.add_argument(rb)
     lc = sub.add_parser("learn-caps",
                         help="Teach a small network to tell the animals by the mark they wear (an ID on a head cap, a bleached "
@@ -1022,7 +1024,7 @@ def main(argv=None) -> int:
         pv = live_preview.open(args.live_preview, "Rest")
         try:
             paths = rest_bouts.run(args.folders, args.config, args.still or rest_bouts.STILL,
-                                   log=lambda m: print(m, flush=True), preview=pv)
+                                   log=lambda m: print(m, flush=True), preview=pv, reuse=args.reuse)
         except ValueError as e:
             print(f"error: {e}", file=sys.stderr, flush=True)
             return 2

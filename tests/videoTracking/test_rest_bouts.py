@@ -117,3 +117,25 @@ def test_masks_read_as_patches_are_the_same(tmp_path):
     pictures = [(s, [vole(60 + 3 * s, 60), vole(300 - 2 * s, 200)]) for s in range(60)]
     pieces = [(s, [(m[20:, 5:], 5, 20) for m in ms]) for s, ms in pictures]
     pd.testing.assert_frame_equal(R.group_seconds(pictures, 10), R.group_seconds(pieces, 10))
+
+
+def test_tables_made_since_the_track_can_be_kept(tmp_path, monkeypatch):
+    import os
+    d = tmp_path / "a_MaskTracker"
+    d.mkdir()
+    made = []
+
+    def rest(folder, still):
+        made.append(folder)
+        for k in ("rest_seconds", "rest_bouts"):
+            pd.DataFrame({"kind": ["rest"], "seconds": [60]}).to_csv(Path(folder) / f"{k}.csv", index=False)
+        return {k: str(Path(folder) / f"{k}.csv") for k in ("rest_seconds", "rest_bouts")}
+    monkeypatch.setattr(R, "video_rest", rest)
+    (d / "a_tracks.h5").write_bytes(b"x")
+    for n, reuse in ((1, True), (1, True), (2, False)):
+        R.run([str(d)], log=lambda s: None, reuse=reuse)
+        assert len(made) == n
+    late = os.path.getmtime(d / "rest_bouts.csv") + 10
+    os.utime(d / "a_tracks.h5", (late, late))                             # tracked again since
+    R.run([str(d)], log=lambda s: None, reuse=True)
+    assert len(made) == 3

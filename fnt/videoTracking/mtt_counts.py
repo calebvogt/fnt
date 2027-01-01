@@ -634,6 +634,11 @@ def solve_counts(det: Detections, segs: List[Segment], exits: Exits, cfg: CountS
 
 
 # ----------------------------------------------------------------- outputs
+SEGMENT_COLUMNS = ["segment", "frame_start", "frame_end", "time_start_s", "time_end_s", "x_start", "y_start", "x_end",
+                   "y_end", "masks_median", "masks_max", "area_animals", "whole_masks", "at_least", "animals", "arrived",
+                   "left", "start_at", "end_at", "from_segments", "to_segments"]
+
+
 def write_outputs(out_dir: str, det: Detections, segs: List[Segment], sol: Dict,
                   cfg: CountSettings, presence: Optional[np.ndarray] = None) -> Dict[str, str]:
     fps = det.fps
@@ -651,7 +656,7 @@ def write_outputs(out_dir: str, det: Detections, segs: List[Segment], sol: Dict,
                              start_at=sol["start_kind"][i], end_at=sol["end_kind"][i],
                              from_segments=" ".join(map(str, s.preds)),
                              to_segments=" ".join(map(str, s.succs))))
-    sdf = pd.DataFrame(seg_rows)
+    sdf = pd.DataFrame(seg_rows, columns=SEGMENT_COLUMNS)      # the header also when there was nobody all along
     # per analysed frame
     nf = det.last_frame + 1
     vis = np.zeros(nf, np.int32)

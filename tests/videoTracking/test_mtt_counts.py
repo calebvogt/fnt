@@ -199,3 +199,27 @@ def test_a_folder_of_videos_several_at_once(tmp_path, capsys):
     assert (tmp_path / "a_MaskTracker" / "counts.csv").exists() and (tmp_path / "b_MaskTracker" / "counts.csv").exists()
     assert C.main([str(tmp_path), "--skip-existing", "--live-preview", "off", "--workers", "2"]) == 1       # c again
     assert "2 video(s) already counted" in capsys.readouterr().out
+
+
+def test_a_video_with_nobody_in_it_gives_tables_that_can_be_read(tmp_path):
+    from fnt.videoTracking.mtt_counts import SEGMENT_COLUMNS
+    from fnt.videoTracking.track_store import TrackMaskWriter
+    d = tmp_path / "v_MaskTracker"
+    d.mkdir()
+    TrackMaskWriter(str(d / "v_tracks.h5"), fps=10, frame_count=50, width=320, height=240).close()
+    count_video(str(d), log=None)
+    s = pd.read_csv(d / "segments.csv")
+    assert list(s.columns) == SEGMENT_COLUMNS and not len(s)
+    assert not len(pd.read_csv(d / "count_events.csv")) and not len(pd.read_csv(d / "group_seconds.csv"))
+    c = pd.read_csv(d / "counts.csv")
+    assert len(c) and (c.in_space == 0).all()
+
+
+def test_the_segment_table_has_every_column(tmp_path):
+    from fnt.videoTracking.mtt_counts import SEGMENT_COLUMNS
+    d = tmp_path / "v_MaskTracker"
+    d.mkdir()
+    _store(d / "v_tracks.h5", _walkers(20))
+    count_video(str(d), log=None)
+    s = pd.read_csv(d / "segments.csv")
+    assert list(s.columns) == SEGMENT_COLUMNS and s.drop(columns=["from_segments", "to_segments"]).notna().all().all()
