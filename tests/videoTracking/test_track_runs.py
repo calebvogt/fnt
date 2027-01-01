@@ -104,6 +104,26 @@ def test_video_list_with_bom_keeps_first_video(tmp_path):
     assert R.find_track_videos([str(lst)]) == ["C:/a/cam1.mp4", "C:/a/cam2.mp4"]
 
 
+def test_a_killed_run_is_tracked_again(monkeypatch, tmp_path):
+    # A killed process never reaches the closing code: what counts is the record on disk while the model runs.
+    monkeypatch.setattr(MI, "MaskRCNNInference", _FakeModel)
+    monkeypatch.setattr(MI, "_detect_architecture", lambda d: "maskrcnn")
+    video = str(tmp_path / "cam1.avi")
+    make_video(video)
+    seen = []
+    orig = _FakeModel.predict
+
+    def predict(self, f, c, m):
+        out = R.output_dir_for(video)
+        seen.append((any(n.endswith("_tracks.h5") for n in os.listdir(out)), R.has_tracking_output(video)))
+        return orig(self, f, c, m)
+    monkeypatch.setattr(_FakeModel, "predict", predict)
+    cfg = MI.MaskInferenceConfig(confidence_threshold=0.4, max_detections=1, use_masks=True, save_masks=True)
+    MI.run_inference_on_video(video, str(tmp_path / "model"), cfg, create_tracked_video=False)
+    assert seen and set(seen) == {(True, False)}                 # a mask store is there, but does not count yet
+    assert R.has_tracking_output(video)                          # finished: it does
+
+
 # --- every Nth frame ------------------------------------------------------------
 
 def test_every_nth_frame_keeps_the_video_frame_numbers(monkeypatch, tmp_path):

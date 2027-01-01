@@ -1308,6 +1308,12 @@ def run_inference_on_video(
         video_dir = str(Path(video_path).parent)
         output_dir = os.path.join(video_dir, f"{video_stem}_MaskTracker")
         os.makedirs(output_dir, exist_ok=True)
+        # Written now as well as at the end: a run that is killed (power cut, closed window) leaves its half-written
+        # files marked "complete": false, so the next run tracks the video again.
+        try:
+            mtt_runs.write_run_record(output_dir, rec)
+        except Exception as e:
+            print(f"[MTT Inference] Could not write the run record ({e})")
 
         annotated_path = os.path.join(output_dir, f"{video_stem}_annotated.mp4")
         writer = None
