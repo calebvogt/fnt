@@ -457,6 +457,19 @@ def gpu_lost() -> bool:
         return "out of memory" not in str(e).lower()
 
 
+def free_gpu_cache() -> None:
+    """Give back the GPU memory the last video no longer uses. Torch keeps the most a process ever needed, so over a
+    long list every worker would come to hold what its busiest video took, until the card is full."""
+    try:
+        import gc
+        import torch
+        if torch.cuda.is_available() and torch.cuda.is_initialized():
+            gc.collect()
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
                  config_dict: Dict, opts: Dict) -> None:
     """Take videos off ``jobs`` until it is empty or a stop is asked for.
@@ -554,7 +567,10 @@ def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
                 msgs.put(("gpu_lost", wid, idx, text))
                 break
             msgs.put(("error", wid, idx, text))
+            del e                     # its traceback holds the failed video's model and frames
+            free_gpu_cache()
             continue
+        free_gpu_cache()
         if result.get("stopped"):
             msgs.put(("stopped", wid, idx, video))
             break

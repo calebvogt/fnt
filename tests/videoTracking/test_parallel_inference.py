@@ -253,3 +253,17 @@ def test_the_grid_takes_the_previews_place_on_the_inference_tab(monkeypatch):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+def test_gpu_memory_is_given_back_after_every_video(monkeypatch):
+    # also after one that failed: otherwise each worker ends up holding what its busiest video took
+    freed = []
+
+    def fake(video, *a, **k):
+        if "bad" in video:
+            raise ValueError("cannot read it")
+        return {"video_path": video, "complete": True}
+    monkeypatch.setattr(P, "free_gpu_cache", lambda: freed.append(1))
+    kinds = [m[0] for m in _run_worker(monkeypatch, ["a.mp4", "bad.mp4", "b.mp4"], fake)]
+    assert kinds.count("finished") == 2 and kinds.count("error") == 1
+    assert len(freed) == 3
