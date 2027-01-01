@@ -227,15 +227,27 @@ def run(items: Sequence[str] = (), config: Optional[str] = None, still: float = 
     if not folders:
         raise ValueError("no _MaskTracker folders there")
     paths: Dict[str, str] = {}
+    skipped = []
     for k, d in enumerate(folders):
         pv.status("Rest", [os.path.basename(d)[-60:]])
-        p = video_rest(d, still)
+        try:
+            p = video_rest(d, still)
+        except OSError as e:                  # no track store, or one a broken-off run left half-written
+            if cfg is not None or len(folders) == 1:
+                raise                         # the ledger needs every video it names
+            skipped.append(d)
+            log(f"{os.path.basename(d)}: left out, no readable track ({e})")
+            continue
         B = pd.read_csv(p["rest_bouts"])
         r = B[B.kind == "rest"]
         log(f"{os.path.basename(d)}: {len(r)} rest bouts, {r.seconds.sum() / 3600:.2f} h")
         paths = p if len(folders) == 1 else {"folders": f"{len(folders)}, a rest_bouts.csv in each"}
         pv.progress(k + 1, len(folders))
     if cfg is None:
+        if len(skipped) == len(folders):
+            raise ValueError("none of the folders has a readable track store (*_tracks.h5; track with --save-masks)")
+        if skipped:
+            paths = {"folders": f"{len(folders) - len(skipped)}, a rest_bouts.csv in each", "left out": f"{len(skipped)} without a readable track"}
         return paths
     z = np.load(npz)
     names, places = [str(v) for v in z["names"]], [str(v) for v in z["places"]]

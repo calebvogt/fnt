@@ -4,6 +4,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pandas as pd
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from fnt.videoTracking import rest_bouts as R  # noqa: E402
@@ -61,3 +63,23 @@ def test_rest_goes_to_the_animals_in_the_box():
     t = tot.set_index("animal")
     assert abs(t.share_at_rest["A"] - 200 / 250) < 1e-3 and t.share_at_rest["C"] == 0
     assert abs(t.hours_rest_possible["B"] * 3600 - 100) < 1
+
+
+def test_a_folder_without_a_track_is_named_and_left_out(tmp_path, monkeypatch):
+    for n in ("a", "b", "c"):
+        (tmp_path / f"{n}_MaskTracker").mkdir()
+    (tmp_path / "b_MaskTracker" / "b_tracks.h5").write_bytes(b"")          # a killed run's
+
+    def rest(d, still):
+        if d.endswith("c_MaskTracker"):
+            pd.DataFrame({"kind": ["rest"], "seconds": [60]}).to_csv(Path(d) / "rest_bouts.csv", index=False)
+            return {"rest_bouts": str(Path(d) / "rest_bouts.csv")}
+        return real(d, still)
+    real = R.video_rest
+    monkeypatch.setattr(R, "video_rest", rest)
+    said = []
+    out = R.run([str(tmp_path)], log=said.append)
+    assert out["folders"].startswith("1,") and out["left out"].startswith("2 ")
+    assert sum("left out" in s for s in said) == 2
+    with pytest.raises(OSError):
+        R.run([str(tmp_path / "a_MaskTracker")], log=said.append)           # asked for by name: an error
