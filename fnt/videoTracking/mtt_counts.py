@@ -40,7 +40,7 @@ Writes, next to the trajectories (``<video>_MaskTracker/``):
                     and coming out of hiding (where, how many)
 
 Run: ``python -m fnt.videoTracking.mtt_counts <videos or their _MaskTracker
-folders> [--animals N]``.
+folders, or folders of them> [--animals N] [--workers N] [--skip-existing]``.
 """
 from __future__ import annotations
 
@@ -49,12 +49,14 @@ import json
 import os
 import sys
 import time
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 import pandas as pd
+from fnt import live_preview
 from fnt.cli_run import plain_errors
 
 
@@ -106,6 +108,7 @@ class Detections:
     bbox: np.ndarray                        # [N, 4] x1 y1 x2 y2
     centroid: np.ndarray                    # [N, 2]
     mask_cells: Optional[callable] = None   # row -> (ys, xs) on the grid, or None (boxes only)
+    same_masks: Optional[callable] = None   # (row, row) -> whether both have the very same mask
     step: int = 1
     first_frame: int = 0
     last_frame: int = 0
@@ -161,10 +164,18 @@ def load_detections(out_dir: str) -> Detections:
             s = int(rle_start[row])
             c = all_counts[s:s + n] if all_counts is not None else counts_ds[s:s + n]
             return _rle_cells(c, h, w, scale)
+
+        def same(a: int, b: int) -> bool:
+            n = int(rle_len[a])
+            if n == 0 or n != int(rle_len[b]):
+                return False
+            runs = all_counts if all_counts is not None else counts_ds
+            sa, sb = int(rle_start[a]), int(rle_start[b])
+            return np.array_equal(runs[sa:sa + n], runs[sb:sb + n])
         det = Detections(fps=fps, width=w, height=h, frames=np.array([]), rows={},
                          score=f["score"][:].astype(float), area=f["area"][:].astype(float),
                          bbox=f["bbox"][:].astype(float), centroid=f["centroid"][:].astype(float),
-                         mask_cells=cells, source=path)
+                         mask_cells=cells, same_masks=same, source=path)
         n_frames = int(a.get("frame_count", 0))
     else:
         tj = pd.read_csv(os.path.join(out_dir, "trajectories.csv"))
@@ -248,10 +259,10 @@ class Segment:
 
 
 def _frame_groups(det: Detections, rows: List[int], cfg: CountSettings):
-    """Groups on one frame: (label grid, [(rows, area px, (cx, cy), own areas px)])."""
+    """Groups on one frame: ((labels in the window that holds the masks, its top row and left column on the grid),
+    [(label, rows, area px, (cx, cy), own areas px)])."""
     f = cfg.scale
     gh, gw = (det.height + f - 1) // f, (det.width + f - 1) // f
-    occ = np.zeros((gh, gw), np.uint8)
     cells = []
     for r in rows:
         c = det.mask_cells(r, f) if det.mask_cells is not None else None
@@ -260,8 +271,18 @@ def _frame_groups(det: Detections, rows: List[int], cfg: CountSettings):
             yy, xx = np.mgrid[max(y1, 0):min(y2 + 1, gh), max(x1, 0):min(x2 + 1, gw)]
             c = (yy.ravel(), xx.ravel())
         cells.append(c)
-        occ[c] = 1
     k = max(1, int(round(cfg.touch_px / f)))
+    some = [c for c in cells if c[0].size]
+    if not some:
+        return (np.zeros((0, 0), np.int32), 0, 0), []
+    # from an even row and column: OpenCV numbers the groups in blocks of 2 x 2, so they keep the whole grid's order
+    top = max(min(int(c[0].min()) for c in some) - k, 0) // 2 * 2
+    left = max(min(int(c[1].min()) for c in some) - k, 0) // 2 * 2
+    occ = np.zeros((min(max(int(c[0].max()) for c in some) + k + 1, gh) - top,
+                    min(max(int(c[1].max()) for c in some) + k + 1, gw) - left), np.uint8)
+    cells = [(c[0] - top, c[1] - left) for c in cells]
+    for c in cells:
+        occ[c] = 1
     grown = cv2.dilate(occ, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1)))
     n, lab = cv2.connectedComponents(grown, connectivity=8)
     lab = lab * occ                                     # groups on the animals' own cells
@@ -284,33 +305,54 @@ def _frame_groups(det: Detections, rows: List[int], cfg: CountSettings):
     for g, ii in sorted(groups.items()):
         ys, xs = np.nonzero(lab == g)
         out.append((g, [rows[i] for i in ii], float(ys.size * f * f),
-                    (float(xs.mean() * f), float(ys.mean() * f)), tuple(own[i] for i in ii)))
-    return lab, out
+                    (float((xs + left).mean() * f), float((ys + top).mean() * f)), tuple(own[i] for i in ii)))
+    return (lab, top, left), out
+
+
+def _shared(a: tuple, b: tuple) -> List[Tuple[int, int]]:
+    """Pairs of groups of two frames that share cells: (group in ``a``, group in ``b``), ascending."""
+    (la, ta, xa), (lb, tb, xb) = a, b
+    y0, y1 = max(ta, tb), min(ta + la.shape[0], tb + lb.shape[0])
+    x0, x1 = max(xa, xb), min(xa + la.shape[1], xb + lb.shape[1])
+    if y0 >= y1 or x0 >= x1:
+        return []
+    u, v = la[y0 - ta:y1 - ta, x0 - xa:x1 - xa], lb[y0 - tb:y1 - tb, x0 - xb:x1 - xb]
+    both = (u > 0) & (v > 0)
+    return [(int(p // 65536), int(p % 65536)) for p in np.unique(u[both].astype(np.int64) * 65536 + v[both])]
 
 
 def build_segments(det: Detections, cfg: CountSettings, log=print) -> List[Segment]:
     """Groups followed from frame to frame (steps 1-2)."""
     segs: List[Segment] = []
     prev_lab, prev_ids, prev_frame = None, {}, None
+    prev_rows, prev_groups = [], []
     t0 = time.time()
     gap_frames = det.step * 1.5
     for k, fr in enumerate(det.frames):
         rows = [r for r in det.rows[int(fr)] if det.score[r] >= cfg.min_score]
         if not rows:
             continue
+        if det.same_masks is not None and len(rows) == len(prev_rows) and prev_lab is not None \
+                and fr - prev_frame <= gap_frames and all(map(det.same_masks, rows, prev_rows)):
+            # the last frame again (held by the activity gate): every group carries on as it was
+            for g, rs, area, c, own in prev_groups:
+                s = segs[prev_ids[g]]
+                s.f1 = int(fr)
+                s.n_masks.append(len(rs))
+                s.area.append(area)
+                s.own.append(own)
+                s.path.append((int(fr), *c))
+            prev_rows, prev_frame = rows, int(fr)
+            continue
         lab, groups = _frame_groups(det, rows, cfg)
         cur_ids = {}
         links: Dict[int, List[int]] = {}           # current group -> previous segments
         back: Dict[int, List[int]] = {}            # previous segment -> current groups
         if prev_lab is not None and fr - prev_frame <= gap_frames:
-            both = (prev_lab > 0) & (lab > 0)
-            if both.any():
-                pairs = np.unique(prev_lab[both].astype(np.int64) * 65536 + lab[both])
-                for p in pairs:
-                    a, b = int(p // 65536), int(p % 65536)
-                    if a in prev_ids:
-                        links.setdefault(b, []).append(prev_ids[a])
-                        back.setdefault(prev_ids[a], []).append(b)
+            for a, b in _shared(prev_lab, lab):
+                if a in prev_ids:
+                    links.setdefault(b, []).append(prev_ids[a])
+                    back.setdefault(prev_ids[a], []).append(b)
             # no overlap at all (a quick move): the nearest lone pair within reach
             lone_prev = [s for s in prev_ids.values() if s not in back]
             lone_cur = [g for g, *_ in groups if g not in links]
@@ -344,6 +386,7 @@ def build_segments(det: Detections, cfg: CountSettings, log=print) -> List[Segme
             s.path.append((int(fr), *c))
             cur_ids[g] = s.id
         prev_lab, prev_ids, prev_frame = lab, cur_ids, int(fr)
+        prev_rows, prev_groups = rows, groups
         if log and k and k % 20000 == 0:
             log(f"[counts] {k}/{len(det.frames)} frames, {len(segs)} segments ({time.time() - t0:.0f} s)")
     # bridge short losses: an end with nothing after it, a start with nothing
@@ -726,10 +769,21 @@ def presence_for_video(video: str, uwb: pd.DataFrame, box, offset_s: float = 0.0
     return out
 
 
+def _one(job) -> Tuple[str, Optional[str], float]:
+    """One video of a list, in this process or a worker: (folder or video, what went wrong, seconds)."""
+    target, cfg, pres, note, quiet = job
+    t0 = time.time()
+    try:
+        count_video(target, cfg, log=None if quiet else print, presence=pres, presence_note=note)
+    except (OSError, KeyError, ValueError) as e:
+        return target, f"{type(e).__name__}: {e}", time.time() - t0
+    return target, None, time.time() - t0
+
+
 @plain_errors
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m fnt.videoTracking.mtt_counts", description=__doc__.split("\n\n")[0])
-    p.add_argument("targets", nargs="+", help="Tracked videos or their _MaskTracker folders.")
+    p.add_argument("targets", nargs="+", help="Tracked videos, their _MaskTracker folders, or folders of them.")
     p.add_argument("--animals", type=int, default=0, help="Animals in the trial (a cap; 0: none).")
     p.add_argument("--min-score", type=float, default=CountSettings.min_score)
     p.add_argument("--uwb", default=None, metavar="CSV",
@@ -741,6 +795,10 @@ def main(argv=None) -> int:
     p.add_argument("--uwb-offset", dest="uwb_offset", type=float, default=0.0, metavar="S",
                    help="UWB second = video clock second + S.")
     p.add_argument("--uwb-margin", dest="uwb_margin", type=float, default=0.10, metavar="M")
+    p.add_argument("--workers", type=int, default=1, help="Videos at once (default 1).")
+    p.add_argument("--skip-existing", dest="skip_existing", action="store_true",
+                   help="Leave out videos counted since they were tracked.")
+    live_preview.add_argument(p)
     a = p.parse_args(argv)
     cfg = CountSettings(animals=a.animals, min_score=a.min_score)
     u = boxes = None
@@ -751,7 +809,18 @@ def main(argv=None) -> int:
         z = pd.read_csv(a.zones)
         zones = {k: (g.x.min(), g.x.max(), g.y.min(), g.y.max()) for k, g in z.groupby("zone_name")}
         boxes = {kv.split("=", 1)[0]: zones[kv.split("=", 1)[1]] for kv in a.zone_of}
+    from .rest_bouts import find_folders
+    targets: List[str] = []
     for t in a.targets:
+        listed = os.path.isdir(t) and not t.rstrip("\\/").endswith("_MaskTracker")
+        targets += find_folders([t]) if listed else [t]
+    if a.skip_existing:
+        todo = [t for t in targets if not _counted(t)]
+        if len(todo) < len(targets):
+            print(f"[counts] {len(targets) - len(todo)} video(s) already counted, left out", flush=True)
+        targets = todo
+    jobs = []
+    for t in targets:
         pres, note = None, ""
         if u is not None:
             from .frame_activity import camera_key
@@ -761,8 +830,53 @@ def main(argv=None) -> int:
             if box is not None:
                 pres = presence_for_video(video, u, box, a.uwb_offset, a.uwb_margin)
                 note = f"UWB {os.path.basename(a.uwb)}, box {box}, offset {a.uwb_offset:+g} s"
-        count_video(t, cfg, presence=pres, presence_note=note)
-    return 0
+        jobs.append((t, cfg, pres, note, a.workers > 1))
+    if jobs and targets == a.targets and len(jobs) == 1:      # one video, named: its error is the command's
+        count_video(jobs[0][0], cfg, presence=jobs[0][2], presence_note=jobs[0][3])
+        return 0
+    pv = live_preview.open(a.live_preview, "Counting animals")
+    failed = []
+    n = max(1, min(a.workers, len(jobs)))
+    pv.status(f"{len(jobs)} videos, {n} at once", [])
+    ex = ProcessPoolExecutor(n) if n > 1 else None
+    try:
+        if ex:
+            waiting, done = {ex.submit(_one, j) for j in jobs}, 0
+        else:
+            waiting, done = iter(jobs), 0
+        while done < len(jobs):
+            if ex:
+                ready, waiting = wait(waiting, timeout=0.5, return_when=FIRST_COMPLETED)
+                got = [f.result() for f in ready]
+            else:
+                got = [_one(next(waiting))]
+            for t, err, sec in got:
+                done += 1
+                name = os.path.basename(t.rstrip("\\/"))
+                if err:
+                    failed.append(name)
+                print(f"[counts] {done}/{len(jobs)} {name}: " + (f"FAILED, {err}" if err else f"{sec:.0f} s"), flush=True)
+                pv.status(f"{done} of {len(jobs)} videos counted", [name[-60:]] + ([f"{len(failed)} failed"] if failed else []))
+                pv.progress(done, len(jobs))
+            pv.pump()
+    finally:
+        if ex:
+            ex.shutdown(cancel_futures=True)
+        pv.close()
+    if failed:
+        print(f"[counts] {len(failed)} of {len(jobs)} failed: " + ", ".join(failed[:5]), file=sys.stderr, flush=True)
+    return 1 if failed else 0
+
+
+def _counted(target: str) -> bool:
+    """Counted after it was last tracked."""
+    d = target if target.rstrip("\\/").endswith("_MaskTracker") else os.path.splitext(target)[0] + "_MaskTracker"
+    try:
+        made = os.path.getmtime(os.path.join(d, "counts.csv"))
+        return made >= max(os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d)
+                           if f.endswith("_tracks.h5") or f == "trajectories.csv")
+    except (OSError, ValueError):
+        return False
 
 
 if __name__ == "__main__":

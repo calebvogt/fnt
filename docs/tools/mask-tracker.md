@@ -611,8 +611,11 @@ an exit is hiding (under a feeder, beyond the frame's edge), not gone.
 
 ```bash
 python -m fnt.videoTracking.mtt_counts <tracked videos or their _MaskTracker folders> \
-    [--animals N]
+    [--animals N] [--workers N] [--skip-existing]
 ```
+
+Give it a folder to count every tracked video in it, `--workers 6` to do six at once. One that cannot be counted is
+named and the rest go on.
 
 It reads each video's masks (`<video>_tracks.h5`; track with **Save masks**,
 `--save-masks`), or, without them, the boxes in `trajectories.csv`, and the

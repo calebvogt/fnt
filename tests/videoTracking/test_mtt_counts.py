@@ -135,3 +135,67 @@ def test_without_exits_every_start_and_end_is_an_arrival_or_departure(tmp_path):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def _store(path, pictures, held=()):
+    """A mask store of ``pictures`` (a list of masks for each frame); frames in ``held`` repeat the one before."""
+    from fnt.videoTracking.track_store import TrackMaskWriter
+    H, W = pictures[0][0].shape
+    with TrackMaskWriter(str(path), fps=10, frame_count=len(pictures), width=W, height=H) as w:
+        for f, masks in enumerate(pictures):
+            if f in held:
+                masks = pictures[f] = pictures[f - 1]
+            w.add_frame(f, {k + 1: dict(mask=m, score=.9, bbox=[0, 0, 1, 1], centroid=(0, 0), area=int(m.sum()))
+                            for k, m in enumerate(masks)})
+
+
+def _walkers(n=60, H=241, W=323):
+    yy, xx = np.mgrid[:H, :W]
+    disc = lambda x, y, r=17: (xx - x) ** 2 + (yy - y) ** 2 <= r * r            # noqa: E731
+    return [[disc(20 + 4 * f, 60), disc(290 - 4 * f, 75), disc(W - 1, H - 1)] for f in range(n)]
+
+
+def test_held_frames_give_the_same_segments_as_looking_at_them(tmp_path):
+    from fnt.videoTracking import mtt_counts as C
+    d = tmp_path / "v_MaskTracker"
+    d.mkdir()
+    _store(d / "v_tracks.h5", _walkers(), held=set(range(20, 30)) | {41, 42, 55})
+    got = []
+    for quick in (True, False):
+        det = C.load_detections(str(d))
+        assert det.same_masks(det.rows[21][0], det.rows[20][0]) and not det.same_masks(det.rows[2][0], det.rows[1][0])
+        if not quick:
+            det.same_masks = None
+        got.append(C.build_segments(det, CountSettings(), log=None))
+    assert got[0] == got[1] and len(got[0]) > 3
+
+
+def test_groups_in_the_window_are_those_of_the_whole_grid(tmp_path):
+    # a mask in the far corner makes the window the whole grid; without it the window is small
+    from fnt.videoTracking import mtt_counts as C
+    d = tmp_path / "v_MaskTracker"
+    d.mkdir()
+    _store(d / "v_tracks.h5", [p + [np.pad(np.ones((3, 3), bool), ((0, 238), (0, 320)))] for p in _walkers()])
+    det = C.load_detections(str(d))
+    for f in (3, 20, 33, 34, 50):
+        rows = det.rows[f]
+        small, everything = (C._frame_groups(det, r, CountSettings())[1] for r in (rows[:2], rows))
+        want = [g[1:] for g in everything if set(g[1]) <= set(rows[:2])]
+        assert [g[1:] for g in small] == want
+
+
+def test_a_folder_of_videos_several_at_once(tmp_path, capsys):
+    from fnt.videoTracking import mtt_counts as C
+    for n in "abc":
+        d = tmp_path / f"{n}_MaskTracker"
+        d.mkdir()
+        if n == "c":
+            (d / "c_tracks.h5").write_bytes(b"")                   # a run that was killed
+        else:
+            _store(d / f"{n}_tracks.h5", _walkers(20))
+    assert C.main([str(tmp_path), "--workers", "2", "--live-preview", "off"]) == 1
+    out = capsys.readouterr()
+    assert "3/3" in out.out and "c_MaskTracker" in out.err
+    assert (tmp_path / "a_MaskTracker" / "counts.csv").exists() and (tmp_path / "b_MaskTracker" / "counts.csv").exists()
+    assert C.main([str(tmp_path), "--skip-existing", "--live-preview", "off", "--workers", "2"]) == 1       # c again
+    assert "2 video(s) already counted" in capsys.readouterr().out
