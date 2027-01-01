@@ -470,6 +470,34 @@ def free_gpu_cache() -> None:
         pass
 
 
+def gpu_cache_limit(n_workers: int) -> Optional[int]:
+    """Bytes one of ``n_workers`` may keep on the GPU before it gives back what it does not use: its share of 80% of
+    the card, less about 400 MB that CUDA itself takes per process. None without a CUDA GPU."""
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return None
+        total = torch.cuda.get_device_properties(0).total_memory
+    except Exception:
+        return None
+    return max(768 << 20, int(0.8 * total / max(1, n_workers)) - (400 << 20))
+
+
+def trim_gpu_cache(limit: Optional[int]) -> bool:
+    """Give back unused GPU memory when this process keeps more than ``limit`` bytes: crowded frames make the cache
+    grow within one long video too. Whether it did."""
+    if limit is None:
+        return False
+    try:
+        import torch
+        if not torch.cuda.is_initialized() or torch.cuda.memory_reserved() <= limit:
+            return False
+        torch.cuda.empty_cache()
+        return True
+    except Exception:
+        return False
+
+
 def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
                  config_dict: Dict, opts: Dict) -> None:
     """Take videos off ``jobs`` until it is empty or a stop is asked for.
@@ -517,6 +545,8 @@ def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
     preview_width = int(opts.get("preview_width", PREVIEW_WIDTH))
     preview_interval = float(opts.get("preview_interval", PREVIEW_INTERVAL_S))
 
+    gpu_limit = gpu_cache_limit(int(opts.get("n_workers") or 1))
+
     while not stop_ev.is_set():
         try:
             idx, video = jobs.get(timeout=2.0)
@@ -531,6 +561,7 @@ def _worker_main(wid: int, jobs, msgs, stop_ev, pause_ev, model_dir: str,
                 st["t1"], st["f1"] = now, f
             if now - st["prog"] >= PROGRESS_INTERVAL_S or f >= t:
                 st["prog"] = now
+                trim_gpu_cache(gpu_limit)
                 dt = now - st["t1"]
                 fps = (f - st["f1"]) / dt if dt > 0 else 0.0
                 msgs.put(("progress", wid, idx, f, t, fps))

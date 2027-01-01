@@ -267,3 +267,22 @@ def test_gpu_memory_is_given_back_after_every_video(monkeypatch):
     kinds = [m[0] for m in _run_worker(monkeypatch, ["a.mp4", "bad.mp4", "b.mp4"], fake)]
     assert kinds.count("finished") == 2 and kinds.count("error") == 1
     assert len(freed) == 3
+
+
+def test_gpu_cache_is_trimmed_only_over_the_limit(monkeypatch):
+    import types
+    import torch
+    done = []
+    held = {"b": 0}
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda d: types.SimpleNamespace(total_memory=16 << 30))
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda: held["b"])
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: done.append(1))
+    limit = P.gpu_cache_limit(8)
+    assert 1.1 < limit / 2 ** 30 < 1.3 and 8 * (limit + (400 << 20)) <= 0.81 * (16 << 30)
+    held["b"] = limit
+    assert not P.trim_gpu_cache(limit) and not done
+    held["b"] = limit + 1
+    assert P.trim_gpu_cache(limit) and done
+    assert not P.trim_gpu_cache(None)
