@@ -83,3 +83,37 @@ def test_a_folder_without_a_track_is_named_and_left_out(tmp_path, monkeypatch):
     assert sum("left out" in s for s in said) == 2
     with pytest.raises(OSError):
         R.run([str(tmp_path / "a_MaskTracker")], log=said.append)           # asked for by name: an error
+
+
+def test_masks_read_as_patches_are_the_same(tmp_path):
+    from fnt.videoTracking.track_store import TrackMaskReader, TrackMaskWriter
+    rng = np.random.default_rng(1)
+    H, W = 61, 83
+    given = []
+    path = str(tmp_path / "v_tracks.h5")
+    with TrackMaskWriter(path, fps=30, frame_count=60, width=W, height=H) as w:
+        for f in range(60):
+            m = np.zeros((H, W), bool)
+            if f == 0:
+                m[:] = True                           # the whole picture, a corner, two far pieces, nothing
+            elif f == 1:
+                m[H - 1, W - 1] = True
+            elif f == 2:
+                m[0, 0] = m[H - 1, W - 1] = True
+            elif f > 3:
+                y, x = rng.integers(0, H - 9), rng.integers(0, W - 9)
+                m[y:y + 9, x:x + 9] = rng.random((9, 9)) < .5
+            given.append(m)
+            w.add_frame(f, {1: dict(mask=m, score=.9, bbox=[0, 0, 1, 1], centroid=(0, 0), area=int(m.sum()))})
+    with TrackMaskReader(path) as r:
+        for i, m in enumerate(given):
+            got = np.zeros((H, W), bool)
+            p = r.mask_patch(i)
+            assert (p is None) == (not m.any())
+            if p is not None:
+                q, x, y = p
+                got[y:y + q.shape[0], x:x + q.shape[1]] = q
+            assert np.array_equal(got, m) and np.array_equal(r.mask_for_row(i), m)
+    pictures = [(s, [vole(60 + 3 * s, 60), vole(300 - 2 * s, 200)]) for s in range(60)]
+    pieces = [(s, [(m[20:, 5:], 5, 20) for m in ms]) for s, ms in pictures]
+    pd.testing.assert_frame_equal(R.group_seconds(pictures, 10), R.group_seconds(pieces, 10))

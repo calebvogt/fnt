@@ -377,6 +377,36 @@ class TrackMaskReader:
             {"counts": counts.tolist(), "size": [self.height, self.width]}
         )
 
+    def mask_patch(self, row: int) -> Optional[Tuple[np.ndarray, int, int]]:
+        """One detection's mask as the piece of the frame it covers: (bool patch, x, y of its top left corner), or
+        None when it has none. Only that piece is decoded, so reading many masks is far quicker than with
+        ``mask_for_row``."""
+        length = int(self._rle_len[row])
+        if length == 0:
+            return None
+        start = int(self._rle_start[row])
+        lo, runs = getattr(self, "_runs_read", (0, np.zeros(0, np.int32)))
+        if start < lo or start + length > lo + len(runs):            # the runs are read a stretch at a time
+            lo, runs = start, self._f["rle_counts"][start:start + max(length, 1 << 20)]
+            self._runs_read = (lo, runs)
+        c = runs[start - lo:start - lo + length].astype(np.int64)
+        if (c < 0).any():
+            c = c[:int(np.argmax(c < 0))]
+        ends = np.minimum(np.cumsum(c), self.height * self.width)
+        c = np.diff(ends, prepend=0)
+        ones = np.flatnonzero(c[1::2]) * 2 + 1
+        if not len(ones):
+            return None
+        a, b, h = int(ones[0]), int(ones[-1]), self.height
+        first, last = int(ends[a - 1]), int(ends[b])                 # pixels, counted down the columns
+        x0, x1 = first // h, (last - 1) // h
+        flat = np.zeros((x1 - x0 + 1) * h, bool)
+        flat[first - x0 * h:last - x0 * h] = np.repeat(np.arange(a, b + 1) % 2 == 1, c[a:b + 1])
+        m = flat.reshape(x1 - x0 + 1, h)                             # a row per column of the picture
+        rows = np.flatnonzero(m.any(0))
+        y0, y1 = int(rows[0]), int(rows[-1])
+        return m[:, y0:y1 + 1].T, x0, y0
+
     def detections_for_frame(self, frame_idx: int) -> List[Dict]:
         """All detections on a frame: object id, box, score and decoded mask."""
         out = []

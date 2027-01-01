@@ -46,27 +46,43 @@ REST_S = 40
 SCALE = 2                  # masks are compared on every 2nd pixel each way
 JOIN = 9                   # groups: masks this close (pixels of that scale)
 LEAST = 0.15               # a group smaller than this share of a middling mask is a speck
+Patch = Tuple[np.ndarray, int, int]                        # a piece of the picture and its top left corner (x, y)
 COLUMNS = ["second", "group", "x", "y", "area", "masks", "change", "roundness"]
 
 
-def group_seconds(frames: Iterable[Tuple[int, List[np.ndarray]]], least: float) -> pd.DataFrame:
-    """One row per second and group from ``(second, masks)`` in order (bool, already at ``SCALE``). A group keeps its number from
-    the second before's group it shares most with; ``change`` is empty where there was none a second or two before."""
+def _patch(m) -> Optional[Patch]:
+    """A mask as the piece of the picture it covers: (piece, x, y); None for an empty one."""
+    if isinstance(m, tuple):
+        return m if m[0].any() else None
+    ys, xs = np.flatnonzero(m.any(1)), np.flatnonzero(m.any(0))
+    return (m[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1], int(xs[0]), int(ys[0])) if len(ys) else None
+
+
+def group_seconds(frames: Iterable[Tuple[int, List]], least: float) -> pd.DataFrame:
+    """One row per second and group from ``(second, masks)`` in order (already at ``SCALE``; each a bool picture, or the
+    piece of it the mask covers as (piece, x, y)). A group keeps its number from the second before's group it shares most
+    with; ``change`` is empty where there was none a second or two before."""
     rows: List[tuple] = []
     before, was, new = None, -9, 0
     kernel = np.ones((JOIN, JOIN), np.uint8)
     for s, masks in frames:
-        masks = [m for m in masks if m.any()]
+        masks = [p for p in map(_patch, masks) if p is not None]
         if not masks:
             before = None
             continue
-        union = masks[0].copy()
-        for m in masks[1:]:
-            union |= m
+        # everything happens in the window that holds this second's masks
+        x0, y0 = min(x for _, x, _ in masks) - JOIN, min(y for _, _, y in masks) - JOIN
+        union = np.zeros((max(y + m.shape[0] for m, _, y in masks) + JOIN - y0,
+                          max(x + m.shape[1] for m, x, _ in masks) + JOIN - x0), bool)
+        for m, x, y in masks:
+            union[y - y0:y - y0 + m.shape[0], x - x0:x - x0 + m.shape[1]] |= m
         _, lab = cv2.connectedComponents(cv2.dilate(union.astype(np.uint8), kernel))
         lab = lab * union
-        tops = [int(np.bincount(lab[m]).argmax()) for m in masks]
+        tops = [int(np.bincount(lab[y - y0:y - y0 + m.shape[0], x - x0:x - x0 + m.shape[1]][m]).argmax())
+                for m, x, y in masks]
         now = np.full(union.shape, -1, np.int64)
+        then = None if before is None or s - was > 2 else _moved(before, (x0, y0), union.shape)
+        sizes: Dict[int, int] = {}
         taken = {}
         parts = sorted((k for k in np.unique(lab) if k), key=lambda k: -np.count_nonzero(lab == k))
         for k in parts:
@@ -75,13 +91,13 @@ def group_seconds(frames: Iterable[Tuple[int, List[np.ndarray]]], least: float) 
             if area < least:
                 continue
             number, change = None, np.nan
-            if before is not None and s - was <= 2:
-                old = before[a]
+            if then is not None:
+                old = then[a]
                 old = old[old >= 0]
                 if old.size:
                     g = int(np.bincount(old).argmax())
-                    p = before == g
-                    change = 1 - np.count_nonzero(a & p) / np.count_nonzero(a | p)
+                    shared = int(np.count_nonzero(old == g))
+                    change = 1 - shared / (area + before[3][g] - shared)
                     number = g if g not in taken else None
                 else:
                     change = 1.0
@@ -89,12 +105,25 @@ def group_seconds(frames: Iterable[Tuple[int, List[np.ndarray]]], least: float) 
                 number, new = new, new + 1
             taken[number] = True
             now[a] = number
+            sizes[number] = area
             ys, xs = np.nonzero(a)
             w = np.linalg.eigvalsh(np.cov(np.vstack([xs, ys]))) if area > 2 else np.array([0., 1.])
-            rows.append((s, number, xs.mean() * SCALE, ys.mean() * SCALE, area * SCALE ** 2, tops.count(k), change,
+            rows.append((s, number, (xs.mean() + x0) * SCALE, (ys.mean() + y0) * SCALE, area * SCALE ** 2, tops.count(k), change,
                          float(np.sqrt(max(w[0], 0) / w[1])) if w[1] > 0 else 0.))
-        before, was = now, s
+        before, was = (now, x0, y0, sizes), s
     return pd.DataFrame(rows, columns=COLUMNS)
+
+
+def _moved(before: tuple, corner: Tuple[int, int], shape: Tuple[int, int]) -> np.ndarray:
+    """The groups of the second before, seen in this second's window."""
+    old, x0, y0, _ = before
+    dx, dy = x0 - corner[0], y0 - corner[1]
+    out = np.full(shape, -1, np.int64)
+    a, b = max(dy, 0), min(dy + old.shape[0], shape[0])
+    c, d = max(dx, 0), min(dx + old.shape[1], shape[1])
+    if a < b and c < d:
+        out[a:b, c:d] = old[a - dy:b - dy, c - dx:d - dx]
+    return out
 
 
 def mark_still(T: pd.DataFrame, still: float = STILL) -> pd.DataFrame:
@@ -125,11 +154,16 @@ def bouts(T: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=cols).sort_values("start_s", ignore_index=True).round({"x": 1, "y": 1, "roundness": 3})
 
 
-def read_masks(h5: str, fps: float) -> Tuple[float, Iterator[Tuple[int, List[np.ndarray]]]]:
-    """The middling mask area of a track store (pixels), and its (second, masks at SCALE): the first analysed frame of
-    each second."""
+def read_masks(h5: str, fps: float) -> Tuple[float, Iterator[Tuple[int, List[Patch]]]]:
+    """The middling mask area of a track store (pixels), and its (second, masks at SCALE, each the piece of the picture
+    it covers): the first analysed frame of each second."""
     from .track_store import TrackMaskReader
     r = TrackMaskReader(h5)
+
+    def scaled(p):
+        m, x, y = p
+        a, b = -x % SCALE, -y % SCALE                 # the first pixel on the coarser grid
+        return m[b::SCALE, a::SCALE], (x + a) // SCALE, (y + b) // SCALE
 
     def seconds():
         last = -1
@@ -139,8 +173,8 @@ def read_masks(h5: str, fps: float) -> Tuple[float, Iterator[Tuple[int, List[np.
                 if s == last:
                     continue
                 last = s
-                masks = [r.mask_for_row(i) for i in r.rows_for_frame(f)]
-                yield s, [m[::SCALE, ::SCALE] > 0 for m in masks if m is not None]
+                masks = [r.mask_patch(i) for i in r.rows_for_frame(f)]
+                yield s, [scaled(p) for p in masks if p is not None]
     return (float(np.median(r.area)) if r.n_rows else 0.0), seconds()
 
 
